@@ -106,10 +106,12 @@ reason you are here.
 
 ### Marking a record as reviewed
 
-On a record page, editors see a checkbox labelled **Reviewed / confirmed**. Tick it once you are
-satisfied that the record is right.
+On a record page, editors see a bar directly under the **Marking** heading that reads **Marking
+listing not confirmed**, with a **Confirm** button. Press **Confirm** once you are satisfied that the
+record is right. The bar then reads **Marking confirmed**; press **Undo confirmation** to put it back
+to not confirmed.
 
-![The "Reviewed / confirmed" checkbox on a record, unticked](/assets/guide/07-reviewed-checkbox.png)
+![The review bar under the Marking heading, reading "Marking listing not confirmed" with a Confirm button](/assets/guide/07-reviewed-checkbox.png)
 
 ### Seeing what is left
 
@@ -211,10 +213,10 @@ Cover is not in the catalog until you do.
 
 <!-- screenshot: the "Review this submission" panel with the Approve, Reject and Return buttons -->
 
-### Two different checkboxes
+### Two different kinds of review
 
-The **Reviewed / confirmed** checkbox from Step 5 belongs to catalog records that came from the
-printed catalog. Submissions have no such box: approving, returning or rejecting is the review.
+The **Confirm** button from Step 5 belongs to catalog records that came from the
+printed catalog. Submissions have no such button: approving, returning or rejecting is the review.
 
 ### Watch it done
 
@@ -238,7 +240,7 @@ Two recorded training sessions walk through the same screens:
   when yours is due.
 - **The page carries a "Test site" badge.** You are on the development copy, which is only for
   testing upgrades. Close it and use https://hellowoco.app.
-- **You are signed in but see no Editor Dashboard or Reviewed / confirmed checkbox.** Editor access
+- **You are signed in but see no Editor Dashboard or Confirm button on records.** Editor access
   is assigned by the project team after your account exists; tell the person who invited you.
 
 The site is still being tested and improved. Bugs and rough edges are expected, and reports of them
