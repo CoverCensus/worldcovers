@@ -1109,7 +1109,7 @@ const RecordDetail = () => {
                               <img
                                 src={img.imageUrl || imageNotAvailable}
                                 alt={img.originalFilename || `Thumbnail ${idx + 1}`}
-                                className="h-full w-full object-cover"
+                                className="h-full w-full object-contain bg-muted"
                               />
                             </button>
                             <ThumbnailImageActions
@@ -1313,7 +1313,7 @@ const RecordDetail = () => {
                                     <ImageOrPlaceholder
                                       src={thumb}
                                       alt={codeLabel}
-                                      className="md:w-32 md:h-32 w-full h-48 object-cover rounded border border-border"
+                                      className="md:w-32 md:h-32 w-full h-48 object-contain bg-muted rounded border border-border"
                                     />
                                     {/* Ian, 2026-09-23: the cover's date "under or on the thumbnail". */}
                                     {earliestLabel && (

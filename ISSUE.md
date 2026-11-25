@@ -83,8 +83,10 @@ not repeated here.
 
 | ID | Open work | State | Done when |
 |---|---|---|---|
-| [T30](https://trello.com/c/wDojGejL) | Repair the production mail sender and relay. | To Do | A message sent by production reaches an authorized test recipient. |
-| [T84](https://trello.com/c/smLXK7tJ) | Roll verified-email Contributor signup out to production. Follow the rollout steps in DECISIONS.md, "Verify New Contributor Accounts With Allauth". Depends on T30. | Testing | Signup, email verification, login, and password change pass on `hellowoco.app`; acceptance. |
+| [T30](https://trello.com/c/wDojGejL) | Repair the production mail sender and relay. | Doing | A message sent by production reaches an authorized test recipient. |
+| [T84](https://trello.com/c/smLXK7tJ) | Finish hosted acceptance of verified-email Contributor signup. Depends on T30. | Testing | Signup, email verification, login, and password change pass on `hellowoco.app`; acceptance. |
+| [T104](https://trello.com/c/caXNQ4VL) | Document and verify production signup and Editor assignment by Collection. Resolve stranded staging signups and verify pending Georgia assignments after signup. | Doing | The procedure works end to end, with the staging signups and Georgia access statuses recorded. |
+| [T107](https://trello.com/c/XuNSaaes) | Keep `woco.dev` for upgrade testing. Verify the account cleanup and correct its site role. | Doing | Approved test accounts still work, regular Editor and Contributor access is retired, and `woco.dev` reports `staging` and points signup to production. |
 
 ## F2 Collection Discovery
 
@@ -173,8 +175,10 @@ not repeated here.
 | S34 | Acceptance of the article authoring workflow: add or edit an article, publish it, confirm public rendering, confirm internal docs stay unpublished. | Testing | Acceptance. |
 | [T69](https://trello.com/c/BAU8GBYS) | Answer the open rights questions listed under "Not yet confirmed" in [rights-and-attribution.md](docs/rights-and-attribution.md): CC BY 4.0 coverage of catalog-derived listings, reuse of source text and page images, per-image creator and rights records, credit for later editors. | Testing | Answers recorded; the article section is updated; acceptance. |
 | [T91](https://trello.com/c/Ffca8oa3) | Acceptance of the IanThom Foundation funding line in Acknowledgements. | Testing | Acceptance. |
-| [T100](https://trello.com/c/vJVVYwI7) | Capture the Getting Started screenshots listed in [getting-started-screenshots.md](docs/devel/getting-started-screenshots.md); hosted check; wording acceptance. | Doing | Acceptance. |
+| [T100](https://trello.com/c/vJVVYwI7) | Verify the revised guidance for imported listings on production, capture the four [Getting Started screenshots](docs/devel/getting-started-screenshots.md), and confirm the training video credit. | Doing | Production Help shows the approved guidance and credit, all four images render, and the wording is accepted. |
 | [T101](https://trello.com/c/6HTpRHmn) | Add a measurement guide to Help: ruler overlay for slanted rate marks and CDS. | To Do | Article published and allowlisted. |
+| [T115](https://trello.com/c/yybhFXaT) | Write a printable, task-based State Editor handbook. Review the revised Guidelines for State Editors before using them as a source. | To Do | Two State Editors review the handbook. It gives steps, screenshots, and reasons, and identifies open policy questions. |
+| [T117](https://trello.com/c/bCn8hscj) | Write a Color guide after the Society settles the names and their use. | To Do | Help gives examples and guidance for worn or faded ink, and the Color field links to it. |
 
 ## F10 System Maintenance
 
@@ -183,6 +187,7 @@ not repeated here.
 | S25 | Back up the database through the application. Operator scripts do not count. | To Do | An Administrator can start a backup from the SPA. |
 | S26 | Restore from a backup through the application. Operator scripts do not count. | To Do | An Administrator can start a restore from the SPA. |
 | S27 | Verify the manual deploy steps in [DEPLOY.md](docs/devel/DEPLOY.md#deploy-flow). | Testing | Target site, revision, and result recorded on the card; acceptance. |
+| [T123](https://trello.com/c/oAuRi3qa) | Decide whether to notify account holders about the October 30 security incident. | To Do | Decision recorded. If a notice is approved, its wording and send date are recorded on the card. |
 | [T51](https://trello.com/c/os08ghUA) | Operator dry-run of `purge_recycle_bin` and `verify_media_integrity` on each site. | Testing | Acceptance. |
 | [T51](https://trello.com/c/os08ghUA) | Decide whether to add an orphan-file sweep. Files on disk are never deleted today. | Testing | Decision recorded in DECISIONS.md, "Archive Before A Permanent Purge". |
 
@@ -194,8 +199,8 @@ not repeated here.
 |---|---|---|---|
 | Issue 1 / [T7](https://trello.com/c/0zS0WvY1) | Find the source rows and target IDs for Martinsburg and Shepherdstown, WV, and for the requester's WV Submissions, on each site. Classify each gap as import gap, pending record, or search behavior before any repair. | To Do | Both towns' Markings and the Submissions are findable; root cause recorded. |
 | Issue 2 / [T8](https://trello.com/c/YUs5t7yl) | Ask the feedback contacts to confirm that production Markings 23010 and 23011 (`RICHMD.VA.`, Post Office RICHMOND) answer the Richmond complaint. | Testing | Confirmation recorded. |
-| Issue 3 / [T9](https://trello.com/c/TF3jpD2V) | Staging has no Virginia Markings, so the Amelia rate check ran on production only. Verify on staging when Virginia data is there, or accept production-only scope. | Testing | One of the two is recorded on the card. |
-| Issue 4 / [T10](https://trello.com/c/GgrdimJ1) | Same staging gap as Issue 3, for the New Glasgow Shape check. | Testing | One of the two is recorded on the card. |
+| Issue 3 / [T9](https://trello.com/c/TF3jpD2V) | Finish the Amelia rate check on matching Virginia Markings in staging, or accept production-only scope. | Testing | One of the two is recorded on the card. |
+| Issue 4 / [T10](https://trello.com/c/GgrdimJ1) | Finish the New Glasgow Shape check on matching Virginia Markings in staging, or accept production-only scope. | Testing | One of the two is recorded on the card. |
 | Issue 5 / [T11](https://trello.com/c/eU2o17lO) | Reconcile the Virginia legacy snapshot from worldcovers.org with current records. Record source date, matching keys, target site, counts, and missing or extra records. No import before that. | Doing | Record counts reconcile between source and target. |
 | Issue 6 / [T12](https://trello.com/c/AqdYZttW) | Reconcile remaining VPHC source rows, skips, duplicates, and pending Submissions. Depends on Issue 5. | Doing | Target-site coverage confirmed; Editor acceptance. |
 | Issue 19 / [T17](https://trello.com/c/Vf3dOZAe) | Show a plain rate ("5") differently from a rate in a circle. | Testing | Cumberland and Curdsville display their correct rate styling. |
@@ -205,6 +210,7 @@ not repeated here.
 | [T49](https://trello.com/c/bvNVhddr) | Check against source pages: cross-reference exclusion (SHIP 1808-60), See State date references, date inheritance and precision, star ownership, ring ornament placement. Trace the second-line latest date for `https://hellowoco.app/record/30841` (HUNTSVILLE, M.T.) through extraction, parsing, import, and date aggregation. Capture the IL illustrated Covers at printed pages 66 and 79 with Citations. No blind reimport. | Doing | Each point has a recorded finding and, where confirmed, a repair on both sites. |
 | [T50](https://trello.com/c/B25HULz7) | Final check that child inscriptions no longer carry added parent town text. Do not rerun `repair_ascc_child_inscriptions`. | Testing | Acceptance. |
 | [T77](https://trello.com/c/lGfEJzSw) | Production record 30876 shows `rough C`; an earlier report said `rough c`. Compare source, import text, and record history. | Testing | Cause and correction recorded, or the evidence gap is stated. |
+| [T118](https://trello.com/c/QicGmA5u) | Decide whether to list Ratemarks and Auxmarks once per Post Office or under each Townmark. Leave the affected rows in place pending the decision. | To Do | Listing rule agreed and recorded. Any later data change has its own scope and preserves Covers and images. |
 | Batch #25 / [T25](https://trello.com/c/nSiEkCYk) | Acceptance: Dates Seen, Amelia no-date handling, VA `(1)` rule for WV. | Testing | Acceptance. |
 | Batch #29, #37 / [T26](https://trello.com/c/S7ZsuqjL) | Acceptance: institutional designation, including the MI leading-star listings. | Testing | Acceptance. |
 | Batch #31 / [T27](https://trello.com/c/cq72B5NA) | Acceptance: per-state notification and Editor review. | Testing | Acceptance. |
@@ -214,52 +220,28 @@ not repeated here.
 
 Issue 8 / [T13](https://trello.com/c/kWFoGpi3). State: Doing.
 
-Last recorded state groups. Staging and production do not hold the same
-records. Check the site before acting on a row.
-
-| Stage | States |
-|---|---|
-| In production (`hellowoco.app`) | WV, VA, MD, DE, FL, AL, IL, DC, IA, NC, OH, CT, TN, MI, HI |
-| On staging (`woco.dev`), not yet in production | MA |
-| Need a staging load for first review | LA, VT, GA, RI, ME, NH, NJ, SC, TX, OK, MS, CA, ND, NM, AZ, CO, UT, NE, MO, AR, NV, WI |
-| Difficult, not loaded | NY, PA, KY |
-| Deferred until the rest is finished | AK, SD, IN, WA, OR, ID, WY, MT, KS, MN, XX |
-
-XX is kept as supplied in the source list; its meaning is not recorded.
-
-Open rollout work:
+Regular Editor work takes place on `hellowoco.app`. Check coverage by state
+and Reference Work before loading data or asking for review.
 
 | Item | Open work | Done when |
 |---|---|---|
-| Florida (FPHC2) | The FPHC2 package (1,036 Marking listings, 786 Covers) is imported locally only. The local Florida Editor queue holds 16 Submissions for review. Hand off to a hosted site. Guide: [TOOLS.md](docs/devel/TOOLS.md#build-and-import-the-fphc2-bundle). | Site and revision recorded; a Florida Editor can open the queue. |
-| North Carolina | 106 county and city catalog PDFs exist in the local APMC source folder `NorthCarolina/`. Import and Editor review of that source are not started. The earlier NC load used the ASCC. | Import plan recorded. |
+| State coverage | Confirm which Collections and source loads are on production and which still need review or promotion. | Current list and evidence recorded on T13. |
+| Florida (FPHC2) | Confirm the Florida book review handoff, including the hosted bundle and pending Submissions a Florida Editor can open. Guide: [TOOLS.md](docs/devel/TOOLS.md#build-and-import-the-fphc2-bundle). | Review site, revision, coverage, and Editor queue access recorded on T13. |
+| North Carolina | Plan the import and review of the county and city catalog PDFs in `NorthCarolina/`. Check their coverage against the existing ASCC load. | Source scope, import plan, and review path recorded on T13. |
 | West Virginia | Possible missing Virginia cross-listed entries. See Issue 1. | Issue 1 is done. |
 | Virginia | Verify the VPHC additions. See Issue 6. | Issue 6 is done. |
 | Each new state | Follow the per-state rule in DECISIONS.md, "Ask For A State's Notation Before Loading It". | Source preparation, staging and production revisions, review, and acceptance recorded on T13. |
-| Editor assignments | Check that Collection assignments on each site are accurate. Suggested Editors are not appointments. | Assignments verified on both sites. |
+| Editor assignments | Check production Collection assignments through T104. | Confirmed assignments and remaining requests recorded. |
 
 ### New Sources
 
 | ID | Open work | State | Done when |
 |---|---|---|---|
 | British catalogs | Prepare a fork of the site for the British catalogs by 2026-12-01. Source: local archive `British County Catalogs.zip` (three PDFs, three workbooks, volumes 1-4). Acceptance criteria for that date are not defined. | Not recorded | Acceptance criteria written; then met. |
-| [T85](https://trello.com/c/EEVZea3W) | Locate and scope ASCC Book 2 and Book 3. They are in the USPCS electronic library; sequencing, permission, and logistics are open. | To Do | Scope recorded on the card. |
+| [T85](https://trello.com/c/EEVZea3W) | Scope ASCC Volumes II and III. Confirm the proposed Volume III-first order, page ranges, usable source files, permission, and import logistics. | To Do | Agreed order, scope, permissions, and logistics recorded before import. |
 | [T94](https://trello.com/c/3PutrcL0) | Scope the Maine Philatelic Society data import. | To Do | Scope recorded on the card. |
 | [T58](https://trello.com/c/MhF6jQex) | Verify a clean install of the optional bodger checkout per [PIPELINE.md](docs/devel/PIPELINE.md#optional-bodger-setup). | Not recorded | Install verified; acceptance. |
 | [T54](https://trello.com/c/GZp3g2kZ) | Decide whether and where to record Cover and strike condition. The ASCC header distinguishes them; the model has no field. Do not derive grades from prices. | Backlog | Decision recorded in DECISIONS.md. |
-
-### Editorial Policy
-
-[T86](https://trello.com/c/K5iHL6lw). State: To Do.
-
-Record editorial policy decisions for State Editors. Decided so far:
-
-- State Editors may extend listings past 1861.
-- State Editors may use several manuscript listings, or one listing with
-  dated images.
-
-Other editorial questions are open on the card. Done when the decisions are
-published for State Editors.
 
 ## F12 Engineering
 
@@ -281,7 +263,10 @@ published for State Editors.
 | Issue 23 / [T18](https://trello.com/c/E8OcLZaT) | The original request asked for a Society membership link; the latest card comment says none was requested. No membership link is present. Resolve which is right. | Doing | Decision recorded; acceptance. |
 | [T98](https://trello.com/c/XBh5X1AK) | Hosted acceptance of APMC branding: Society logo and the name "APMC" on every screen. | Testing | Acceptance. |
 | [T99](https://trello.com/c/SUDGkiF0) | Hosted acceptance of the "Support the APMC" donation block on the home page. | Testing | Acceptance. |
-| [T102](https://trello.com/c/11AB0eZj) | Acceptance of the domain and hosting-path recommendation. No domain purchase, DNS change, or SSO work follows without a new decision. | Testing | Acceptance. |
+| [T102](https://trello.com/c/11AB0eZj) | Confirm acceptance of the earlier domain and hosting options review. T105 tracks the current domain plan. | Testing | Acceptance. |
+| [T105](https://trello.com/c/ef4xlfpW) | Agree on the plan and timing for making `americanpostmarkcatalog.org` the production address. Verify redirects and the production site role during the change. | Doing | Cutover plan and first-step verification recorded on the card. |
+| [T106](https://trello.com/c/cHuzTS7r) | Agree on how the Society governs access to the APMC code and data, including source rights and the published license terms. | To Do | The Society records its decisions and any approved changes. |
+| [T86](https://trello.com/c/K5iHL6lw) | Review the revised Guidelines for State Editors and confirm which questions the Society resolved. | Testing | Approved editorial rules are published for State Editors, with open questions recorded. |
 
 ## Deferred Wishes
 

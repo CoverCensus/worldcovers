@@ -79,10 +79,10 @@ every host once the restore is confirmed.
 
 ## Auth Sync Between Hosts
 
-Goal: let people log into a secondary host (for example the `woco.dev`
-review box) with the same credentials they already use on `hellowoco.app`.
-This is the interim mechanism until SSO lands; it is intentionally a plain
-export -> import.
+Use this procedure for an auth transfer between hosts with Administrator
+authorization. Regular Editor work takes place on `hellowoco.app`. Before
+restoring to staging, check which accounts and Collection assignments the
+file would restore. See [T107](https://trello.com/c/XuNSaaes).
 
 `restore_auth` runs inside a single transaction and imports groups, then
 users, then emails, then collections, then assignments. Run with no

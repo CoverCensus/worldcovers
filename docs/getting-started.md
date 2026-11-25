@@ -3,6 +3,8 @@
 This guide takes you from "I was asked to be a state editor" to "I am signed in and reviewing my
 state's records." Follow it in order. It assumes no prior familiarity with the site.
 
+Use **https://hellowoco.app** for regular catalog and Editor work.
+
 If a term here is unfamiliar -- Marking, Townmark, Cover, Submission -- open the **Glossary** in
 Help. This guide links to it rather than repeating it.
 
@@ -119,21 +121,18 @@ how you get through a whole state methodically instead of losing your place.
 
 ![The Review Status filter open, offering All (Default), Reviewed and Unreviewed](/assets/guide/08-review-status-filter.png)
 
-### The one convention that surprises everybody
+### Imported listings that look like duplicates
 
-When a catalog line lists several colors at once -- say `PAID 5 -- red, blue, green` -- the import
-creates **a separate listing for each color**. It has to, because it cannot know which ones are
-real.
-
-So if that marking only ever existed in red, you will find three listings where there should be
-one. **Deleting the two that never existed is part of the job**, not a bug to report. The same
-applies wherever one catalog line has been expanded into several records.
+One printed catalog line can produce several Marking listings, including separate colors. If
+imported color variants, Ratemarks, or Auxmarks look like duplicates, send the record links and any
+source evidence to your project contact. Leave the affected listings in place while the editorial
+rules are under review.
 
 ### What to do with errors you cannot fix yourself
 
-Write them down and send them to the project team. If the errors are widespread, the state gets
-re-run through the import with fixes rather than being corrected by hand. Once you judge the
-remaining margin of error acceptable, tell the project team that you approve the state.
+Send the record links and what you observed to your project contact. If the error repeats, describe
+the pattern and include a few examples. When you finish reviewing your state, tell your contact
+what you checked and what still needs work.
 
 ---
 

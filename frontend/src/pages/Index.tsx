@@ -171,11 +171,20 @@ const Index = () => {
       
       {/* Hero Section */}
       <section className="relative bg-gradient-to-br from-background to-secondary overflow-hidden">
+        {/*
+          hero-cover.jpg is 720x454 (about 1.59:1) and both markings sit along
+          its top edge (Windsor Locks top-left, PAID top-center-right). A
+          centered object-cover cut them off. Below lg the section is narrower
+          or taller than the photo, so fit the whole photo (object-contain)
+          pinned to the top. At lg and up the section is wider than 1.59:1, so
+          object-cover only trims height; object-top keeps the markings and
+          trims the bottom of the address instead. The 20% fade is unchanged.
+        */}
         <div className="absolute inset-0 opacity-20">
-          <img 
-            src={heroImage} 
-            alt="" 
-            className="w-full h-full object-cover"
+          <img
+            src={heroImage}
+            alt=""
+            className="w-full h-full object-contain object-top lg:object-cover"
           />
         </div>
         <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-20 md:py-32">

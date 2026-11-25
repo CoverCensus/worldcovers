@@ -10,7 +10,7 @@ for creating that host profile; it is not a generic Linux provisioning script.
 Source of truth:
 
 - [Deploy Flow](#deploy-flow) below: the manual steps for `woco.dev` and
-  `hellowoco.app` (GitHub Actions deploys were retired on 2026-10-30)
+  `hellowoco.app`
 - [BUILD.md](BUILD.md#verification): the checks that must pass before a deploy
 - `deploy/provision.sh`: one-time Ubuntu 24.04 root host build (see below)
 - `deploy/deploy.sh`: unprivileged app build and migration steps
@@ -94,13 +94,11 @@ Deploys run over SSH as `wocod`; nothing deploys as `root`.
 staging:
   host: woco.dev
   branch: staging
-  secret: STAGING_DEPLOY_SSH_KEY
   unit updates: sudo /usr/local/sbin/worldcovers-apply-unit
 
 production:
   host: hellowoco.app
   branch: main
-  secret: PROD_DEPLOY_SSH_KEY
   unit updates: manual root apply only
 ```
 
@@ -120,6 +118,10 @@ Expected host layout:
 
 ## Serving A Second Hostname
 
+`hellowoco.app` remains the production address. As checked on 2026-11-25,
+`americanpostmarkcatalog.org` and its `www.` form redirect there. Track the
+cutover plan and date in [T105](https://trello.com/c/ef4xlfpW).
+
 `DJANGO_APP_EXTRA_HOSTNAMES` (comma-separated, empty by default) lets one host
 answer on more names than `DJANGO_APP_HOSTNAME`, with the same site behind
 each (Trello T105: americanpostmarkcatalog.org next to hellowoco.app). Each
@@ -132,7 +134,7 @@ sign you in on the other. Django's HSTS header (`includeSubDomains`,
 `preload`) then covers the new domain too: every future subdomain of it must
 serve HTTPS. Do not submit it to the browser preload list.
 
-Order, as `root` on the host:
+If T105 calls for serving both names directly, use this order as `root`:
 
 1. Add `DJANGO_APP_EXTRA_HOSTNAMES=americanpostmarkcatalog.org` to
    `/srv/woco/backend/.env`, then `systemctl restart worldcovers`.
@@ -161,13 +163,12 @@ nginx and the certificate can keep the extra names.
 
 ## Deploy Flow
 
-Deploys are manual since 2026-10-30. After a maintainer account was used to
-force-push malicious commits (workspace issue #228), GitHub Actions was
-disabled for the repository and the workflow files were removed, so nothing
-builds or deploys on a merge. A maintainer runs the steps below by hand after
-the PR has merged. Re-enabling automatic deploys is a deliberate decision,
-not a settings toggle: it needs new workflow files, new deploy keys, and a
-required-status-check rule on `main` and `staging`.
+Deploys have been manual since the 2026-10-30 GitHub incident. GitHub Actions
+was disabled for the repository, and [PR #227](https://github.com/CoverCensus/worldcovers/pull/227)
+removed the workflow files on 2026-11-02. A maintainer runs the steps below
+after the PR has merged. Restoring automatic deploys requires new workflow
+files, new deploy keys, and a required-status-check rule on `main` and
+`staging`.
 
 Before deploying, run the verification checks locally on the exact commit
 that merged: the fingerprint scan, dependency audits, lint, type checks,
@@ -177,8 +178,11 @@ checking a `staging` deploy and `10.11` for production. See
 [BUILD.md](BUILD.md#verification) for the commands. Deploy only if every
 check passes.
 
-Merges to `staging` are deployed to `woco.dev`; merges to `main` are deployed
-to `hellowoco.app`. Run one deployment at a time.
+Deploy `staging` to `woco.dev` for testing and `main` to `hellowoco.app` for
+regular catalog and Editor work. Run one deployment at a time. Verify that
+`GET /api/v2/site/` reports `staging` on `woco.dev` and `production` on
+`hellowoco.app`, with `production_url` set to `https://hellowoco.app` on
+both. The sign-up page and test-site badge use this role.
 
 Staging deploy over SSH as `wocod`:
 

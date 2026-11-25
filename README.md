@@ -3,8 +3,9 @@
 WorldCovers is a Django and React application for cataloging stampless covers
 and postal markings.
 
-The staging/beta host runs at [woco.dev](https://woco.dev/). Production
-deployment is currently `hellowoco.app`.
+Use [hellowoco.app](https://hellowoco.app/) for the live catalog and regular
+Editor work. [woco.dev](https://woco.dev/) is the staging host for testing
+upgrades and changes.
 
 > "Another success is the post-office, with its educating energy augmented by cheapness and guarded by a certain religious sentiment in mankind; so that the power of a wafer or a drop of wax or gluten to guard a letter, as it flies over sea over land and comes to its address as if a battalion of artillery brought it, I look upon as a fine meter of civilization."
 
@@ -169,10 +170,10 @@ The deployment source of truth is:
 - [deploy/worldcovers.service](./deploy/worldcovers.service)
 - [deploy/worldcovers-apply-unit.sh](./deploy/worldcovers-apply-unit.sh)
 
-Deploys are run by hand by a maintainer since 2026-10-30 (see
-[DEPLOY.md](./docs/devel/DEPLOY.md#deploy-flow)); the GitHub Actions
-workflows were removed from the repository. The operator stops and starts the
-`worldcovers` service around each deploy and runs one deployment at a time.
+Maintainers have deployed by hand since 2026-10-30. See
+[DEPLOY.md](./docs/devel/DEPLOY.md#deploy-flow) for the workflow removal and
+manual steps. The operator stops and starts the `worldcovers` service
+around each deploy and runs one deployment at a time.
 Staging can apply a changed systemd unit through the audited helper; production
 fails closed until a root operator reviews and applies unit changes manually.
 `deploy/deploy.sh` runs dependency sync, migrations, frontend build, and
