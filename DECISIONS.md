@@ -678,6 +678,32 @@ parent foreign key is the upgrade path if side-by-side review is wanted.
 **Evidence:** `test_pending_cover.py`,
 `Contribute.pendingCover.test.tsx`, `contributionDisplay.pendingCover.test.ts`.
 
+## Let Editors Submit And Approve In One Step
+
+**Do:** On the Marking form (`Contribute.tsx`) and the Cover form
+(`CoverEdit.tsx`), show editor, administrator, and superuser roles two
+buttons: "Submit for Review" and "Submit & Approve". "Submit & Approve"
+creates the submission through `POST /submissions/` exactly as the other
+button does, then calls the existing `POST /submissions/{id}/approve/`
+through `approveSubmittedEntry` (`frontend/src/services/submissions.ts`).
+Send no catalog code on that approve call, so the server keeps the stored
+code or mints one, as bulk approve does. If approval fails, keep the pending
+submission and tell the Editor it is in the review queue.
+
+**Don't:** Add a server flag or endpoint that publishes on submit, check
+collection assignment in the browser, or approve the Cover submission that a
+new Marking's approval creates.
+
+**Why:** Editors were submitting their own work and then approving it from
+the queue. Two requests reuse the one approval path, so permissions
+(`_user_may_review_submission`), catalog codes, and the audit trail stay the
+same. The Submission still passes through pending to approved, so "Keep
+Submissions Separate From Publication" holds. "Submit A Marking And Its Cover
+Together, Approve Each" still applies to the Cover.
+
+**Evidence:** `SubmitAndApprove.test.tsx`,
+`submissions.submitAndApprove.test.ts`.
+
 ## Use One Frontend Submission Definition
 
 **Do:** Define Submission fields and their input readers together in

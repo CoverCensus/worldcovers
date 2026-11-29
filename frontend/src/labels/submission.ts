@@ -19,6 +19,11 @@ export const SUBMISSION_LABELS = {
     createSimilarMarking: "Create Similar Marking",
     createSimilarCover: "Create Similar Cover",
     resubmit: "Resubmit",
+    // Editor-only pair on the Marking and Cover forms. "Submit for Review"
+    // replaces the mode-specific submit label for editors so the two buttons
+    // read as a choice; contributors keep the mode-specific label above.
+    submitForReview: "Submit for Review",
+    submitAndApprove: "Submit & Approve",
     saveDraft: "Save Draft",
   },
 } as const;

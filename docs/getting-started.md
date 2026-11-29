@@ -167,6 +167,18 @@ as given, but everything submitted from here on needs a picture as proof.
 You can **Save Draft** and come back to it. When you submit, you will see **Submission received**,
 and the entry goes into the review queue rather than straight into the catalog.
 
+As an Editor, you see two buttons at the bottom of the Marking and Cover forms instead of one:
+
+- **Submit for Review** -- the entry goes into the review queue, just as it does for a contributor.
+- **Submit & Approve** -- the entry is submitted and approved in one step, so you do not have to
+  find it in your queue and click **Approve**. For a new Marking the catalog code is generated at
+  this moment. You land on the published record.
+
+**Submit & Approve** works only in the states you are assigned to. If the approval is refused, you
+see **Submitted, but not approved**, and the submission waits in the review queue. A Cover you
+submit together with a new Marking still arrives as its own pending Cover submission; review and
+approve it separately (see Step 7).
+
 Everything you have submitted is listed under **Dashboard** in the menu under your name (the item
 is called **My Submissions** until you are made an Editor).
 

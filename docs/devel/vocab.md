@@ -38,12 +38,18 @@ A Submission moves through this lifecycle: **Create** a new Submission, **Edit**
 | Edit | Open an existing item for modification, prior to Save or Submit | Edit Marking, Edit Submission |
 | Save | Persist a draft or non-reviewed change without sending for review | Save Draft, Save changes (account settings) |
 | Submit | Contributor sends content into the review pipeline | Submit Marking, Submit Cover, Submit Edit, Submit Comment; Submit Image attaches an image to an in-flight Submission and is not a standalone Entry submission |
-| Approve | Editor decision: accept a Submission | Approve Submission |
+| Approve | Editor decision: accept a Submission | Approve Submission; Submit & Approve (see below) |
 | Reject | Editor decision: refuse a Submission | Reject Submission |
 | Return | Editor decision: send a Submission back to the Contributor for changes | Return Submission |
 | Remove | Editor or Admin takes published data out of the catalog | Remove Marking, Remove Cover |
 | Cancel | Close a modal without committing | Cancel |
 | Discard | Throw away unsaved in-progress input | Discard Changes |
+
+Exception: on the Marking and Cover forms, Editors see two buttons side by
+side, **Submit for Review** and **Submit & Approve**. Here "for Review" is
+needed to tell the two apart, so the Kill-list entry for "Submit for
+Approval" does not apply. Contributors see only the kind-specific Submit
+label. The labels live in `frontend/src/labels/submission.ts`.
 
 ### Kill-list
 
