@@ -3847,9 +3847,11 @@ const Contribute = () => {
                       <Button
                         type="submit"
                         className={
-                          isMarkingEditAction && !showSubmitAndApprove
-                            ? "w-full sm:flex-1 bg-green-800 text-white hover:bg-green-900"
-                            : "w-full sm:flex-1 bg-primary text-primary-foreground hover:bg-primary/90"
+                          showSubmitAndApprove
+                            ? "w-full sm:flex-1 bg-yellow-500 text-black hover:bg-yellow-600"
+                            : isMarkingEditAction
+                              ? "w-full sm:flex-1 bg-green-800 text-white hover:bg-green-900"
+                              : "w-full sm:flex-1 bg-primary text-primary-foreground hover:bg-primary/90"
                         }
                         disabled={submitting || noAssignedStates}
                       >

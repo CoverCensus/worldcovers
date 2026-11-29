@@ -108,7 +108,9 @@ it.each(forms)("%s form: contributors keep the old label and get no approve butt
 
 it.each(forms)("%s form: editors see Submit for Review and Submit & Approve", async (_kind, path, oldLabel) => {
   openForm(path);
-  expect(await screen.findByRole("button", { name: "Submit for Review" })).toBeTruthy();
+  const submitForReview = await screen.findByRole("button", { name: "Submit for Review" });
+  expect(submitForReview).toBeTruthy();
+  expect(submitForReview.className).toContain("bg-yellow-500");
   expect(screen.getByRole("button", { name: "Submit & Approve" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: oldLabel })).toBeNull();
 });

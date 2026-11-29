@@ -1775,9 +1775,11 @@ export default function CoverEdit() {
                       <Button
                         type="submit"
                         className={
-                          mode === "edit" && !showSubmitAndApprove
-                            ? "w-full sm:flex-1 bg-green-800 text-white hover:bg-green-900"
-                            : "w-full sm:flex-1"
+                          showSubmitAndApprove
+                            ? "w-full sm:flex-1 bg-yellow-500 text-black hover:bg-yellow-600"
+                            : mode === "edit"
+                              ? "w-full sm:flex-1 bg-green-800 text-white hover:bg-green-900"
+                              : "w-full sm:flex-1"
                         }
                         disabled={submitting}
                       >
