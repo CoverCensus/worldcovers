@@ -1319,3 +1319,31 @@ filter that still applies returns no results and looks like missing data.
 and [search tests](frontend/src/pages/Search.manuscripts.test.tsx).
 
 **Open work:** [Hosted check](ISSUE.md#f2-collection-discovery); no card.
+
+## Select Society Branding And Help Through WOCO_SITE_DIR Site Packs
+
+**Do:** Keep one shared WorldCovers core codebase and select society
+branding, default catalog code prefix, public Help Markdown, and favicons/assets
+via `WOCO_SITE_DIR` (default `sites/apmc`). Validate `site.json` fail-closed at
+Django startup, serve public branding through `GET /api/v2/site/` and the SPA
+bootstrap payload, hide Donate and Support UI whenever `donate_url` is null,
+and show a closed-signup notice on `/auth` when a staging site has an empty
+`WOCO_PRODUCTION_URL`.
+
+**Don't:** Fork the repository or maintain a long-lived society branch for
+branding changes, fall back to `https://hellowoco.app` when `production_url` is
+empty or invalid, or let a non-APMC site fall back to APMC favicons, Help docs,
+or PayPal links.
+
+**Why:** One shared codebase prevents bug-fix and security drift across
+catalogs while keeping each society's identity, assets, and staging signup
+behavior isolated.
+
+**Evidence:** [site_config.py](backend/woco/site_config.py),
+[views.py](backend/woco/views.py),
+[site.ts](frontend/src/services/site.ts),
+[test_site_config.py](backend/common/tests/test_site_config.py), and
+[SiteBranding.bpmc.test.tsx](frontend/src/components/SiteBranding.bpmc.test.tsx).
+
+**Open work:** [T125](ISSUE.md#f12-engineering) hosted verification;
+[T126](ISSUE.md#f2-collection-discovery) for config-driven primary Region tiers.

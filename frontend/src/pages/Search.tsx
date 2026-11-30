@@ -27,6 +27,8 @@ import { useFilterOptions } from "@/hooks/useFilterOptions";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useMarkingYearRange } from "@/hooks/useMarkingYearRange";
 import { useAuth } from "@/hooks/useAuth";
+import { useSiteInfo } from "@/hooks/useSiteInfo";
+import { resolveSiteBrand } from "@/services/site";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isTrueCircleShapeName } from "@/lib/shapeDisplay";
@@ -279,6 +281,7 @@ const Search = () => {
   const navigate = useNavigate();
   const { toast } = useToast();
   const authUser = useAuth();
+  const brand = resolveSiteBrand(useSiteInfo());
 
   // Fetch filter options from API (colors, marking shapes, states)
   const { colorOptions, shapeOptions, stateOptions, isLoading: isLoadingFilters, error: filterError } =
@@ -769,7 +772,7 @@ const Search = () => {
               Catalog Search
             </h1>
             <p className="text-muted-foreground">
-              Search and filter through our comprehensive collection of American stampless postal markings.
+              {brand.searchSubtitle}
             </p>
           </div>
 

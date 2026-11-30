@@ -20,7 +20,7 @@ URL = "/api/v2/help-docs/"
 class HelpDocsAllowlistTests(TestCase):
     def setUp(self):
         self.client = APIClient()
-        self.docs_dir = Path(settings.REPO_ROOT) / "docs"
+        self.docs_dir = settings.WOCO_SITE_CONFIG.docs_dir
         self._scratch = []
 
     def tearDown(self):

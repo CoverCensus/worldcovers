@@ -1,4 +1,4 @@
-# WorldCovers / APMC -- Open Work
+# WorldCovers -- Open Work
 
 This file lists work that is not finished. Nothing else belongs here.
 
@@ -18,7 +18,7 @@ This file lists work that is not finished. Nothing else belongs here.
 for the State column. If a State here differs from the card, the card is
 right; correct this file.
 
-Scope: WorldCovers / APMC only.
+Scope: WorldCovers across APMC and BPMC. Dataset-specific items carry an `[APMC]` or `[BPMC]` tag; shared platform items carry no dataset prefix.
 
 ## Terms Used In The Tables
 
@@ -99,6 +99,7 @@ not repeated here.
 | [T95](https://trello.com/c/FXv46Rqx) | Decide whether the Cover page gets Previous/Next. | Doing | Decision recorded on the card. |
 | Issue 31 / [T24](https://trello.com/c/2GkfHBtv) | Decide whether a Territory Region also parents under, or aliases to, its successor state for search. Today `region=MI` does not return Michigan Territory Markings. Region filtering is per Post Office, not per Marking. | Doing | Decision recorded in DECISIONS.md, "Account For Historical Regions In Search". |
 | (no card) | Hosted check that Manuscript Markings hide Shape and Dimensions in search results, and that Manuscripts: Only clears those filters. | Not recorded | Check passes on both sites, or a card is opened. |
+| [T126](https://trello.com/c/Akpo6NzG) | Make primary Region tiers, subregion tiers, Region/Editor UI labels, and the VA/WV split rule site-configurable so county-based Collections work without changing APMC. See [bpmc.plan](docs/devel/bpmc.plan). | To Do | APMC tests pass unchanged; BPMC tests verify COUNTY-tier Collections in Search, Submissions, catalog codes, and Editor permissions. |
 
 ## F3 Submission Workflow
 
@@ -185,6 +186,7 @@ not repeated here.
 | S27 | Verify the manual deploy steps in [DEPLOY.md](docs/devel/DEPLOY.md#deploy-flow). | Testing | Target site, revision, and result recorded on the card; acceptance. |
 | [T51](https://trello.com/c/os08ghUA) | Operator dry-run of `purge_recycle_bin` and `verify_media_integrity` on each site. | Testing | Acceptance. |
 | [T51](https://trello.com/c/os08ghUA) | Decide whether to add an orphan-file sweep. Files on disk are never deleted today. | Testing | Decision recorded in DECISIONS.md, "Archive Before A Permanent Purge". |
+| [T127](https://trello.com/c/K4u6CFFD) | [BPMC] Provision an isolated `uk.woco.dev` instance on the `woco.dev` host (`bpmcd` user, `/srv/bpmc`, `bpmc` database, port 8001, shared nginx `log_format`, certbot TLS, independent nightly backups) and redirect `britishpostmarkcatalog.org` to `https://uk.woco.dev`. See [bpmc.plan](docs/devel/bpmc.plan). | To Do | `uk.woco.dev` serves BPMC staging with closed signup, `britishpostmarkcatalog.org` redirects to it, `woco.dev` is untouched, and isolated backups succeed. |
 
 ## F11 Catalog Data Pipeline
 
@@ -242,7 +244,7 @@ Open rollout work:
 
 | ID | Open work | State | Done when |
 |---|---|---|---|
-| British catalogs | Prepare a fork of the site for the British catalogs by 2026-12-01. Source: local archive `British County Catalogs.zip` (three PDFs, three workbooks, volumes 1-4). Acceptance criteria for that date are not defined. | Not recorded | Acceptance criteria written; then met. |
+| [T128](https://trello.com/c/ytMtRcld) | [BPMC] Inspect one real British county catalog sample (from available county catalog sources) for pre-decimal rates, county abbreviations, non-county tiers, Reference Work citations/rights, and ASCII handling before schema changes or import to `uk.woco.dev`. See [bpmc.plan](docs/devel/bpmc.plan). | To Do | Findings and decisions are recorded, and one British county catalog is loaded and browsable on `uk.woco.dev` with verified Collections, catalog codes, and citations. |
 | [T85](https://trello.com/c/EEVZea3W) | Locate and scope ASCC Book 2 and Book 3. They are in the USPCS electronic library; sequencing, permission, and logistics are open. | To Do | Scope recorded on the card. |
 | [T94](https://trello.com/c/3PutrcL0) | Scope the Maine Philatelic Society data import. | To Do | Scope recorded on the card. |
 | [T58](https://trello.com/c/MhF6jQex) | Verify a clean install of the optional bodger checkout per [PIPELINE.md](docs/devel/PIPELINE.md#optional-bodger-setup). | Not recorded | Install verified; acceptance. |
@@ -273,6 +275,7 @@ published for State Editors.
 | [T6](https://trello.com/c/uIotrsGQ) | Accept a performance baseline. | To Do | Baseline accepted. |
 | [T29](https://trello.com/c/p4BvgCcQ) | Long-soak and large-data load runs. | Backlog | Runs recorded. |
 | [T90](https://trello.com/c/A3dTmufk) | Acceptance of the Django REST framework 3.18.3 upgrade. | Testing | Acceptance. |
+| [T125](https://trello.com/c/iMxSsa7i) | Add `WOCO_SITE_DIR` site packs (`sites/apmc` and `sites/bpmc`), move branding, Help docs, favicons, and default catalog code to site config, and show a closed-signup notice on `/auth` when a staging site has no production URL. See [bpmc.plan](docs/devel/bpmc.plan). | To Do | Existing tests pass under `sites/apmc`; new tests under `sites/bpmc` verify BPMC branding, staging closed-signup notice, fail-closed startup, and no APMC/USPCS leakage. |
 
 ## F13 Project Administration
 

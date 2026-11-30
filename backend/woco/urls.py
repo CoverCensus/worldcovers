@@ -18,7 +18,7 @@ admin.site.site_title = settings.SITE_NAME
 
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
-from .views import ServeSPAView, FaviconView, AdminFaviconView
+from .views import ServeSPAView, FaviconView, AdminFaviconView, SiteAssetView
 from common.api.auth import LoginView, LogoutView
 
 
@@ -33,6 +33,7 @@ urlpatterns = [
     path("web-app-manifest-192x192.png", FaviconView.as_view()),
     path("web-app-manifest-512x512.png", FaviconView.as_view()),
     path("site.webmanifest", FaviconView.as_view()),
+    path("site-assets/<str:filename>", SiteAssetView.as_view(), name="site_asset"),
 
     path("admin-favicon/favicon.ico", AdminFaviconView.as_view()),
     path("admin-favicon/favicon.svg", AdminFaviconView.as_view()),
@@ -68,7 +69,7 @@ urlpatterns = [
     ),
     # React SPA: catch-all only for paths that are NOT backend URLs (so /api, /admin, etc. go to Django)
     re_path(
-        r"^(?!(?:api|admin|accounts|api-auth|media|static|assets)(?:/|$))(?P<frontend_path>.*)$",
+        r"^(?!(?:api|admin|accounts|api-auth|media|static|assets|site-assets)(?:/|$))(?P<frontend_path>.*)$",
         ServeSPAView.as_view(),
         name="spa",
     ),

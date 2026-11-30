@@ -1,0 +1,14 @@
+{
+  "name": "BPMC - British Postal Markings Catalog",
+  "short_name": "BPMC",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ],
+  "theme_color": "#1d3557",
+  "background_color": "#ffffff",
+  "display": "standalone"
+}

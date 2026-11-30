@@ -16,13 +16,14 @@ import { useAuth } from "@/hooks/useAuth";
 import { signOut } from "@/lib/auth";
 import { capitalizeFirst } from "@/lib/utils";
 import { ChangePasswordForm } from "@/components/ChangePasswordForm";
-import sealImage from "@/assets/uspcs-seal.png";
-import { APP_NAME, DONATE_URL, ORG_NAME, ORG_URL } from "@/constants/brand";
+import { useSiteInfo } from "@/hooks/useSiteInfo";
+import { resolveSiteBrand } from "@/services/site";
 
 export const Navigation = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const user = useAuth();
+  const brand = resolveSiteBrand(useSiteInfo());
   const navigate = useNavigate();
   // T108: on the home page the seal is large and hangs below the bar over the hero;
   // on inner pages it stays inside the bar so it never covers page content.
@@ -77,43 +78,47 @@ export const Navigation = () => {
     <nav className="bg-card border-b border-border sticky top-0 z-50 shadow-archival-sm">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex justify-between items-center h-20">
-          {/* Logo: the Society seal opens uspcs.org (T99); the name still goes home. */}
+          {/* Logo: the Society seal opens the sponsor site (T99); the name still goes home. */}
           <div className="flex items-center space-x-2">
-            <ExternalLink
-              href={ORG_URL}
-              aria-label={`${ORG_NAME} website`}
-              className={isHome ? "flex items-start self-start pt-8 md:pt-16" : "flex items-center"}
-            >
-              <img
-                src={sealImage}
-                alt={ORG_NAME}
-                width={isHome ? 128 : 64}
-                height={isHome ? 128 : 64}
-                className={
-                  isHome
-                    ? "w-24 h-24 md:w-32 md:h-32 rounded-full bg-card ring-4 ring-card shadow-archival-md"
-                    : "w-16 h-16 rounded-sm"
-                }
-              />
-            </ExternalLink>
+            {brand.orgSealUrl && (
+              <ExternalLink
+                href={brand.orgUrl}
+                aria-label={`${brand.orgName} website`}
+                className={isHome ? "flex items-start self-start pt-8 md:pt-16" : "flex items-center"}
+              >
+                <img
+                  src={brand.orgSealUrl}
+                  alt={brand.orgName}
+                  width={isHome ? 128 : 64}
+                  height={isHome ? 128 : 64}
+                  className={
+                    isHome
+                      ? "w-24 h-24 md:w-32 md:h-32 rounded-full bg-card ring-4 ring-card shadow-archival-md"
+                      : "w-16 h-16 rounded-sm"
+                  }
+                />
+              </ExternalLink>
+            )}
             <NavLink
               to="/"
               className="font-heading text-xl font-semibold text-foreground"
-              aria-label={`${APP_NAME} home`}
+              aria-label={`${brand.appName} home`}
             >
-              {APP_NAME}
+              {brand.appName}
             </NavLink>
           </div>
 
           {/* Desktop Navigation */}
           <div className="hidden md:flex items-center space-x-1">
-            <Button
-              asChild
-              size="sm"
-              className="bg-[#ffc439] text-[#003087] hover:bg-[#f2ba36]"
-            >
-              <ExternalLink href={DONATE_URL}>Donate</ExternalLink>
-            </Button>
+            {brand.donateUrl && (
+              <Button
+                asChild
+                size="sm"
+                className="bg-[#ffc439] text-[#003087] hover:bg-[#f2ba36]"
+              >
+                <ExternalLink href={brand.donateUrl}>Donate</ExternalLink>
+              </Button>
+            )}
             <NavLink
               to="/"
               end
@@ -303,13 +308,15 @@ export const Navigation = () => {
                 </button>
               </>
             )}
-            <div className="pt-2">
-              <Button asChild className="w-full">
-                <ExternalLink href={DONATE_URL} onClick={() => setMobileMenuOpen(false)}>
-                  Donate
-                </ExternalLink>
-              </Button>
-            </div>
+            {brand.donateUrl && (
+              <div className="pt-2">
+                <Button asChild className="w-full">
+                  <ExternalLink href={brand.donateUrl} onClick={() => setMobileMenuOpen(false)}>
+                    Donate
+                  </ExternalLink>
+                </Button>
+              </div>
+            )}
           </div>
         </div>
       )}

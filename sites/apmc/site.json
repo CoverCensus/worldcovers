@@ -1,0 +1,27 @@
+{
+  "site_code": "apmc",
+  "app_name": "APMC",
+  "app_long_name": "American Postal Markings Catalog",
+  "org_name": "U.S. Philatelic Classics Society",
+  "org_url": "https://www.uspcs.org/",
+  "contact_email": "info@worldcovers.org",
+  "default_reference_code": "APMC",
+  "default_production_url": "https://hellowoco.app",
+  "donate_url": "https://www.paypal.com/donate/?business=treasurer%40uspcs.org&currency_code=USD&item_name=Support+the+APMC",
+  "rights_statement": "All catalog data is freely available under CC BY 4.0.",
+  "about_summary": "A nonprofit, open-access philatelic database cataloging historical American postal markings and covers for researchers and collectors worldwide.",
+  "home_subtitle": "Explore historical postal markings from across America. A comprehensive, open-access archive for researchers, collectors, and philatelic enthusiasts.",
+  "search_subtitle": "Search and filter through our comprehensive collection of American stampless postal markings.",
+  "primary_region_tiers": [
+    "STATE",
+    "TERRITORY",
+    "DISTRICT"
+  ],
+  "subregion_tiers": [
+    "COUNTY",
+    "CITY"
+  ],
+  "region_label": "State",
+  "editor_label": "State Editor",
+  "enable_va_wv_split": true
+}

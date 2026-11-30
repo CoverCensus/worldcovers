@@ -1,0 +1,26 @@
+{
+  "site_code": "bpmc",
+  "app_name": "BPMC",
+  "app_long_name": "British Postal Markings Catalog",
+  "org_name": "Royal Philatelic Society London",
+  "org_url": "https://www.rpsl.org.uk/",
+  "contact_email": "info@worldcovers.org",
+  "default_reference_code": "BPMC",
+  "default_production_url": "",
+  "donate_url": null,
+  "rights_statement": "Catalog licensing and reuse terms are being finalized with the Royal Philatelic Society London.",
+  "about_summary": "A nonprofit, open-access philatelic database cataloging historical British postal markings and covers for researchers and collectors worldwide.",
+  "home_subtitle": "Explore historical British postal markings across county catalogs. An open-access archive for researchers, collectors, and postal historians.",
+  "search_subtitle": "Search and filter historical British postal markings and covers.",
+  "primary_region_tiers": [
+    "COUNTY",
+    "COUNTRY",
+    "OTHER"
+  ],
+  "subregion_tiers": [
+    "CITY"
+  ],
+  "region_label": "County",
+  "editor_label": "County Editor",
+  "enable_va_wv_split": false
+}

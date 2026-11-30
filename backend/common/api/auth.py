@@ -327,13 +327,11 @@ class LoginRequestView(APIView):
 
 class SiteInfoView(APIView):
     """
-    GET /site/ -- which site this is (Trello T84).
+    GET /site/ -- which site this is and its public branding config (Trello T84, T125).
 
-    The SPA bundle is identical on woco.dev and hellowoco.app, so it cannot
-    tell a visitor "this is the test site" without asking. The answer comes from
-    settings (DJANGO_APP_HOSTNAME, WOCO_SITE_ROLE, WOCO_PRODUCTION_URL), all of
-    which are already visible in the address bar or public, so this is open to
-    anyone.
+    The SPA bundle is identical across deployments, so it asks the backend for
+    host/role info plus the active site pack's public identity, copy, asset
+    URLs, and Region-tier configuration. Everything returned is public.
     """
     authentication_classes = []
     permission_classes = [AllowAny]
@@ -344,6 +342,7 @@ class SiteInfoView(APIView):
                 "hostname": settings.DJANGO_APP_HOSTNAME,
                 "role": settings.WOCO_SITE_ROLE,
                 "production_url": settings.WOCO_PRODUCTION_URL,
+                **settings.WOCO_SITE_CONFIG.to_public_dict(),
             }
         )
 
