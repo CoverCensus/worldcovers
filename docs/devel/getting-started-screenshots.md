@@ -2,9 +2,9 @@
 
 Internal. Lives under `docs/devel/` so `HelpDocsView` does not publish it (`backend/common/api/help.py`).
 
-The four missing images are marked with `<!-- screenshot: ... -->` comments
-in the guide. Replace each comment with a Markdown image tag after adding
-the corresponding file.
+All guide screenshots are currently captured and referenced in
+`docs/getting-started.md`. Keep this checklist up to date when UI changes
+require re-capturing a screen.
 
 ## Where the files go
 
@@ -35,12 +35,15 @@ and curling a test PNG: `200 image/png`.
 
 ## The list
 
-| # | File | What to capture | Notes |
+| # | File | What it shows | Notes |
 |---|---|---|---|
-| 12 | `12-create-account.png` | **Create account** form | Keep the password fields empty |
-| 13 | `13-check-your-email.png` | **Check your email** confirmation | Use a placeholder address |
-| 14 | `14-editor-dashboard-pending.png` | Editor Dashboard with **Status** set to **Pending** | Use test Submissions |
-| 15 | `15-review-submission.png` | **Review this submission** panel with **Approve**, **Reject**, and **Return** | Use a test Submission |
+| 06 | `06-record-detail.png` | Record detail image and Marking Details panel | Refreshed without the retired review checkbox |
+| 07 | `07-marking-confirm-bar.png` | Marking heading and Confirm review bar | Replaces `07-reviewed-checkbox.png` |
+| 12 | `12-create-account.png` | **Create Account** form | Password fields empty; placeholder name and email |
+| 13 | `13-check-your-email.png` | **Check Your Email** confirmation | Shown after submitting signup |
+| 14 | `14-editor-dashboard-pending.png` | Editor Dashboard with **Status** set to **Pending** | Local demo submissions |
+| 15 | `15-review-submission.png` | **Review This Submission** panel with **Approve**, **Reject**, and **Return** | Local demo submission |
+| 16 | `16-editor-submit-buttons.png` | Editor action bar (**Save as Draft**, **Submit for Review**, **Submit & Approve**) | Shown in Step 6 |
 
 ## After capture
 

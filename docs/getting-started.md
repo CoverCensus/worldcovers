@@ -24,8 +24,9 @@ Help. This guide links to it rather than repeating it.
 5. The link opens a page headed **Verify your email**. Click **Confirm email**. When it says your
    email is verified, click **Sign in** and use your email and password.
 
-<!-- screenshot: the Create account form under "New to the catalog?" -->
-<!-- screenshot: the "Check your email" message after submitting the form -->
+![The Create Account form with placeholder name and email fields and empty password fields](/assets/guide/12-create-account.png)
+
+![The Check Your Email confirmation dialog shown after creating an account](/assets/guide/13-check-your-email.png)
 
 Creating an account makes you a **Contributor**: you can browse, search and submit. **Editor
 access is assigned separately.** Once you have signed in for the first time, tell the person who
@@ -85,7 +86,7 @@ current password, then the new password twice.
 
 Click any result to open its record page.
 
-![A record detail page showing the marking image alongside the Marking Details panel: type, state, town, dates, colour and catalog code](/assets/guide/06-record-detail.png)
+![A record detail page showing the marking image alongside the Marking Details panel: type, state, town, dates, color, dimensions, and catalog code](/assets/guide/06-record-detail.png)
 
 What you are looking at:
 
@@ -111,7 +112,7 @@ listing not confirmed**, with a **Confirm** button. Press **Confirm** once you a
 record is right. The bar then reads **Marking confirmed**; press **Undo confirmation** to put it back
 to not confirmed.
 
-![The review bar under the Marking heading, reading "Marking listing not confirmed" with a Confirm button](/assets/guide/07-reviewed-checkbox.png)
+![The review bar under the Marking heading, reading "Marking listing not confirmed" with a Confirm button](/assets/guide/07-marking-confirm-bar.png)
 
 ### Seeing what is left
 
@@ -179,6 +180,8 @@ see **Submitted, but not approved**, and the submission waits in the review queu
 submit together with a new Marking still arrives as its own pending Cover submission; review and
 approve it separately (see Step 7).
 
+![The Editor action bar at the bottom of the submission form: Save as Draft, yellow Submit for Review, and green Submit & Approve](/assets/guide/16-editor-submit-buttons.png)
+
 Everything you have submitted is listed under **Dashboard** in the menu under your name (the item
 is called **My Submissions** until you are made an Editor).
 
@@ -202,7 +205,7 @@ until an Editor for that state reviews it. This is the second half of your job.
    any other field.
 3. Open a Submission by clicking its title, status badge, or image.
 
-<!-- screenshot: the Editor Dashboard with the Status filter set to Pending -->
+![The Editor Dashboard on the User Submissions tab with the Status filter set to Pending](/assets/guide/14-editor-dashboard-pending.png)
 
 ### Making the decision
 
@@ -223,7 +226,7 @@ A new Marking submitted together with its Cover arrives as one submission. When 
 Marking, a second, pending Cover submission appears for it. Open and approve that one too; the
 Cover is not in the catalog until you do.
 
-<!-- screenshot: the "Review this submission" panel with the Approve, Reject and Return buttons -->
+![The Review This Submission panel with the catalog code, Comment box, and Approve, Reject, and Return buttons](/assets/guide/15-review-submission.png)
 
 ### Two different kinds of review
 
