@@ -547,6 +547,48 @@ export async function decideSubmission(
   };
 }
 
+/**
+ * Result of approveSubmittedEntry. Literal shapes:
+ *   { status: "approved", result: { markingId: 12, coverId: null, pendingCoverSubmissionId: null, raw: {...} } }
+ *   { status: "not_approved", error: "You do not have permission to review this submission." }
+ * A string discriminant, not a boolean: tsconfig has strictNullChecks off,
+ * which stops TypeScript narrowing a union on a true/false literal.
+ */
+export type SubmitAndApproveOutcome =
+  | { status: "approved"; result: DecideResult }
+  | { status: "not_approved"; error: string };
+
+/**
+ * Second half of "Submit & Approve": approve a submission the editor just
+ * created, the same way the Approve button on the review screen does.
+ *
+ * No catalogCode is sent, so the server keeps the code stored in
+ * submitted_data (the Marking form always sends one for editors) or mints
+ * the next one -- the same behavior as bulk approve
+ * (final_code_for_submission in backend common/catalog_codes.py).
+ *
+ * Approves exactly one submission. A new Marking that carried a Cover yields
+ * a separate pending Cover submission on approval
+ * (result.pendingCoverSubmissionId); it is NOT approved here, per DECISIONS.md
+ * "Submit A Marking And Its Cover Together, Approve Each".
+ *
+ * The forms show the button to editor, administrator, and superuser roles
+ * only, and leave the per-collection check to the server: the approve
+ * endpoint runs _user_may_review_submission (backend common/api/v2/views.py),
+ * so an editor submitting outside their assigned states gets a 403 here,
+ * reported as status "not_approved".
+ *
+ * Never throws. A failed approval leaves the submission pending.
+ */
+export async function approveSubmittedEntry(submissionId: number): Promise<SubmitAndApproveOutcome> {
+  try {
+    return { status: "approved", result: await decideSubmission(submissionId, "approve") };
+  } catch (err) {
+    const error = err instanceof Error && err.message ? err.message : "Approval failed.";
+    return { status: "not_approved", error };
+  }
+}
+
 function mapCatalogCodeSuggestion(raw: unknown): CatalogCodeSuggestion {
   const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   return {

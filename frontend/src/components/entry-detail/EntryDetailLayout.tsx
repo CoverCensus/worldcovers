@@ -14,6 +14,7 @@ export function EntryDetailLayout({
   backLabel = "Back",
   title,
   headerAction,
+  beforeColumns,
   leftColumn,
   rightColumn,
 }: {
@@ -22,6 +23,7 @@ export function EntryDetailLayout({
   backLabel?: string;
   title?: string;
   headerAction?: ReactNode;
+  beforeColumns?: ReactNode;
   leftColumn: ReactNode;
   rightColumn: ReactNode;
 }) {
@@ -44,6 +46,7 @@ export function EntryDetailLayout({
             </div>
             {headerAction}
           </div>
+          {beforeColumns && <div className="mb-6">{beforeColumns}</div>}
           <div className="grid items-start lg:grid-cols-2 gap-8">
             <div className="space-y-6">{leftColumn}</div>
             <div className="space-y-6">{rightColumn}</div>

@@ -73,7 +73,7 @@ export function SimilarEntriesPanel({
                     alt=""
                     loading="lazy"
                     decoding="async"
-                    className="h-12 w-12 shrink-0 rounded border border-border object-cover"
+                    className="h-12 w-12 shrink-0 rounded border border-border object-contain bg-muted"
                   />
                 )}
                 <span className="min-w-0 flex-1">

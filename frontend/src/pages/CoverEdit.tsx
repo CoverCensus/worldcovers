@@ -29,7 +29,12 @@ import {
 } from "lucide-react";
 import { OpenFullSizeLink } from "@/components/OpenFullSizeLink";
 import axios from "axios";
-import { getSubmission, createSubmission } from "@/services/submissions";
+import {
+  getSubmission,
+  createSubmission,
+  approveSubmittedEntry,
+} from "@/services/submissions";
+import { SUBMISSION_LABELS } from "@/labels/submission";
 import { getCoverById } from "@/services/covers";
 
 import { Navigation } from "@/components/Navigation";
@@ -240,6 +245,10 @@ export default function CoverEdit() {
   const params = useParams();
   const [searchParams] = useSearchParams();
   const user = useAuth();
+  // Editor-only "Submit & Approve" next to "Submit for Review".
+  // Same roles canReviewSubmission accepts; see approveSubmittedEntry.
+  const showSubmitAndApprove =
+    user?.role === "editor" || user?.role === "administrator" || user?.is_superuser === true;
 
   const markingId = params.id ? parseInt(String(params.id).replace(/^api-/, ""), 10) : NaN;
   const routeCoverId = params.coverId ? parseInt(String(params.coverId).replace(/^api-/, ""), 10) : null;
@@ -934,7 +943,11 @@ export default function CoverEdit() {
   // editor pending-review queue -- not directly on the marking record. The backend sets
   // status=pending when save_as_draft is absent and materializes the Cover + CoverMarking
   // on approval (see backend SubmissionViewSet.approve / submission_apply.py).
-  const submitCoverSubmission = async (asDraft: boolean) => {
+  //
+  // approve=true is the editor-only "Submit & Approve" button: submit as
+  // above, then approve the new submission (approveSubmittedEntry). It is
+  // ignored when asDraft is true.
+  const submitCoverSubmission = async (asDraft: boolean, approve = false) => {
     if (referenceWorksLoading || referenceWorksError || (mode === "edit" && !citationsLoadedRef.current)) {
       toast({
         title: "Citations are not ready",
@@ -1118,9 +1131,32 @@ export default function CoverEdit() {
         }
       }
 
-      await createSubmission(form);
+      const writeResult = await createSubmission(form);
 
-      if (asDraft) {
+      if (approve && !asDraft) {
+        const submittedId = writeResult.submissionId ?? editSubmissionId;
+        const outcome = submittedId != null
+          ? await approveSubmittedEntry(submittedId)
+          : { status: "not_approved" as const, error: "The server did not return a submission id." };
+        if (outcome.status === "approved") {
+          toast({
+            title: "Submitted and approved",
+            description: "The cover is approved and published to the site.",
+          });
+          // Same cover path the review screen's "View cover" toast uses.
+          const coverId = outcome.result.coverId;
+          navigate(coverId != null ? `/record/${markingId}/cover/${coverId}` : returnPath());
+        } else {
+          // The submission exists and is pending; send the editor where a
+          // plain submit would, with the reason approval failed.
+          toast({
+            title: "Submitted, but not approved",
+            description: `It is waiting in the review queue. ${outcome.error}`,
+            variant: "destructive",
+          });
+          navigate("/dashboard", { state: { tab: "submissions" } });
+        }
+      } else if (asDraft) {
         toast({
           title: editSubmissionId != null ? "Cover draft updated" : "Cover draft saved",
           description: "Your draft is saved and available in your Dashboard under My Submissions.",
@@ -1739,14 +1775,30 @@ export default function CoverEdit() {
                       <Button
                         type="submit"
                         className={
-                          mode === "edit"
-                            ? "w-full sm:flex-1 bg-green-800 text-white hover:bg-green-900"
-                            : "w-full sm:flex-1"
+                          showSubmitAndApprove
+                            ? "w-full sm:flex-1 bg-yellow-500 text-black hover:bg-yellow-600"
+                            : mode === "edit"
+                              ? "w-full sm:flex-1 bg-green-800 text-white hover:bg-green-900"
+                              : "w-full sm:flex-1"
                         }
                         disabled={submitting}
                       >
-                        {submitting ? "Saving..." : mode === "create" ? "Submit Cover" : "Submit changes for review"}
+                        {submitting
+                          ? "Saving..."
+                          : showSubmitAndApprove
+                            ? SUBMISSION_LABELS.action.submitForReview
+                            : mode === "create" ? "Submit Cover" : "Submit changes for review"}
                       </Button>
+                      {showSubmitAndApprove && (
+                        <Button
+                          type="button"
+                          className="w-full sm:flex-1 bg-green-800 text-white hover:bg-green-900"
+                          disabled={submitting}
+                          onClick={() => void submitCoverSubmission(false, true)}
+                        >
+                          {SUBMISSION_LABELS.action.submitAndApprove}
+                        </Button>
+                      )}
                       {mode === "edit" && (
                         <Button
                           type="button"
