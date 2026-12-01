@@ -1,6 +1,6 @@
 # BPMC | Getting Started
 
-Welcome to the British Postal Markings Catalog (BPMC), sponsored by the Royal Philatelic Society London (RPSL).
+Welcome to the British Postal Markings Catalog (BPMC).
 
 ## Browsing as a Guest
 

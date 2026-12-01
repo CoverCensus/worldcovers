@@ -17,10 +17,10 @@ describe("mapSiteInfo", () => {
       role: "staging",
       production_url: "",
       site_code: "bpmc",
-      app_name: "BPMC",
+      app_name: "WorldCovers",
       app_long_name: "British Postal Markings Catalog",
-      org_name: "Royal Philatelic Society London",
-      org_url: "https://www.rpsl.org.uk/",
+      org_name: "WorldCovers",
+      org_url: null,
       contact_email: "info@worldcovers.org",
       default_reference_code: "BPMC",
       donate_url: null,
@@ -32,16 +32,17 @@ describe("mapSiteInfo", () => {
       subregion_tiers: ["CITY"],
       region_label: "County",
       editor_label: "County Editor",
-      org_seal_url: "/site-assets/org-seal.svg",
+      org_seal_url: null,
       hero_image_url: null,
     });
     expect(info.isProduction).toBe(false);
     expect(info.productionUrl).toBeNull();
     expect(info.productionHost).toBeNull();
     expect(info.siteCode).toBe("bpmc");
-    expect(info.appName).toBe("BPMC");
+    expect(info.appName).toBe("WorldCovers");
+    expect(info.orgUrl).toBeNull();
     expect(info.donateUrl).toBeNull();
-    expect(info.orgSealUrl).toBe("/site-assets/org-seal.svg");
+    expect(info.orgSealUrl).toBeNull();
     expect(info.heroImageUrl).toBeNull();
     expect(info.primaryRegionTiers).toEqual(["COUNTY", "COUNTRY", "OTHER"]);
   });

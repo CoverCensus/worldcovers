@@ -68,14 +68,15 @@ class SitePackRepoTests(SimpleTestCase):
         for slug in PUBLISHED_DOCS:
             self.assertTrue((cfg.docs_dir / f"{slug}.md").is_file(), slug)
 
-    def test_bpmc_site_pack_loads_with_rpsl_settings_and_no_apmc_leakage(self):
+    def test_bpmc_site_pack_loads_with_worldcovers_branding_and_no_leakage(self):
         site_dir = resolve_site_dir("sites/bpmc", settings.REPO_ROOT)
         cfg = load_site_config(site_dir)
 
         self.assertEqual(cfg.site_code, "bpmc")
-        self.assertEqual(cfg.app_name, "BPMC")
+        self.assertEqual(cfg.app_name, "WorldCovers")
         self.assertEqual(cfg.app_long_name, "British Postal Markings Catalog")
-        self.assertEqual(cfg.org_name, "Royal Philatelic Society London")
+        self.assertEqual(cfg.org_name, "WorldCovers")
+        self.assertIsNone(cfg.org_url)
         self.assertEqual(cfg.default_reference_code, "BPMC")
         self.assertEqual(cfg.default_production_url, "")
         self.assertIsNone(cfg.donate_url)
@@ -91,10 +92,21 @@ class SitePackRepoTests(SimpleTestCase):
         for slug in PUBLISHED_DOCS:
             self.assertTrue((cfg.docs_dir / f"{slug}.md").is_file(), slug)
 
-        # Ensure no APMC/USPCS strings leaked into BPMC site.json, assets, or docs.
-        forbidden = ("apmc", "uspcs", "ascc", "vphc", "hellowoco.app", "woco.dev", "paypal")
+        # Ensure no APMC/USPCS or unconfirmed RPSL sponsorship strings appear in BPMC text files.
+        forbidden = (
+            "apmc",
+            "uspcs",
+            "ascc",
+            "vphc",
+            "hellowoco.app",
+            "woco.dev",
+            "paypal",
+            "rpsl",
+            "royal philatelic",
+        )
+        text_exts = {".json", ".md", ".svg", ".webmanifest"}
         for path in [site_dir / "site.json", *cfg.docs_dir.glob("*.md"), *cfg.assets_dir.iterdir()]:
-            if not path.is_file():
+            if not path.is_file() or path.suffix.lower() not in text_exts:
                 continue
             text = path.read_text(encoding="utf-8").lower()
             for token in forbidden:
@@ -149,7 +161,7 @@ class SiteConfigValidationTests(SimpleTestCase):
             ("site_code", "Bad Code"),
             ("app_name", "   "),
             ("org_url", "ftp://example.org/"),
-            ("org_url", None),
+            ("org_url", ""),
             ("contact_email", "not-an-email"),
             ("default_reference_code", "lowercase"),
             ("default_production_url", "hellowoco.app"),
@@ -210,10 +222,11 @@ class SitePackBackendWiringTests(SimpleTestCase):
         self.assertEqual(response.data["role"], "staging")
         self.assertEqual(response.data["production_url"], "")
         self.assertEqual(response.data["site_code"], "bpmc")
-        self.assertEqual(response.data["app_name"], "BPMC")
-        self.assertEqual(response.data["org_name"], "Royal Philatelic Society London")
+        self.assertEqual(response.data["app_name"], "WorldCovers")
+        self.assertEqual(response.data["org_name"], "WorldCovers")
+        self.assertIsNone(response.data["org_url"])
         self.assertIsNone(response.data["donate_url"])
-        self.assertEqual(response.data["org_seal_url"], "/site-assets/org-seal.svg")
+        self.assertIsNone(response.data["org_seal_url"])
         self.assertIsNone(response.data["hero_image_url"])
         self.assertEqual(response.data["primary_region_tiers"], ["COUNTY", "COUNTRY", "OTHER"])
 
@@ -246,23 +259,23 @@ class SitePackBackendWiringTests(SimpleTestCase):
 
         apmc_ico = self.client.get("/favicon.ico")
         self.assertEqual(apmc_ico.status_code, 200)
+        apmc_ico_bytes = b"".join(apmc_ico.streaming_content)
         apmc_ico.close()
 
         with override_settings(WOCO_SITE_CONFIG=self.bpmc_cfg):
             bpmc_svg = self.client.get("/favicon.svg")
             self.assertEqual(bpmc_svg.status_code, 200)
-            body = b"".join(bpmc_svg.streaming_content).decode("utf-8")
             bpmc_svg.close()
-            self.assertIn("BPMC", body)
 
-            bpmc_seal = self.client.get("/site-assets/org-seal.svg")
-            self.assertEqual(bpmc_seal.status_code, 200)
-            seal_body = b"".join(bpmc_seal.streaming_content).decode("utf-8")
-            bpmc_seal.close()
-            self.assertIn("RPSL", seal_body)
+            bpmc_ico = self.client.get("/favicon.ico")
+            self.assertEqual(bpmc_ico.status_code, 200)
+            bpmc_ico_bytes = b"".join(bpmc_ico.streaming_content)
+            bpmc_ico.close()
+            self.assertNotEqual(bpmc_ico_bytes, apmc_ico_bytes)
 
-            # BPMC does not fall back to APMC's favicon.ico or serve site.json.
-            self.assertEqual(self.client.get("/favicon.ico").status_code, 404)
+            # BPMC has no sponsor seal and does not fall back to APMC assets or serve site.json.
+            self.assertEqual(self.client.get("/site-assets/org-seal.svg").status_code, 404)
+            self.assertEqual(self.client.get("/site-assets/org-seal.png").status_code, 404)
             self.assertEqual(self.client.get("/site-assets/site.json").status_code, 404)
             self.assertEqual(self.client.get("/site-assets/missing.png").status_code, 404)
 
@@ -279,12 +292,18 @@ class SitePackBackendWiringTests(SimpleTestCase):
         ):
             rendered = render_spa_html(index_html, request)
 
-        self.assertIn("<title>BPMC - British Postal Markings Catalog</title>", rendered)
-        self.assertIn('name="author" content="Royal Philatelic Society London"', rendered)
-        self.assertIn('property="og:title" content="BPMC - British Postal Markings Catalog"', rendered)
-        self.assertIn('property="og:image" content="https://uk.woco.dev/favicon.svg"', rendered)
+        self.assertIn("<title>WorldCovers - British Postal Markings Catalog</title>", rendered)
+        self.assertIn('name="author" content="WorldCovers"', rendered)
+        self.assertIn(
+            'property="og:title" content="WorldCovers - British Postal Markings Catalog"',
+            rendered,
+        )
+        self.assertIn(
+            'property="og:image" content="https://uk.woco.dev/web-app-manifest-512x512.png"',
+            rendered,
+        )
         self.assertIn('window.__WOCO_SITE__=', rendered)
         self.assertIn('"site_code": "bpmc"', rendered)
         self.assertIn('"production_url": ""', rendered)
-        for token in ("APMC", "USPCS", "American", "hellowoco.app"):
+        for token in ("APMC", "USPCS", "American", "hellowoco.app", "RPSL", "Royal Philatelic"):
             self.assertNotIn(token, rendered)

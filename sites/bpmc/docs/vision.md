@@ -1,6 +1,6 @@
 # BPMC | Vision
 
-The British Postal Markings Catalog (BPMC) brings historical British postal markings and covers into a free, searchable, community-maintained online catalog sponsored by the Royal Philatelic Society London (RPSL).
+The British Postal Markings Catalog (BPMC) brings historical British postal markings and covers into a free, searchable, community-maintained online catalog.
 
 ## Initial scope
 

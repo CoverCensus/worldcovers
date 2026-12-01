@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" role="img" aria-label="Royal Philatelic Society London">
-  <circle cx="60" cy="60" r="56" fill="#1d3557" stroke="#d4af37" stroke-width="4"/>
-  <circle cx="60" cy="60" r="46" fill="none" stroke="#f1faee" stroke-width="1.5"/>
-  <text x="60" y="55" text-anchor="middle" font-family="Georgia, serif" font-size="22" font-weight="bold" fill="#f1faee">RPSL</text>
-  <text x="60" y="78" text-anchor="middle" font-family="Georgia, serif" font-size="13" fill="#d4af37">BPMC</text>
-</svg>

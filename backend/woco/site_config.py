@@ -62,7 +62,7 @@ class SiteConfig:
     app_name: str
     app_long_name: str
     org_name: str
-    org_url: str
+    org_url: str | None
     contact_email: str
     default_reference_code: str
     default_production_url: str
@@ -262,7 +262,7 @@ def load_site_config(site_dir: Path) -> SiteConfig:
             f"site.json primary_region_tiers and subregion_tiers overlap: {', '.join(overlap)}"
         )
 
-    org_url = _require_http_url(raw, "org_url")
+    org_url = _require_http_url(raw, "org_url", allow_none=True)
     default_production_url = _require_http_url(
         raw,
         "default_production_url",
@@ -270,7 +270,6 @@ def load_site_config(site_dir: Path) -> SiteConfig:
         origin_only=True,
     )
     donate_url = _require_http_url(raw, "donate_url", allow_none=True)
-    assert org_url is not None
     assert default_production_url is not None
 
     return SiteConfig(

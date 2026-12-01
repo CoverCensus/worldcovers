@@ -1,8 +1,9 @@
 /**
  * @jest-environment jsdom
  */
-// Trello T125: BPMC site info renders RPSL branding, hides Donate/Support when
-// donateUrl is null, and emits zero APMC, USPCS, PayPal, or hellowoco.app text.
+// Trello T125: BPMC site info renders WorldCovers branding with the W logo, hides
+// Donate/Support when donateUrl is null, and emits zero APMC, USPCS, RPSL, PayPal,
+// or hellowoco.app text.
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import type { SiteInfo } from "@/services/site";
@@ -18,15 +19,15 @@ const bpmcSite: SiteInfo = {
   productionUrl: null,
   productionHost: null,
   siteCode: "bpmc",
-  appName: "BPMC",
+  appName: "WorldCovers",
   appLongName: "British Postal Markings Catalog",
-  orgName: "Royal Philatelic Society London",
-  orgUrl: "https://www.rpsl.org.uk/",
+  orgName: "WorldCovers",
+  orgUrl: null,
   contactEmail: "info@worldcovers.org",
   defaultReferenceCode: "BPMC",
   donateUrl: null,
   rightsStatement:
-    "Catalog licensing and reuse terms are being finalized with the Royal Philatelic Society London.",
+    "Catalog licensing and reuse terms are being finalized with source catalog rights holders.",
   aboutSummary:
     "A nonprofit, open-access philatelic database cataloging historical British postal markings and covers for researchers and collectors worldwide.",
   homeSubtitle:
@@ -36,7 +37,7 @@ const bpmcSite: SiteInfo = {
   subregionTiers: ["CITY"],
   regionLabel: "County",
   editorLabel: "County Editor",
-  orgSealUrl: "/site-assets/org-seal.svg",
+  orgSealUrl: null,
   heroImageUrl: null,
 };
 
@@ -50,20 +51,21 @@ describe("BPMC site-pack branding (T125)", () => {
     (globalThis as { __APP_VERSION__?: string }).__APP_VERSION__ = "test";
   });
 
-  it("renders BPMC navigation with RPSL seal and hides desktop and mobile Donate buttons", () => {
+  it("renders WorldCovers navigation with the W mark and hides desktop and mobile Donate buttons", () => {
     render(
       <MemoryRouter initialEntries={["/"]}>
         <Navigation />
       </MemoryRouter>,
     );
-    const seal = screen.getByRole("img", { name: "Royal Philatelic Society London" });
-    expect(seal.getAttribute("src")).toBe("/site-assets/org-seal.svg");
-    screen.getByRole("link", { name: "BPMC home" });
+    expect(screen.queryByRole("img")).toBeNull();
+    const homeLink = screen.getByRole("link", { name: "WorldCovers home" });
+    expect(homeLink.textContent).toContain("W");
+    expect(homeLink.textContent).toContain("WorldCovers");
     expect(screen.queryByRole("link", { name: "Donate" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
     expect(screen.queryByRole("link", { name: "Donate" })).toBeNull();
-    expect(document.body.textContent).not.toMatch(/APMC|USPCS|PayPal|hellowoco/i);
+    expect(document.body.textContent).not.toMatch(/APMC|USPCS|RPSL|Royal Philatelic|PayPal|hellowoco/i);
   });
 
   it("hides SupportApmc completely when donateUrl is null", () => {
@@ -71,30 +73,30 @@ describe("BPMC site-pack branding (T125)", () => {
     expect(container.innerHTML).toBe("");
   });
 
-  it("renders BPMC Footer and About page with no APMC, USPCS, PayPal, or CC BY leakage", () => {
+  it("renders About page without society sponsorship or APMC/RPSL leakage", () => {
     render(
       <MemoryRouter initialEntries={["/about"]}>
         <About />
       </MemoryRouter>,
     );
-    screen.getByRole("heading", { name: "About the BPMC" });
-    expect(
-      screen.getByRole("link", { name: "Royal Philatelic Society London" }).getAttribute("href"),
-    ).toBe("https://www.rpsl.org.uk/");
+    screen.getByRole("heading", { level: 1, name: "About WorldCovers" });
+    screen.getByText(/runs on WorldCovers/i);
     screen.getByText(/Test site/);
+    expect(screen.queryByText(/sponsored by/i)).toBeNull();
     expect(screen.queryByRole("heading", { name: /Support/ })).toBeNull();
     expect(screen.queryByRole("link", { name: /Donate/ })).toBeNull();
-    expect(document.body.textContent).not.toMatch(/APMC|USPCS|PayPal|CC BY|hellowoco/i);
+    expect(document.body.textContent).not.toMatch(/APMC|USPCS|RPSL|Royal Philatelic|PayPal|CC BY|hellowoco/i);
   });
 
-  it("renders BPMC Footer rights statement without Donate link", () => {
+  it("renders Footer rights statement without Donate link or RPSL text", () => {
     render(
       <MemoryRouter>
         <Footer />
       </MemoryRouter>,
     );
-    screen.getByText(/About BPMC/);
+    screen.getByText(/About WorldCovers/);
     screen.getByText(/Catalog licensing and reuse terms are being finalized/);
     expect(screen.queryByRole("link", { name: "Donate" })).toBeNull();
+    expect(document.body.textContent).not.toMatch(/RPSL|Royal Philatelic/i);
   });
 });

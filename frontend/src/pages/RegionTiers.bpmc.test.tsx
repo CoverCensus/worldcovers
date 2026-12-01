@@ -27,15 +27,15 @@ const BPMC_SITE: SiteInfo = {
   productionUrl: null,
   productionHost: null,
   siteCode: "bpmc",
-  appName: "BPMC",
+  appName: "WorldCovers",
   appLongName: "British Postal Markings Catalog",
-  orgName: "Royal Philatelic Society London",
-  orgUrl: "https://www.rpsl.org.uk/",
+  orgName: "WorldCovers",
+  orgUrl: null,
   contactEmail: "info@worldcovers.org",
   defaultReferenceCode: "BPMC",
   donateUrl: null,
   rightsStatement:
-    "Catalog licensing and reuse terms are being finalized with the Royal Philatelic Society London.",
+    "Catalog licensing and reuse terms are being finalized with source catalog rights holders.",
   aboutSummary: "British postal markings database.",
   homeSubtitle: "Explore historical British postal markings across county catalogs.",
   searchSubtitle: "Search and filter historical British postal markings and covers.",
@@ -43,7 +43,7 @@ const BPMC_SITE: SiteInfo = {
   subregionTiers: ["CITY"],
   regionLabel: "County",
   editorLabel: "County Editor",
-  orgSealUrl: "/site-assets/org-seal.svg",
+  orgSealUrl: null,
   heroImageUrl: null,
 };
 
