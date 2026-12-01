@@ -263,8 +263,8 @@ echo "[6/6] Collecting static files..."
 
 cat <<'MSG'
 
-Setup complete. Start the dev server with:
+Setup complete. Start the dev server with (apmc or bpmc):
 
-  ./woco dev
+  ./woco dev apmc
 
 MSG

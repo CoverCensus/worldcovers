@@ -89,7 +89,7 @@ These shortcuts do not load Django:
 | `./woco ascc <subcommand>` | `tools/ascc_cli.py` |
 | `./woco bodger <script>` | `tools/bodger_tools.py` |
 
-`./woco dev` starts the local dev servers; see [BUILD.md](BUILD.md#launcher).
+`./woco dev SITE` (`apmc` or `bpmc`) starts the local dev servers; see [BUILD.md](BUILD.md#launcher).
 
 ## Command Index
 
