@@ -1,5 +1,5 @@
 /* Google Fonts - @import must be first */
-@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=Inter:wght@300;400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=Inter:wght@300;400;500;600;700&family=Lato:wght@400;700&display=swap');
 
 @import "tailwindcss";
 @import "tw-animate-css";
@@ -45,7 +45,13 @@ All colors MUST be HSL.
     --input: 30 15% 88%;
     --ring: 0 45% 25%;
 
-    --radius: 0.375rem;
+    /* Corner radius tokens. --site-radius drives rounded-sm/md/lg (the shadcn
+       scale); --site-radius-default drives plain `rounded`, which Tailwind
+       otherwise hardcodes to 0.25rem. Named --site-* so they do not collide
+       with the Tailwind theme keys in @theme inline below. rounded-full is
+       intentionally not tokenized: it stays a circle/pill on every site. */
+    --site-radius: 0.375rem;
+    --site-radius-default: 0.25rem;
 
     /* Archival theme extensions */
     --archive-brown: 25 35% 35%;
@@ -53,9 +59,26 @@ All colors MUST be HSL.
     --archive-gold: 42 78% 55%;
     --archive-gray: 0 0% 55%;
     
-    /* Typography */
-    --font-heading: 'Playfair Display', serif;
-    --font-body: 'Inter', system-ui, sans-serif;
+    /* Typography. Named --site-font-* (not --font-*) so they do not collide
+       with the Tailwind theme keys --font-heading / --font-body below, which
+       point at these and therefore follow a per-site override at runtime. */
+    --site-font-heading: 'Playfair Display', serif;
+    --site-font-body: 'Inter', system-ui, sans-serif;
+
+    /* Site chrome tokens used only by Navigation.tsx and Footer.tsx.
+       APMC defaults reproduce the original look exactly (white bar, white
+       footer); a site theme below may repaint them. */
+    --nav: var(--card);
+    --nav-foreground: var(--foreground);
+    --nav-muted: var(--muted-foreground);
+    --nav-active: var(--primary);
+    --nav-mark: var(--primary);
+    --nav-mark-foreground: var(--primary-foreground);
+    --footer: var(--card);
+    --footer-foreground: var(--foreground);
+    --footer-muted: var(--muted-foreground);
+    --footer-link: var(--primary);
+    --footer-border: var(--border);
     
     /* Shadows for depth */
     --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
@@ -92,6 +115,84 @@ All colors MUST be HSL.
     --input: 0 0% 22%;
     --ring: 0 45% 45%;
   }
+
+  /* BPMC theme, modeled on the RPSL website (rpsl.org.uk), sampled 2026-11-30:
+       header bar / headings   #215387  -> 211 61% 33%  (--primary, --nav)
+       links / focus           #2b6cb0  -> 211 61% 43%  (--ring, --footer-link base)
+       body text               #222     -> 0 0% 13%
+       secondary text          #626262  -> 0 0% 38%
+       borders                 #e1e1e1  -> 0 0% 88%
+       page background         #f7f7f7  -> 0 0% 97%
+       footer                  #222 with white text
+     Headings use the Palatino system stack RPSL uses (no web font download);
+     body uses Lato. Corners are square. RPSL is cool and neutral, so the APMC cream, burgundy and
+     gold are all replaced. Selected by <html data-site="bpmc">, which
+     src/lib/siteTheme.ts sets from the site_code in GET /api/v2/site/.
+     There is no BPMC dark theme: nothing in the app toggles .dark today. */
+  :root[data-site="bpmc"] {
+    --background: 0 0% 97%;
+    --foreground: 0 0% 13%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 0 0% 13%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 0 0% 13%;
+
+    --primary: 211 61% 33%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 0 0% 93%;
+    --secondary-foreground: 0 0% 13%;
+
+    --muted: 0 0% 95%;
+    --muted-foreground: 0 0% 38%;
+
+    /* Accent drives menu/select hover backgrounds: a pale RPSL-blue tint. */
+    --accent: 211 61% 94%;
+    --accent-foreground: 211 61% 25%;
+
+    --border: 0 0% 88%;
+    --input: 0 0% 82%;
+    --ring: 211 61% 43%;
+
+    /* Square corners everywhere (requested for BPMC; RPSL itself uses 10px).
+       calc(0 - 2px) in --radius-md clamps to 0, so all sizes go square. */
+    --site-radius: 0;
+    --site-radius-default: 0;
+
+    --archive-brown: 211 30% 30%;
+    --archive-cream: 0 0% 97%;
+    --archive-gold: 211 61% 43%;
+    --archive-gray: 0 0% 55%;
+
+    --site-font-heading: 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif;
+    --site-font-body: 'Lato', system-ui, sans-serif;
+
+    /* Solid RPSL-blue header bar with white text, like rpsl.org.uk. */
+    --nav: 211 61% 33%;
+    --nav-foreground: 0 0% 100%;
+    --nav-muted: 211 45% 88%;
+    --nav-active: 0 0% 100%;
+    --nav-mark: 0 0% 100%;
+    --nav-mark-foreground: 211 61% 33%;
+
+    /* Near-black footer, like rpsl.org.uk. */
+    --footer: 0 0% 13%;
+    --footer-foreground: 0 0% 100%;
+    --footer-muted: 0 0% 75%;
+    --footer-link: 211 70% 78%;
+    --footer-border: 0 0% 27%;
+  }
+}
+
+/* BPMC: RPSL sets page titles in its blue; lower headings stay near-black.
+   Deliberately unlayered (outside @layer base) so it beats the
+   `text-foreground` utility most page <h1> elements carry; Tailwind v4
+   utilities live in a cascade layer and unlayered rules win over any layer.
+   Every <h1> in the app sits on a light background, so this is safe. */
+:root[data-site="bpmc"] h1 {
+  color: hsl(var(--primary));
 }
 
 /* Expose the design tokens defined above to Tailwind v4 utilities. The
@@ -122,14 +223,26 @@ All colors MUST be HSL.
   --color-archive-cream: hsl(var(--archive-cream));
   --color-archive-gold: hsl(var(--archive-gold));
   --color-archive-gray: hsl(var(--archive-gray));
-  --font-heading: "Playfair Display", serif;
-  --font-body: "Inter", system-ui, sans-serif;
+  --color-nav: hsl(var(--nav));
+  --color-nav-foreground: hsl(var(--nav-foreground));
+  --color-nav-muted: hsl(var(--nav-muted));
+  --color-nav-active: hsl(var(--nav-active));
+  --color-nav-mark: hsl(var(--nav-mark));
+  --color-nav-mark-foreground: hsl(var(--nav-mark-foreground));
+  --color-footer: hsl(var(--footer));
+  --color-footer-foreground: hsl(var(--footer-foreground));
+  --color-footer-muted: hsl(var(--footer-muted));
+  --color-footer-link: hsl(var(--footer-link));
+  --color-footer-border: hsl(var(--footer-border));
+  --font-heading: var(--site-font-heading);
+  --font-body: var(--site-font-body);
   --shadow-archival-sm: var(--shadow-sm);
   --shadow-archival-md: var(--shadow-md);
   --shadow-archival-lg: var(--shadow-lg);
-  --radius-lg: var(--radius);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-sm: calc(var(--radius) - 4px);
+  --radius: var(--site-radius-default);
+  --radius-lg: var(--site-radius);
+  --radius-md: calc(var(--site-radius) - 2px);
+  --radius-sm: calc(var(--site-radius) - 4px);
 }
 
 @layer base {
@@ -143,11 +256,11 @@ All colors MUST be HSL.
 
   body {
     @apply bg-background text-foreground antialiased;
-    font-family: 'Inter', system-ui, sans-serif;
+    font-family: var(--site-font-body);
   }
 
   h1, h2, h3, h4, h5, h6 {
-    font-family: 'Playfair Display', serif;
+    font-family: var(--site-font-heading);
     font-weight: 600;
   }
 

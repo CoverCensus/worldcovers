@@ -75,7 +75,7 @@ export const Navigation = () => {
   };
 
   return (
-    <nav className="bg-card border-b border-border sticky top-0 z-50 shadow-archival-sm">
+    <nav className="bg-nav border-b border-border sticky top-0 z-50 shadow-archival-sm">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex justify-between items-center h-20">
           {/* Logo: sponsor seal opens the sponsor site (T99); otherwise show the W mark. */}
@@ -120,15 +120,15 @@ export const Navigation = () => {
               ))}
             <NavLink
               to="/"
-              className="flex items-center space-x-2 font-heading text-xl font-semibold text-foreground"
+              className="flex items-center space-x-2 font-heading text-xl font-semibold text-nav-foreground"
               aria-label={`${brand.appName} home`}
             >
               {!brand.orgSealUrl && (
                 <div
-                  className="w-8 h-8 bg-primary rounded-sm flex items-center justify-center"
+                  className="w-8 h-8 bg-nav-mark rounded-sm flex items-center justify-center"
                   aria-hidden="true"
                 >
-                  <span className="text-primary-foreground font-heading font-bold text-lg">W</span>
+                  <span className="text-nav-mark-foreground font-heading font-bold text-lg">W</span>
                 </div>
               )}
               <span>{brand.appName}</span>
@@ -149,37 +149,37 @@ export const Navigation = () => {
             <NavLink
               to="/"
               end
-              className="px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
-              activeClassName="text-primary font-semibold"
+              className="px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground transition-colors"
+              activeClassName="text-nav-active font-semibold"
             >
               Home
             </NavLink>
             <NavLink
               to="/search"
-              className="px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
-              activeClassName="text-primary font-semibold"
+              className="px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground transition-colors"
+              activeClassName="text-nav-active font-semibold"
             >
               Catalog
             </NavLink>
             <NavLink
               to="/about"
-              className="px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
-              activeClassName="text-primary font-semibold"
+              className="px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground transition-colors"
+              activeClassName="text-nav-active font-semibold"
             >
               About
             </NavLink>
             <NavLink
               to="/help"
-              className="px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
-              activeClassName="text-primary font-semibold"
+              className="px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground transition-colors"
+              activeClassName="text-nav-active font-semibold"
             >
               Help
             </NavLink>
             {!user && (
               <NavLink
                 to="/auth"
-                className="px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
-                activeClassName="text-primary font-semibold"
+                className="px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground transition-colors"
+                activeClassName="text-nav-active font-semibold"
               >
                 Login
               </NavLink>
@@ -190,10 +190,10 @@ export const Navigation = () => {
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-transparent transition-colors"
+                    className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground hover:bg-transparent transition-colors"
                   >
                     <Avatar className="h-7 w-7">
-                      <AvatarFallback className="text-xs bg-primary/10 text-primary">
+                      <AvatarFallback className="text-xs bg-nav-mark/10 text-nav-mark">
                         {(user.username || user.email || "U").charAt(0).toUpperCase()}
                       </AvatarFallback>
                     </Avatar>
@@ -232,7 +232,7 @@ export const Navigation = () => {
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
             aria-expanded={mobileMenuOpen}
-            className="md:hidden p-2 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted"
+            className="md:hidden p-2 rounded-md text-nav-muted hover:text-nav-foreground hover:bg-nav-foreground/10"
           >
             {mobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
           </button>

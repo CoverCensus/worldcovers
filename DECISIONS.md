@@ -1393,6 +1393,30 @@ behavior isolated.
 **Open work:** [T125](ISSUE.md#f12-engineering) hosted verification;
 [T126](ISSUE.md#f2-collection-discovery) hosted verification.
 
+## Theme Each Site Through CSS Tokens Keyed On data-site
+
+**Do:** Keep APMC colors and fonts as the default tokens on `:root` in
+[index.css](frontend/src/index.css) and override them for another site under
+`:root[data-site="<site_code>"]`. Set the attribute only through
+[siteTheme.ts](frontend/src/lib/siteTheme.ts) from the site's `site_code`.
+Color the header and footer with the `nav-*` and `footer-*` tokens, whose
+defaults reproduce the APMC look. Model BPMC on the RPSL website: RPSL blue
+`#215387` bar and page titles, cool neutral grays, square corners, Palatino
+headings, Lato body text, and a near-black footer.
+
+**Don't:** Branch on `siteCode` in components to pick colors, hardcode a
+site's colors or fonts in component classes, or point Tailwind theme keys at
+literal font names (they would ignore the per-site override).
+
+**Why:** Each sponsor society expects its catalog to look like its own site.
+Token overrides keep one component tree for every site and leave APMC
+unchanged.
+
+**Evidence:** [index.css](frontend/src/index.css) (BPMC block lists each
+sampled RPSL color), [Navigation.tsx](frontend/src/components/Navigation.tsx),
+[Footer.tsx](frontend/src/components/Footer.tsx), and
+[siteTheme.test.ts](frontend/src/lib/siteTheme.test.ts).
+
 ## Drive Primary Region Tiers And VA/WV Split From Site Config
 
 **Do:** Read `primary_region_tiers`, `subregion_tiers`, `region_label`,

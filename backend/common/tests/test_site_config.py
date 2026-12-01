@@ -227,7 +227,7 @@ class SitePackBackendWiringTests(SimpleTestCase):
         self.assertIsNone(response.data["org_url"])
         self.assertIsNone(response.data["donate_url"])
         self.assertIsNone(response.data["org_seal_url"])
-        self.assertIsNone(response.data["hero_image_url"])
+        self.assertEqual(response.data["hero_image_url"], "/site-assets/hero-cover.jpg")
         self.assertEqual(response.data["primary_region_tiers"], ["COUNTY", "COUNTRY", "OTHER"])
 
     def test_default_reference_code_follows_active_site_pack(self):
