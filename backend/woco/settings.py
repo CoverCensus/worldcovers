@@ -10,6 +10,7 @@ from pathlib import Path
 
 from decouple import config
 
+from woco.site_config import load_site_config, resolve_site_dir
 from woco.site_role import (
     absolute_frontend_url,
     allowed_hosts,
@@ -61,17 +62,24 @@ SERVED_HOSTNAMES = served_hostnames(
     DJANGO_APP_HOSTNAME, config("DJANGO_APP_EXTRA_HOSTNAMES", default="")
 )
 
-# Product name shown in email subjects and bodies, the API schema and the admin
-# header. The USPCS decided on 2026-10-23 that the catalog presents as "APMC"
-# (Trello T98); the frontend keeps its own copy in src/constants/brand.ts.
-SITE_NAME = "APMC"
+# Site pack directory (Trello T125). Defaults to sites/apmc so existing APMC
+# hosts work without .env changes. Validated fail-closed at startup.
+WOCO_SITE_DIR = resolve_site_dir(config("WOCO_SITE_DIR", default=""), REPO_ROOT)
+WOCO_SITE_CONFIG = load_site_config(WOCO_SITE_DIR)
 
-# Which site this install is (Trello T84). The SPA is the same bundle on both
-# sites, so it asks GET /api/v2/site/ and the backend answers from these. The
+# Product name shown in email subjects and bodies, the API schema and the admin
+# header. Driven by the active site pack's site.json.
+SITE_NAME = WOCO_SITE_CONFIG.app_name
+
+# Which site this install is (Trello T84). The SPA is the same bundle across
+# hosts, so it asks GET /api/v2/site/ and the backend answers from these. The
 # role is derived from the hostname (see woco/site_role.py), so neither server
 # needs a new .env entry; WOCO_SITE_ROLE overrides it with exactly "production"
 # or "staging" and anything else refuses to start.
-WOCO_PRODUCTION_URL = config("WOCO_PRODUCTION_URL", default="https://hellowoco.app")
+WOCO_PRODUCTION_URL = config(
+    "WOCO_PRODUCTION_URL",
+    default=WOCO_SITE_CONFIG.default_production_url,
+)
 WOCO_SITE_ROLE = validate_site_role(
     config(
         "WOCO_SITE_ROLE",

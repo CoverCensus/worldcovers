@@ -3,6 +3,8 @@ import { ColorOption } from '@/lib/api';
 import { getColors } from '@/services/colors';
 import { getShapes } from '@/services/shapes';
 import { getRegions } from '@/services/regions';
+import { useSiteInfo } from '@/hooks/useSiteInfo';
+import { resolveSiteBrand } from '@/services/site';
 
 interface ShapeOption {
   value: string;
@@ -55,15 +57,18 @@ export const useFilterOptions = (options?: UseFilterOptionsOptions): UseFilterOp
   const [error, setError] = useState<string | null>(null);
   const assignedStatesOnly = options?.assignedStatesOnly ?? false;
   const shapeValues = options?.shapeValues ?? "id";
+  const brand = resolveSiteBrand(useSiteInfo());
+  const primaryTiersKey = brand.primaryRegionTiers.join(",");
 
   const fetchOptions = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
+      const primaryTiers = primaryTiersKey ? primaryTiersKey.split(",") : undefined;
       const [colors, shapes, states] = await Promise.all([
         getColors(),
         getShapes(),
-        getRegions(assignedStatesOnly),
+        getRegions(assignedStatesOnly, primaryTiers),
       ]);
       setColorOptions(colors.map((c) => ({ value: c.name, label: c.name })));
       setShapeOptions(shapes.map((s) => ({
@@ -81,7 +86,7 @@ export const useFilterOptions = (options?: UseFilterOptionsOptions): UseFilterOp
     } finally {
       setIsLoading(false);
     }
-  }, [assignedStatesOnly, shapeValues]);
+  }, [assignedStatesOnly, shapeValues, primaryTiersKey]);
 
   useEffect(() => {
     fetchOptions();

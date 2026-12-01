@@ -13,12 +13,12 @@ import {
 } from "@/components/ui/accordion";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
-import heroImage from "@/assets/hero-cover.jpg";
+import { useSiteInfo } from "@/hooks/useSiteInfo";
+import { regionCoveredLabel, resolveSiteBrand } from "@/services/site";
 import { getRegions } from "@/services/regions";
 import { getPostOfficeCount } from "@/services/postOffices";
 import { getMarkingCount } from "@/services/markings";
 import { useMarkingYearRange } from "@/hooks/useMarkingYearRange";
-import { APP_LONG_NAME } from "@/constants/brand";
 
 type FAQItem = {
   id: string;
@@ -66,6 +66,7 @@ function getFaqApiCandidates(): string[] {
 const Index = () => {
   const navigate = useNavigate();
   const user = useAuth();
+  const brand = resolveSiteBrand(useSiteInfo());
   const [faqs, setFaqs] = useState<FAQItem[]>([]);
   const [isLoadingFaqs, setIsLoadingFaqs] = useState(false);
 
@@ -118,16 +119,18 @@ const Index = () => {
   });
 
   const { earliestYear, latestYear } = useMarkingYearRange();
+  const primaryTiersKey = brand.primaryRegionTiers.join(",");
 
   useEffect(() => {
     let cancelled = false;
 
     const loadStats = async () => {
+      const primaryTiers = primaryTiersKey ? primaryTiersKey.split(",") : undefined;
       const [markingsResult, officesResult, regionsResult] =
         await Promise.allSettled([
           getMarkingCount(),
           getPostOfficeCount(),
-          getRegions(false),
+          getRegions(false, primaryTiers),
         ]);
 
       if (cancelled) return;
@@ -151,7 +154,7 @@ const Index = () => {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [primaryTiersKey]);
 
   const markingsStatDisplay =
     stats.markings != null ? stats.markings.toLocaleString() : "-";
@@ -171,32 +174,28 @@ const Index = () => {
       
       {/* Hero Section */}
       <section className="relative bg-gradient-to-br from-background to-secondary overflow-hidden">
-        {/*
-          hero-cover.jpg is 720x454 (about 1.59:1) and both markings sit along
-          its top edge (Windsor Locks top-left, PAID top-center-right). A
-          centered object-cover cut them off. Below lg the section is narrower
-          or taller than the photo, so fit the whole photo (object-contain)
-          pinned to the top. At lg and up the section is wider than 1.59:1, so
-          object-cover only trims height; object-top keeps the markings and
-          trims the bottom of the address instead. The 20% fade is unchanged.
-        */}
-        <div className="absolute inset-0 opacity-20">
-          <img
-            src={heroImage}
-            alt=""
-            className="w-full h-full object-contain object-top lg:object-cover"
-          />
-        </div>
+        {brand.heroImageUrl && (
+          /*
+            Show the full hero image below lg (object-contain object-top) so
+            top-edge markings are not cropped off. At lg and up, object-cover
+            with object-top keeps top-edge markings visible and trims the
+            bottom instead. The 20% fade is unchanged.
+          */
+          <div className="absolute inset-0 opacity-20">
+            <img
+              src={brand.heroImageUrl}
+              alt=""
+              className="w-full h-full object-contain object-top lg:object-cover"
+            />
+          </div>
+        )}
         <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-20 md:py-32">
           <div className="max-w-3xl">
             <h1 className="font-heading text-4xl md:text-6xl font-bold text-foreground mb-6 leading-tight">
-              {APP_LONG_NAME}
+              {brand.appLongName}
             </h1>
             <p className="text-lg md:text-xl text-muted-foreground mb-8 leading-relaxed">
-              {stats.markings != null
-                ? `Explore ${markingsStatDisplay} historical postal markings from across America. `
-                : "Explore historical postal markings from across America. "}
-              A comprehensive, open-access archive for researchers, collectors, and philatelic enthusiasts.
+              {brand.homeSubtitle}
             </p>
             {!user && (
               <div className="flex flex-col sm:flex-row gap-4">
@@ -243,7 +242,7 @@ const Index = () => {
               <div className="text-3xl md:text-4xl font-heading font-bold text-primary mb-2">
                 {stats.states != null ? stats.states.toLocaleString() : "-"}
               </div>
-              <div className="text-sm text-muted-foreground">States/Territories Covered</div>
+              <div className="text-sm text-muted-foreground">{regionCoveredLabel(brand)}</div>
             </div>
             <div className="text-center">
               <div className="text-3xl md:text-4xl font-heading font-bold text-primary mb-2">
@@ -263,7 +262,7 @@ const Index = () => {
               Explore Historical Postal History
             </h2>
             <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
-              Our comprehensive database provides researchers and collectors with detailed information about American postal markings from the pre-stamp era.
+              {brand.aboutSummary}
             </p>
           </div>
 
@@ -275,7 +274,7 @@ const Index = () => {
                 </div>
                 <h3 className="font-heading text-xl font-semibold mb-2">Advanced Search</h3>
                 <p className="text-muted-foreground text-sm leading-relaxed">
-                  Filter by state, town, date range, marking type, color, and more. View results in list or gallery format.
+                  Filter by {brand.regionLabel.toLowerCase()}, town, date range, marking type, color, and more. View results in list or gallery format.
                 </p>
               </CardContent>
             </Card>
@@ -299,7 +298,7 @@ const Index = () => {
                 </div>
                 <h3 className="font-heading text-xl font-semibold mb-2">Open Access</h3>
                 <p className="text-muted-foreground text-sm leading-relaxed">
-                  All catalog data is freely available under CC BY 4.0. Download records and contribute your own discoveries.
+                  {brand.rightsStatement}
                 </p>
               </CardContent>
             </Card>
@@ -316,7 +315,7 @@ const Index = () => {
               Help Preserve Postal History
             </h2>
             <p className="text-lg text-muted-foreground mb-8">
-              Join our community of contributors and help document America's postal heritage. Your submissions help researchers and collectors worldwide.
+              Join our community of contributors and help document postal history. Your submissions help researchers and collectors worldwide.
             </p>
             <Button
               size="lg"
@@ -337,7 +336,7 @@ const Index = () => {
                 Frequently Asked Questions
               </h2>
               <p className="text-lg text-foreground">
-                Learn more about the American Postal Markings Catalog
+                Learn more about the {brand.appLongName}
               </p>
             </div>
 

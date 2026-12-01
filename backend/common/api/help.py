@@ -36,16 +36,16 @@ PUBLISHED_DOCS = frozenset({
 
 class HelpDocsView(APIView):
     """
-    Serve markdown files from docs/ for the Help page.
+    Serve allowlisted public Help markdown files from the active site pack's docs/.
 
     Only files whose stem appears in PUBLISHED_DOCS are returned; everything
-    else under docs/ is treated as internal. Returns raw markdown so the SPA
-    can render it as HTML.
+    else is treated as internal. Returns raw markdown so the SPA can render it
+    as HTML.
     """
     permission_classes = [AllowAny]
 
     def get(self, request):
-        docs_dir = Path(settings.REPO_ROOT) / "docs"
+        docs_dir = settings.WOCO_SITE_CONFIG.docs_dir
         items = []
         if not docs_dir.exists():
             return Response({"results": items})

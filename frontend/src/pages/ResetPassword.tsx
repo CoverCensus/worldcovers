@@ -10,7 +10,8 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useEffect, useMemo } from "react";
 import { syncCurrentUser } from "@/lib/auth";
 import { passwordPost } from "@/services/account";
-import { APP_NAME } from "@/constants/brand";
+import { useSiteInfo } from "@/hooks/useSiteInfo";
+import { resolveSiteBrand } from "@/services/site";
 
 interface ResetPasswordValues {
   password: string;
@@ -52,6 +53,7 @@ const ResetPassword = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { toast } = useToast();
+  const brand = resolveSiteBrand(useSiteInfo());
 
   const uid = useMemo(
     () => searchParams.get("uid")?.trim() ?? "",
@@ -114,7 +116,7 @@ const ResetPassword = () => {
               Reset your password
             </CardTitle>
             <CardDescription className="text-center">
-              Choose a new password for your {APP_NAME} account.
+              Choose a new password for your {brand.appName} account.
             </CardDescription>
           </CardHeader>
           <CardContent className="p-4 sm:p-6 pt-0">

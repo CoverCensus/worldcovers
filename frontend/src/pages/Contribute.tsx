@@ -32,6 +32,8 @@ import { getColors, type ColorOption } from "@/services/colors";
 import { getShapes, type ShapeOption } from "@/services/shapes";
 import { getPostOffices, type PostOfficeOption } from "@/services/postOffices";
 import { getCountyRegions, getRegions, type CountyOption, type StateOption } from "@/services/regions";
+import { useSiteInfo } from "@/hooks/useSiteInfo";
+import { hasSubregionCounty, pluralizeLabel, resolveSiteBrand } from "@/services/site";
 import { getMarkingByIdRaw, mapApiMarkingToRecord, normalizeImageUrl, resolveMarkingRoutingState, routingStateFromMarkingRecord, type MarkingRecord, type AssociatedDateSeen } from "@/services/markings";
 import { DatesSeenCard } from "@/components/DatesSeenCard";
 import { PendingCoverSection } from "@/components/PendingCoverSection";
@@ -350,6 +352,12 @@ const Contribute = () => {
   const markingFileInputRef = useRef<HTMLInputElement>(null);
 
   const user = useAuth();
+  const brand = resolveSiteBrand(useSiteInfo());
+  const primaryTiersKey = brand.primaryRegionTiers.join(",");
+  const showSubregionCounty = hasSubregionCounty(brand);
+  const regionLabel = brand.regionLabel;
+  const regionLower = regionLabel.toLowerCase();
+  const regionPluralLower = pluralizeLabel(regionLabel).toLowerCase();
   const { id: editMarkingIdParam } = useParams();
   const editMarkingIdRaw = editMarkingIdParam
     ? parseInt(String(editMarkingIdParam).replace(/^api-/, ""), 10)
@@ -651,7 +659,8 @@ const Contribute = () => {
   // the contributor may have authorization to submit for any state.
   useEffect(() => {
     let cancelled = false;
-    getRegions(false)
+    const primaryTiers = primaryTiersKey ? primaryTiersKey.split(",") : undefined;
+    getRegions(false, primaryTiers)
       .then((regions) => {
         if (cancelled) return;
         const seen = new Set<string>();
@@ -669,16 +678,18 @@ const Contribute = () => {
       })
       .catch((err) => {
         if (cancelled) return;
-        setTownOptionsError(err instanceof Error ? err.message : "Failed to load states");
+        setTownOptionsError(
+          err instanceof Error ? err.message : `Failed to load ${regionPluralLower}`,
+        );
         setStateOptions([]);
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [primaryTiersKey, regionPluralLower]);
 
-  // T70: the chosen state's Region id. Saved drafts and edits may carry the
-  // abbreviation ("VA") where the options carry names, so match either.
+  // T70: the chosen primary Region's id. Saved drafts and edits may carry the
+  // abbreviation where the options carry names, so match either.
   const stateRegionId = useMemo(() => {
     const wanted = state.trim().toLowerCase();
     if (!wanted) return null;
@@ -689,7 +700,7 @@ const Contribute = () => {
   }, [state, stateOptions]);
 
   useEffect(() => {
-    if (stateRegionId == null) {
+    if (!showSubregionCounty || stateRegionId == null) {
       setCountyOptions([]);
       return;
     }
@@ -708,7 +719,7 @@ const Contribute = () => {
     return () => {
       cancelled = true;
     };
-  }, [stateRegionId]);
+  }, [showSubregionCounty, stateRegionId]);
 
   useEffect(() => {
     setLoadingShapes(true);
@@ -1158,9 +1169,11 @@ const Contribute = () => {
 
     setState(typeof data.state === "string" ? data.state : "");
     setTown(sanitizeTown(typeof data.town === "string" ? data.town : ""));
-    // T70: the town's county, from its region links (current-first).
+    // T70: the town's subregion county, when COUNTY is a subregion tier.
     const regionRows = Array.isArray(data.regions) ? (data.regions as Array<Record<string, unknown>>) : [];
-    const countyRegion = regionRows.find((r) => String(r.region_tier ?? "").toUpperCase() === "COUNTY");
+    const countyRegion = showSubregionCounty
+      ? regionRows.find((r) => String(r.region_tier ?? "").toUpperCase() === "COUNTY")
+      : undefined;
     setCountyId(countyRegion && countyRegion.id != null ? String(countyRegion.id) : "");
     setCountyLabel(countyRegion ? String(countyRegion.name ?? "") : "");
     setCountyProposed("");
@@ -1213,7 +1226,7 @@ const Contribute = () => {
     } else {
       setDateFormatIds([]);
     }
-  }, [dateFormatOptions, shapeOptions]);
+  }, [dateFormatOptions, shapeOptions, showSubregionCounty]);
 
   // Load Marking record for edit-marking mode (from /edit/:id).
   //
@@ -3013,19 +3026,17 @@ const Contribute = () => {
                     <div className="space-y-2">
                       <div className="flex items-center gap-1">
                         <Label htmlFor="state">
-                          State <span className="text-destructive" aria-hidden="true">*</span>
+                          {regionLabel} <span className="text-destructive" aria-hidden="true">*</span>
                         </Label>
-                        <FieldHelp label="State">{STATE_HELP}</FieldHelp>
+                        <FieldHelp label={regionLabel}>{STATE_HELP}</FieldHelp>
                       </div>
                       <SearchableSelect
                         id="state"
                         value={state}
                         onValueChange={(value) => {
                           setState(value);
-                          // A county belongs to one state: when a chosen state is
-                          // replaced by another, the pick and a county typed for
-                          // the old state are emptied. Prefill sets the state before
-                          // the county and never passes through here.
+                          // A subregion county belongs to one primary Region: when a chosen
+                          // Region is replaced by another, clear the subregion county pick.
                           if (state && value !== state) {
                             setCountyId("");
                             setCountyLabel("");
@@ -3035,14 +3046,14 @@ const Contribute = () => {
                             setFieldErrors((prev) => ({ ...prev, state: undefined }));
                           }
                         }}
-                        placeholder="Select state..."
+                        placeholder={`Select ${regionLower}...`}
                         options={stateOptions}
                         loading={loadingTowns}
                         error={!!townOptionsError}
-                        errorMessage={townOptionsError ?? "Failed to load states"}
-                        searchPlaceholder="Search states..."
-                        emptyMessage="No state found."
-                        aria-label="State"
+                        errorMessage={townOptionsError ?? `Failed to load ${regionPluralLower}`}
+                        searchPlaceholder={`Search ${regionPluralLower}...`}
+                        emptyMessage={`No ${regionLower} found.`}
+                        aria-label={regionLabel}
                         triggerClassName={fieldErrors.state ? "border-destructive" : ""}
                       />
                       {fieldErrors.state && (
@@ -3050,46 +3061,48 @@ const Contribute = () => {
                       )}
                     </div>
 
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-1">
-                        <Label htmlFor="county">County</Label>
-                        <FieldHelp label="County">{COUNTY_HELP}</FieldHelp>
-                      </div>
-                      <SearchableSelect
-                        id="county"
-                        value={countyId}
-                        onValueChange={(value) => {
-                          setCountyId(value);
-                          setCountyLabel(countyOptions.find((c) => String(c.id) === value)?.name ?? "");
-                          // A pick from the list supersedes a typed county.
-                          if (value) setCountyProposed("");
-                        }}
-                        placeholder="Select county (optional)..."
-                        options={countyOptions.map((c) => ({ value: String(c.id), label: c.name }))}
-                        disabled={stateRegionId == null}
-                        loading={loadingCounties}
-                        searchPlaceholder="Search counties..."
-                        emptyMessage="No county found."
-                        aria-label="County"
-                      />
-                      <div className="space-y-1">
-                        <Label htmlFor="county-proposed" className="text-sm text-muted-foreground">
-                          County not listed
-                        </Label>
-                        <Input
-                          id="county-proposed"
-                          value={countyProposed}
-                          onChange={(e) => setCountyProposed(e.target.value)}
-                          maxLength={200}
-                          disabled={stateRegionId == null || countyId !== ""}
-                          placeholder="Type the county's name if it is missing from the list"
-                          aria-label="County not listed"
+                    {showSubregionCounty && (
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-1">
+                          <Label htmlFor="county">County</Label>
+                          <FieldHelp label="County">{COUNTY_HELP}</FieldHelp>
+                        </div>
+                        <SearchableSelect
+                          id="county"
+                          value={countyId}
+                          onValueChange={(value) => {
+                            setCountyId(value);
+                            setCountyLabel(countyOptions.find((c) => String(c.id) === value)?.name ?? "");
+                            // A pick from the list supersedes a typed county.
+                            if (value) setCountyProposed("");
+                          }}
+                          placeholder="Select county (optional)..."
+                          options={countyOptions.map((c) => ({ value: String(c.id), label: c.name }))}
+                          disabled={stateRegionId == null}
+                          loading={loadingCounties}
+                          searchPlaceholder="Search counties..."
+                          emptyMessage="No county found."
+                          aria-label="County"
                         />
-                        <p className="text-xs text-muted-foreground">
-                          An Editor will add a county that is missing from the list before approving.
-                        </p>
+                        <div className="space-y-1">
+                          <Label htmlFor="county-proposed" className="text-sm text-muted-foreground">
+                            County not listed
+                          </Label>
+                          <Input
+                            id="county-proposed"
+                            value={countyProposed}
+                            onChange={(e) => setCountyProposed(e.target.value)}
+                            maxLength={200}
+                            disabled={stateRegionId == null || countyId !== ""}
+                            placeholder="Type the county's name if it is missing from the list"
+                            aria-label="County not listed"
+                          />
+                          <p className="text-xs text-muted-foreground">
+                            An Editor will add a county that is missing from the list before approving.
+                          </p>
+                        </div>
                       </div>
-                    </div>
+                    )}
 
                     <div className="space-y-2">
                       <div className="flex items-center gap-1">
@@ -3115,7 +3128,7 @@ const Contribute = () => {
                             // Delay so click on a suggestion can register first.
                             window.setTimeout(() => setTownFocused(false), 120);
                           }}
-                          placeholder={state ? "Type a town or pick a suggestion" : "Select state first"}
+                          placeholder={state ? "Type a town or pick a suggestion" : `Select ${regionLower} first`}
                           aria-label="Town or city"
                           aria-autocomplete="list"
                           aria-expanded={townFocused && !!state}

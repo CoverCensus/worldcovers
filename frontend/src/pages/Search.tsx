@@ -27,6 +27,8 @@ import { useFilterOptions } from "@/hooks/useFilterOptions";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useMarkingYearRange } from "@/hooks/useMarkingYearRange";
 import { useAuth } from "@/hooks/useAuth";
+import { useSiteInfo } from "@/hooks/useSiteInfo";
+import { pluralizeLabel, resolveSiteBrand } from "@/services/site";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isTrueCircleShapeName } from "@/lib/shapeDisplay";
@@ -279,6 +281,11 @@ const Search = () => {
   const navigate = useNavigate();
   const { toast } = useToast();
   const authUser = useAuth();
+  const brand = resolveSiteBrand(useSiteInfo());
+  const regionLabel = brand.regionLabel;
+  const regionLower = regionLabel.toLowerCase();
+  const regionPlural = pluralizeLabel(regionLabel);
+  const regionPluralLower = regionPlural.toLowerCase();
 
   // Fetch filter options from API (colors, marking shapes, states)
   const { colorOptions, shapeOptions, stateOptions, isLoading: isLoadingFilters, error: filterError } =
@@ -769,7 +776,7 @@ const Search = () => {
               Catalog Search
             </h1>
             <p className="text-muted-foreground">
-              Search and filter through our comprehensive collection of American stampless postal markings.
+              {brand.searchSubtitle}
             </p>
           </div>
 
@@ -812,7 +819,7 @@ const Search = () => {
                         value={keywordSearch}
                         onChange={(e) => setKeywordSearch(e.target.value)}
                         className="pl-9"
-                        aria-label="Search records by code, inscription text, town, state, shape, lettering, color, or reference work code or name"
+                        aria-label={`Search records by code, inscription text, town, ${regionLower}, shape, lettering, color, or reference work code or name`}
                         disabled={filtersDisabled}
                       />
                     </div>
@@ -821,7 +828,7 @@ const Search = () => {
                   <div className="space-y-2">
                     <SortableLabel
                       htmlFor="state"
-                      label="State"
+                      label={regionLabel}
                       field="state"
                       currentSort={catalogSort}
                       onToggle={toggleSort}
@@ -830,15 +837,15 @@ const Search = () => {
                       id="state"
                       value={stateFilter}
                       onValueChange={setStateFilter}
-                      placeholder="All States"
-                      allOption={{ value: "all", label: "All States" }}
+                      placeholder={`All ${regionPlural}`}
+                      allOption={{ value: "all", label: `All ${regionPlural}` }}
                       options={Array.isArray(stateOptions) ? stateOptions : []}
                       loading={isLoadingFilters}
                       error={!!filterError}
-                      errorMessage="Failed to load states"
-                      searchPlaceholder="Search states..."
-                      emptyMessage="No state found."
-                      aria-label="Filter by state"
+                      errorMessage={`Failed to load ${regionPluralLower}`}
+                      searchPlaceholder={`Search ${regionPluralLower}...`}
+                      emptyMessage={`No ${regionLower} found.`}
+                      aria-label={`Filter by ${regionLower}`}
                       disabled={filtersDisabled}
                     />
                   </div>

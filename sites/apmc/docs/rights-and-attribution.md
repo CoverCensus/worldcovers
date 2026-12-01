@@ -1,0 +1,1 @@
+../../../docs/rights-and-attribution.md

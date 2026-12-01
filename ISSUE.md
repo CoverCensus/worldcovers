@@ -1,4 +1,4 @@
-# WorldCovers / APMC -- Open Work
+# WorldCovers -- Open Work
 
 This file lists work that is not finished. Nothing else belongs here.
 
@@ -18,7 +18,7 @@ This file lists work that is not finished. Nothing else belongs here.
 for the State column. If a State here differs from the card, the card is
 right; correct this file.
 
-Scope: WorldCovers / APMC only.
+Scope: WorldCovers across APMC and BPMC. Dataset-specific items carry an `[APMC]` or `[BPMC]` tag; shared platform items carry no dataset prefix.
 
 ## Terms Used In The Tables
 
@@ -102,6 +102,7 @@ not repeated here.
 | [T116](https://trello.com/c/ZzynsBi2) | Define the Editor county-data file format, load Texas counties on both sites, and let visitors browse and filter a state by county. | To Do | Texas county data is loaded on both sites, search and browse narrow by county, and towns without a county stay findable. |
 | Issue 31 / [T24](https://trello.com/c/2GkfHBtv) | Decide whether a Territory Region also parents under, or aliases to, its successor state for search. Today `region=MI` does not return Michigan Territory Markings. Region filtering is per Post Office, not per Marking. | Doing | Decision recorded in DECISIONS.md, "Account For Historical Regions In Search". |
 | (no card) | Hosted check that Manuscript Markings hide Shape and Dimensions in search results, and that Manuscripts: Only clears those filters. | Not recorded | Check passes on both sites, or a card is opened. |
+| [T126](https://trello.com/c/Akpo6NzG) | Make primary Region tiers, subregion tiers, Region/Editor UI labels, and the VA/WV split rule site-configurable so county-based Collections work without changing APMC. See [bpmc.plan](docs/devel/bpmc.plan). | Testing | APMC tests pass unchanged; BPMC tests verify COUNTY-tier Collections in Search, Submissions, catalog codes, and Editor permissions. |
 
 ## F3 Submission Workflow
 
@@ -133,9 +134,9 @@ not repeated here.
 | [T111](https://trello.com/c/nm6fkvro) | Reproduce and fix date-format code loss when reopening a draft or returned Marking submission on the edit form. | Doing | Stored date-format code appears in the form and survives submission, review, and approval unchanged across all edit paths, with regression tests. |
 | [T112](https://trello.com/c/b9lEwC29) | Decide who may re-target a returned Submission, then allow moving a returned Cover or Marking edit to another listing using the T38 search while keeping images and entered fields. | To Do | Both Entry types can be re-targeted, the review page shows old and new targets, and Collection routing follows the new state. |
 | [T113](https://trello.com/c/6WhVdWHh) | Show matching Cover thumbnails in the same-date warning and require confirmation on an exact type-and-date match before submitting. | To Do | Thumbnails render, exact matches ask for confirmation (excluding the Cover being edited), and partial dates remain advisory. |
-| [T119](https://trello.com/c/Sbg3DFih) | Replace the Marking page review checkbox with a clear confirmation bar (Confirm / Undo confirmation) and move Cover review above the gallery. | Doing | Hosted check passes on both sites and wording is accepted. |
+| [T119](https://trello.com/c/Sbg3DFih) | Replace the Marking page review checkbox with a clear confirmation bar (Confirm / Undo confirmation) and move Cover review above the gallery. | Testing | Hosted check passes on both sites and wording is accepted. |
 | [T121](https://trello.com/c/jBlywPqG) | Notify the submitter and Editor on the Cover form and review page when an entered Cover date becomes the Marking's earliest or latest date. | To Do | Qualifying dates show the notice on both screens, partial and unknown dates do not, and wording is accepted. |
-| [T124](https://trello.com/c/7cGnpSsa) | Show "Submit for Review" and "Submit & Approve" buttons for Editors on the Marking and Cover forms, reusing the existing approval endpoint. | Doing | Hosted check passes on both sites for assigned Collections, refused approval keeps a pending Submission, and linked Covers still review separately; acceptance. |
+| [T124](https://trello.com/c/7cGnpSsa) | Show "Submit for Review" and "Submit & Approve" buttons for Editors on the Marking and Cover forms, reusing the existing approval endpoint. | Testing | Hosted check passes on both sites for assigned Collections, refused approval keeps a pending Submission, and linked Covers still review separately; acceptance. |
 | [S35](https://trello.com/c/bR07CJPm) | Verify bulk approval. Known limit: the unknown-field safeguard that disables Approve on the single review page does not apply to bulk review. | Doing | Acceptance. |
 
 ## F5 Image Attachments
@@ -150,7 +151,7 @@ not repeated here.
 | [T87](https://trello.com/c/zYso8noz) | Acceptance of caption editing on saved images. | Testing | Acceptance. |
 | [T92](https://trello.com/c/GRCAFvqL) | Hosted check of the Cover draft offered from a whole-cover upload during a Marking edit. Known limit: an image already saved with an edit draft gets no offer on resume. | Testing | Acceptance. |
 | [T110](https://trello.com/c/Ko7cZzFg) | Hosted check of the "Open full size" upload link and root-cause check of reported image softness against original uploaded pixel dimensions. | Doing | Cause is established and either fixed or documented for contributors. |
-| [T120](https://trello.com/c/TnlXOZsT) | Show full uncropped markings in associated-markings thumbnails and other affected grids. | Doing | Hosted check passes on both sites; acceptance. |
+| [T120](https://trello.com/c/TnlXOZsT) | Show full uncropped markings in associated-markings thumbnails and other affected grids. | Testing | Hosted check passes on both sites; acceptance. |
 
 ## F6 Reference Work Management
 
@@ -183,7 +184,7 @@ not repeated here.
 | [S34](https://trello.com/c/F7fYDJLl) | Acceptance of the article authoring workflow: add or edit an article, publish it, confirm public rendering, confirm internal docs stay unpublished. | Testing | Acceptance. |
 | [T69](https://trello.com/c/BAU8GBYS) | Answer the open rights questions listed under "Not yet confirmed" in [rights-and-attribution.md](docs/rights-and-attribution.md): CC BY 4.0 coverage of catalog-derived listings, reuse of source text and page images, per-image creator and rights records, credit for later editors. | Testing | Answers recorded; the article section is updated; acceptance. |
 | [T91](https://trello.com/c/Ffca8oa3) | Acceptance of the IanThom Foundation funding line in Acknowledgements. | Testing | Acceptance. |
-| [T100](https://trello.com/c/vJVVYwI7) | Verify the revised guidance for imported listings and the updated [Getting Started screenshots](docs/devel/getting-started-screenshots.md) on production, and confirm the training video credit. | Doing | Production Help shows the approved guidance and credit, every guide image renders, and the wording is accepted. |
+| [T100](https://trello.com/c/vJVVYwI7) | Verify the revised guidance for imported listings and the updated [Getting Started screenshots](docs/devel/getting-started-screenshots.md) on production, and confirm the training video credit. | Testing | Production Help shows the approved guidance and credit, every guide image renders, and the wording is accepted. |
 | [T101](https://trello.com/c/6HTpRHmn) | Add a measurement guide to Help: ruler overlay for slanted rate marks and CDS. | To Do | Article published and allowlisted. |
 | [T115](https://trello.com/c/yybhFXaT) | Write a printable, task-based State Editor handbook. Review the revised Guidelines for State Editors before using them as a source. | To Do | Two State Editors review the handbook. It gives steps, screenshots, and reasons, and identifies open policy questions. |
 | [T117](https://trello.com/c/bCn8hscj) | Write a Color guide after the Society settles the names and their use. | To Do | Help gives examples and guidance for worn or faded ink, and the Color field links to it. |
@@ -198,6 +199,7 @@ not repeated here.
 | [S27](https://trello.com/c/tT4fnM4W) | Verify the manual deploy steps in [DEPLOY.md](docs/devel/DEPLOY.md#deploy-flow). | Testing | Target site, revision, and result recorded on the card; acceptance. |
 | [T51](https://trello.com/c/os08ghUA) | Operator dry-run of `purge_recycle_bin` and `verify_media_integrity` on each site. | Testing | Acceptance. |
 | [T51](https://trello.com/c/os08ghUA) | Decide whether to add an orphan-file sweep. Files on disk are never deleted today. | Testing | Decision recorded in DECISIONS.md, "Archive Before A Permanent Purge". |
+| [T127](https://trello.com/c/K4u6CFFD) | [BPMC] Migrate APMC staging on `woco.dev` (`wocod` / `/srv/woco` / `worldcovers` -> `apmc` / `/srv/apmc` / `apmc`) and provision an isolated `uk.woco.dev` instance (`bpmc` user, `/srv/bpmc`, `bpmc` database, port 8001, shared nginx `log_format`, certbot TLS, independent nightly backups) plus Cloudflare redirect from `britishpostmarkcatalog.org` to `https://uk.woco.dev`. See [bpmc.plan](docs/devel/bpmc.plan). | To Do | `woco.dev` runs APMC cleanly under `apmc`, `hellowoco.app` stays untouched, `uk.woco.dev` serves BPMC staging with closed signup, `britishpostmarkcatalog.org` redirects to it, and isolated backups succeed for both instances. |
 
 ## F11 Catalog Data Pipeline
 
@@ -246,6 +248,7 @@ and Reference Work before loading data or asking for review.
 
 | ID | Open work | State | Done when |
 |---|---|---|---|
+| [T128](https://trello.com/c/ytMtRcld) | [BPMC] Inspect one real British county catalog sample (from available county catalog sources) for pre-decimal rates, county abbreviations, non-county tiers, Reference Work citations/rights, and ASCII handling before schema changes or import to `uk.woco.dev`. See [bpmc.plan](docs/devel/bpmc.plan). | To Do | Findings and decisions are recorded, and one British county catalog is loaded and browsable on `uk.woco.dev` with verified Collections, catalog codes, and citations. |
 | [T85](https://trello.com/c/EEVZea3W) | Scope ASCC Volumes II and III. Confirm the proposed Volume III-first order, page ranges, usable source files, permission, and import logistics. | Doing | Agreed order, scope, permissions, and logistics recorded before import. |
 | [T94](https://trello.com/c/3PutrcL0) | Scope the Maine Philatelic Society data import. | Backlog | Scope recorded on the card. |
 | [T58](https://trello.com/c/MhF6jQex) | Verify a clean install of the optional bodger checkout per [PIPELINE.md](docs/devel/PIPELINE.md#optional-bodger-setup). | Testing | Install verified; acceptance. |
@@ -264,6 +267,7 @@ and Reference Work before loading data or asking for review.
 | [T29](https://trello.com/c/p4BvgCcQ) | Long-soak and large-data load runs. | Backlog | Runs recorded. |
 | [T79](https://trello.com/c/XLmTGnjK) | Acceptance of the faster backend test timing (MD5 test password hasher under `TESTING`). | Testing | Acceptance. |
 | [T90](https://trello.com/c/A3dTmufk) | Acceptance of the Django REST framework 3.18.3 upgrade. | Testing | Acceptance. |
+| [T125](https://trello.com/c/iMxSsa7i) | Add `WOCO_SITE_DIR` site packs (`sites/apmc` and `sites/bpmc`), move branding, Help docs, favicons, and default catalog code to site config, and show a closed-signup notice on `/auth` when a staging site has no production URL. See [bpmc.plan](docs/devel/bpmc.plan). | Testing | Existing tests pass under `sites/apmc`; new tests under `sites/bpmc` verify BPMC branding, staging closed-signup notice, fail-closed startup, and no APMC/USPCS leakage. |
 
 ## F13 Project Administration
 
@@ -301,4 +305,3 @@ Listed so nobody opens a card for them here.
 - Whether "Covercensus" and "Worldcovers" are the same entity for tax and
   billing: unanswered.
 - IanThom.org and ChinaOverprints: a separate project. Not tracked here.
-- British catalogs: a separate project. Not tracked here.

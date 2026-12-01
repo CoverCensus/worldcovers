@@ -240,7 +240,7 @@ def load_lookups(directory, actor, allow_missing):
 
 
 def office_candidates(items, edition, actor, publish=False):
-    regions = Region.objects.filter(region_tier__in=("STATE", "TERRITORY", "DISTRICT"))
+    regions = Region.objects.filter(region_tier__in=Region.configured_primary_tiers())
     by_code = {r.code: r for r in regions}
     office_regions = {}
     office_names = Counter()

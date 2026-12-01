@@ -47,7 +47,10 @@ Check responsibility before ordinary Image creation, updates, and deletion.
 Check both source and destination when moving an Image, including the linked
 Marking Regions for a Cover. Preserve existing Administrator overrides and
 Contributor restrictions. A County-only Post Office uses its parent primary
-Region for responsibility; County jurisdiction remains on PostOfficeRegion.
+Region for responsibility when `COUNTY` is in `subregion_tiers` (APMC); when
+`COUNTY` is a primary tier (BPMC), the County owns its own Collection (see
+"Drive Primary Region Tiers And VA/WV Split From Site Config"). County
+jurisdiction remains on PostOfficeRegion.
 
 **Don't:** Rely on a hidden button, a filtered screen, or permission to enter
 the review area as proof that the user may change any Entry.
@@ -135,9 +138,13 @@ cumulative credit; preserve the public-credit rule below when changing edits.
 
 ## Link A Submitted County To The Town Only When It Has None
 
-**Do:** Let a Marking submission name the county of its Post Office
+**Do:** When `COUNTY` is in `subregion_tiers` (`Region.has_subregion_county()`,
+as in APMC), let a Marking submission name the county of its Post Office
 (`county_id`, a COUNTY Region under the submitted state) and, at approval,
 link it through `PostOfficeRegion` when the town has no county link yet.
+When `COUNTY` is a primary Region tier (as in BPMC), omit the secondary County
+field and refuse `county_id` (see "Drive Primary Region Tiers And VA/WV Split
+From Site Config").
 Treat an absent or empty `county_id` as silence: no link changes. Show the
 Editor, before approval, whether the county will be linked or differs from
 the catalog's, computed on the server (`describe_county_intent`, exposed as
@@ -427,9 +434,12 @@ disable signup if needed rather than restoring an unguarded login route.
 **Do:** Let the backend say which site it is (`GET /api/v2/site/`: hostname,
 role, production URL, derived from `DJANGO_APP_HOSTNAME`, overridable with
 `WOCO_SITE_ROLE`) and let the SPA ask it once per page load. On a
-non-production site, turn the sign-in page's "Create account" into a link to
-production's `/auth` with a one-sentence notice, and badge the footer "Test
-site". Give Administrators a Dashboard card listing login requests (inactive
+non-production site with a configured `production_url`, turn the sign-in
+page's "Create account" into a link to production's `/auth` with a
+one-sentence notice, and badge the footer "Test site". When a staging site
+has an empty `WOCO_PRODUCTION_URL` (no production host yet), show a
+closed-signup notice with no link instead (see "Select Society Branding And
+Help Through WOCO_SITE_DIR Site Packs"). Give Administrators a Dashboard card listing login requests (inactive
 accounts with no usable password that have never signed in, left from the
 old request flow) with a link to each account in Django admin, where manual
 activation still happens. Keep that list superuser-only, because it carries
@@ -1167,28 +1177,37 @@ case where a draft appears on the record page.
 
 ## Name The Product From One Place
 
-**Do:** Take the product name from `frontend/src/constants/brand.ts`
-(`APP_NAME`, `APP_LONG_NAME`, `ORG_NAME`, `CONTACT_EMAIL`) on the frontend
-and from `settings.SITE_NAME` on the backend, including every email subject
-and body, the API schema title, the admin header and the allauth templates
-(the account adapter injects `site_name` into their context). Keep the seal
-as a PNG on a white background, regenerated into every icon from the one
-source file, with the icon file names unchanged. Pass the site name through
-`escape()` wherever an email body is built by hand.
+**Do:** Select active society branding, labels, and assets from the active
+site pack (`WOCO_SITE_DIR/site.json`, default `sites/apmc`), exposed by
+`GET /api/v2/site/` and `window.__WOCO_SITE__`, consumed through
+`useSiteInfo()` / `resolveSiteBrand()` on the frontend (with
+`frontend/src/constants/brand.ts` as the APMC fallback) and through
+`settings.SITE_NAME` and `settings.WOCO_SITE_CONFIG` on the backend, including
+every email subject and body, the API schema title, the admin header, and the
+allauth templates (the account adapter injects `site_name` into their context).
+Keep APMC's seal as a PNG on a white background, regenerated into every icon
+from the one source file, with the icon file names unchanged. Pass the site
+name through `escape()` wherever an email body is built by hand.
 
-**Don't:** Type "APMC", "WorldCovers" or the Society's name into a page,
-template, subject line or document by hand. Do not rename the localStorage
-keys (`worldcovers_user`, `worldcovers.*`): that signs every user out. Do
-not change the `worldcovers.org` mail addresses; they are real.
+**Don't:** Type "APMC", "BPMC", "WorldCovers", or a Society's name into a
+page, template, subject line, or document by hand. Do not rename the
+localStorage keys (`worldcovers_user`, `worldcovers.*`): that signs every user
+out. Do not change the `worldcovers.org` mail addresses; they are real.
 
-**Why:** The catalog presents as APMC with the Society seal on every
-screen, by decision of the U.S. Philatelic Classics Society. One constant
-per side makes a rename a one-line edit. Internal identifiers are not branding.
+**Why:** Each hosted catalog presents its sponsoring Society's name and seal
+on every screen while sharing one codebase. Keeping branding in one site pack
+per catalog prevents leakage and makes updates localized. Internal identifiers
+are not branding. See also "Select Society Branding And Help Through
+WOCO_SITE_DIR Site Packs" below.
 
-**Evidence:** [brand constants](frontend/src/constants/brand.ts),
+**Evidence:** [site_config.py](backend/woco/site_config.py),
+[brand constants](frontend/src/constants/brand.ts),
+[site service](frontend/src/services/site.ts),
 [account adapter](backend/common/account_adapter.py),
 [brand wording tests](backend/common/tests/test_brand_wording.py),
-[header test](frontend/src/components/Navigation.brand.test.tsx).
+[site config tests](backend/common/tests/test_site_config.py),
+[header test](frontend/src/components/Navigation.brand.test.tsx), and
+[BPMC branding test](frontend/src/components/SiteBranding.bpmc.test.tsx).
 
 ## End Every SPA API URL In A Slash
 
@@ -1345,3 +1364,63 @@ filter that still applies returns no results and looks like missing data.
 and [search tests](frontend/src/pages/Search.manuscripts.test.tsx).
 
 **Open work:** [Hosted check](ISSUE.md#f2-collection-discovery); no card.
+
+## Select Society Branding And Help Through WOCO_SITE_DIR Site Packs
+
+**Do:** Keep one shared WorldCovers core codebase and select society
+branding, default catalog code prefix, public Help Markdown, and favicons/assets
+via `WOCO_SITE_DIR` (default `sites/apmc`). Validate `site.json` fail-closed at
+Django startup, serve public branding through `GET /api/v2/site/` and the SPA
+bootstrap payload, hide Donate and Support UI whenever `donate_url` is null,
+and show a closed-signup notice on `/auth` when a staging site has an empty
+`WOCO_PRODUCTION_URL`.
+
+**Don't:** Fork the repository or maintain a long-lived society branch for
+branding changes, fall back to `https://hellowoco.app` when `production_url` is
+empty or invalid, or let a non-APMC site fall back to APMC favicons, Help docs,
+or PayPal links.
+
+**Why:** One shared codebase prevents bug-fix and security drift across
+catalogs while keeping each society's identity, assets, and staging signup
+behavior isolated.
+
+**Evidence:** [site_config.py](backend/woco/site_config.py),
+[views.py](backend/woco/views.py),
+[site.ts](frontend/src/services/site.ts),
+[test_site_config.py](backend/common/tests/test_site_config.py), and
+[SiteBranding.bpmc.test.tsx](frontend/src/components/SiteBranding.bpmc.test.tsx).
+
+**Open work:** [T125](ISSUE.md#f12-engineering) hosted verification;
+[T126](ISSUE.md#f2-collection-discovery) hosted verification.
+
+## Drive Primary Region Tiers And VA/WV Split From Site Config
+
+**Do:** Read `primary_region_tiers`, `subregion_tiers`, `region_label`,
+`editor_label`, and `enable_va_wv_split` from the active site pack
+(`WOCO_SITE_CONFIG` on the backend; `GET /api/v2/site/` and
+`window.__WOCO_SITE__` on the frontend). Resolve primary Regions, subregion
+inheritance (`Region.including_counties`), `PostOffice.region`, catalog code
+prefixes, Editor permissions, Region selectors, and secondary County fields
+through those configured tiers. Gate the Virginia/West Virginia pre-statehood
+cross-listing rule on `enable_va_wv_split`.
+
+**Don't:** Hardcode `("COUNTY", "CITY")` as subregions or
+`("STATE", "TERRITORY", "DISTRICT")` as primary tiers in live query or UI paths,
+walk a primary `COUNTY` Region up to its parent `COUNTRY` when `COUNTY` is not
+in `subregion_tiers`, or render a duplicate secondary County selector when
+`COUNTY` is already the primary Region tier.
+
+**Why:** APMC organizes Collections by State/Territory with optional County
+subregions, while BPMC organizes Collections directly by County. Reading tiers
+and labels from site config keeps both catalogs on one codebase without
+breaking APMC's State-and-County behavior.
+
+**Evidence:** [models.py](backend/common/models.py),
+[filters.py](backend/common/filters.py),
+[regions.ts](frontend/src/services/regions.ts),
+[test_region_tier_config.py](backend/common/tests/test_region_tier_config.py),
+and [RegionTiers.bpmc.test.tsx](frontend/src/pages/RegionTiers.bpmc.test.tsx).
+
+**Open work:** [T126](ISSUE.md#f2-collection-discovery) hosted verification;
+[T128](ISSUE.md#f11-catalog-data-pipeline) to confirm BPMC's final non-county
+tiers against a real British county catalog sample.

@@ -17,7 +17,7 @@ import { signOut, syncCurrentUser } from "@/lib/auth";
 import { signIn } from "@/services/account";
 import { getRedirectPath } from "@/lib/authRedirect";
 import { useSiteInfo } from "@/hooks/useSiteInfo";
-import { APP_NAME } from "@/constants/brand";
+import { resolveSiteBrand } from "@/services/site";
 
 interface AuthValues {
   email: string;
@@ -54,6 +54,7 @@ const Auth = () => {
   const { toast } = useToast();
   const redirectPath = getRedirectPath(location.state);
   const site = useSiteInfo(siteRetry);
+  const brand = resolveSiteBrand(site);
   const onTestSite = site !== null && !site.isProduction;
 
   useEffect(() => {
@@ -104,7 +105,7 @@ const Auth = () => {
         <Card className="w-full max-w-md shadow-archival-lg">
           <CardHeader className="space-y-1 p-4 sm:p-6">
             <CardTitle className="font-heading text-2xl text-center">
-              {APP_NAME} Account
+              {brand.appName} Account
             </CardTitle>
             <CardDescription className="text-center">
               Sign in below, or create an account if you do not have one yet
@@ -227,15 +228,21 @@ const Auth = () => {
                   <Button variant="outline" onClick={() => setSiteRetry((value) => value + 1)}>Retry site check</Button>
                 </>
               ) : onTestSite ? (
-                <>
+                site.productionUrl && site.productionHost ? (
+                  <>
+                    <p className="text-sm text-muted-foreground" role="note">
+                      This is the test site. Create your account on{" "}
+                      {site.productionHost}, then verify your email.
+                    </p>
+                    <Button asChild variant="outline" className="w-full">
+                      <a href={`${site.productionUrl}/auth`}>Create an account on {site.productionHost}</a>
+                    </Button>
+                  </>
+                ) : (
                   <p className="text-sm text-muted-foreground" role="note">
-                    This is the test site. Create your account on{" "}
-                    {site.productionHost}, then verify your email.
+                    This is a staging site. Public account signup is not open yet.
                   </p>
-                  <Button asChild variant="outline" className="w-full">
-                    <a href={`${site.productionUrl}/auth`}>Create an account on {site.productionHost}</a>
-                  </Button>
-                </>
+                )
               ) : (
                 <>
                   <p className="text-sm text-muted-foreground">

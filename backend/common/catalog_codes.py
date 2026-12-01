@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from django.conf import settings
 from django.db.models import BigIntegerField, Max, Model, TextField, Value
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast, Coalesce, NullIf, Substr, Trim
@@ -11,6 +12,14 @@ from common.models import Citation, Submission, Cover, Marking, ReferenceWork, R
 
 
 DEFAULT_REFERENCE_CODE = "APMC"
+
+
+def default_reference_code() -> str:
+    """Default catalog code prefix from the active site pack (Trello T125)."""
+    site_config = getattr(settings, "WOCO_SITE_CONFIG", None)
+    if site_config is not None:
+        return site_config.default_reference_code
+    return DEFAULT_REFERENCE_CODE
 # Every key a minted suggestion writes, so that stripping one strips all of them.
 # The three sidecars used to be omitted here, which meant each strip site removed
 # `catalog_code` and left `catalog_code_reference_code` behind -- so a viewer
@@ -213,7 +222,7 @@ def _build_suggestion(
     source: str,
     exclude_submission_id: int | None = None,
 ) -> CatalogCodeSuggestion:
-    reference = normalize_catalog_code(reference_code) or DEFAULT_REFERENCE_CODE
+    reference = normalize_catalog_code(reference_code) or default_reference_code()
     region_abbrev = normalize_catalog_code(region.abbrev).upper()
     if not region_abbrev:
         raise CatalogCodeError(
@@ -325,13 +334,13 @@ def _suggestion_from_existing(
     subject_type = "COVER" if _payload_is_cover(payload) else "MARKING"
     normalized = normalize_catalog_code(code)
     parts = normalized.split("-")
-    reference_code = parts[0] if len(parts) >= 3 else DEFAULT_REFERENCE_CODE
+    reference_code = parts[0] if len(parts) >= 3 else default_reference_code()
     region_abbrev = parts[1] if len(parts) >= 3 else ""
     prefix = "-".join(parts[:3]) if len(parts) >= 3 else normalized
     return CatalogCodeSuggestion(
         catalog_code=normalized,
         prefix=prefix,
-        reference_code=reference_code or DEFAULT_REFERENCE_CODE,
+        reference_code=reference_code or default_reference_code(),
         region_abbrev=region_abbrev,
         subject_type=subject_type,
         source="existing",
@@ -462,24 +471,24 @@ def _reference_code_for_cover(parent_marking: Marking) -> str:
         .first()
     )
     if citation is None:
-        return DEFAULT_REFERENCE_CODE
+        return default_reference_code()
     return _reference_code_from_work(citation.reference_work)
 
 
 def _reference_code_from_selected_payload(payload: dict[str, Any]) -> str:
     ref_id = _first_reference_work_id(payload)
     if ref_id is None:
-        return DEFAULT_REFERENCE_CODE
+        return default_reference_code()
     work = ReferenceWork.objects.filter(pk=ref_id).first()
     if work is None:
-        return DEFAULT_REFERENCE_CODE
+        return default_reference_code()
     return _reference_code_from_work(work)
 
 
 def _reference_code_from_work(work: ReferenceWork | None) -> str:
     if work is None:
-        return DEFAULT_REFERENCE_CODE
-    return normalize_catalog_code(work.code) or DEFAULT_REFERENCE_CODE
+        return default_reference_code()
+    return normalize_catalog_code(work.code) or default_reference_code()
 
 
 def _first_reference_work_id(payload: dict[str, Any]) -> int | None:

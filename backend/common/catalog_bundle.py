@@ -133,7 +133,7 @@ def _ensure_collections_for_regions(stdout):
 
     missing = Region.objects.filter(
         collection__isnull=True,
-        region_tier__in=("STATE", "TERRITORY", "DISTRICT"),
+        region_tier__in=Region.configured_primary_tiers(),
     ).order_by("pk")
     created = 0
     for region in missing:

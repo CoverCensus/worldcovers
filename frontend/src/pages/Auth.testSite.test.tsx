@@ -17,7 +17,7 @@ jest.mock("@/components/RequestLoginForm", () => ({
 jest.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: jest.fn() }) }));
 jest.mock("@/lib/api", () => ({ __esModule: true, default: { post: jest.fn() }, ensureCsrfToken: jest.fn() }));
 
-let mockSite: { isProduction: boolean; productionUrl: string; productionHost: string } | null = null;
+let mockSite: { isProduction: boolean; productionUrl: string | null; productionHost: string | null; appName?: string } | null = null;
 jest.mock("@/hooks/useSiteInfo", () => ({ useSiteInfo: () => mockSite }));
 
 function renderAuth() {
@@ -61,5 +61,19 @@ describe("Auth page request path (T84)", () => {
     expect(screen.queryByRole("note")).toBeNull();
     expect(screen.queryByRole("button", { name: "Create account" })).toBeNull();
     screen.getByRole("button", { name: /Retry/ });
+  });
+
+  it("on a staging-only site with no production URL shows a closed-signup notice without linking to APMC (T125)", () => {
+    mockSite = { isProduction: false, productionUrl: null, productionHost: null, appName: "BPMC" };
+    renderAuth();
+
+    screen.getByText("BPMC Account");
+    expect(screen.getByRole("note").textContent).toBe(
+      "This is a staging site. Public account signup is not open yet.",
+    );
+    expect(screen.queryByRole("link", { name: /Create an account on/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create account" })).toBeNull();
+    expect(document.body.textContent).not.toContain("hellowoco.app");
+    expect(document.body.textContent).not.toContain("APMC");
   });
 });

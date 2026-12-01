@@ -124,10 +124,11 @@ class SiteInfoTests(TestCase):
         response = self.client.get(SITE_URL)
 
         self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(
-            response.data,
-            {"hostname": "woco.dev", "role": "staging", "production_url": "https://hellowoco.app"},
-        )
+        self.assertEqual(response.data["hostname"], "woco.dev")
+        self.assertEqual(response.data["role"], "staging")
+        self.assertEqual(response.data["production_url"], "https://hellowoco.app")
+        self.assertEqual(response.data["site_code"], settings.WOCO_SITE_CONFIG.site_code)
+        self.assertEqual(response.data["app_name"], settings.WOCO_SITE_CONFIG.app_name)
 
     @override_settings(DJANGO_APP_HOSTNAME="hellowoco.app", WOCO_SITE_ROLE="production")
     def test_production_answers_production(self):

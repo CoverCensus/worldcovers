@@ -40,6 +40,8 @@ import {
   type SubmissionCardPresentation,
 } from "@/lib/submissionDisplay";
 import { useAuth } from "@/hooks/useAuth";
+import { useSiteInfo } from "@/hooks/useSiteInfo";
+import { pluralizeLabel, resolveSiteBrand } from "@/services/site";
 import imageNotAvailable from "@/assets/image-not-available.jpg";
 import { cn } from "@/lib/utils";
 import { coverTypeLabel } from "@/lib/coverTypes";
@@ -300,6 +302,11 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
   const location = useLocation();
   const { toast } = useToast();
   const user = useAuth();
+  const brand = resolveSiteBrand(useSiteInfo());
+  const regionLabel = brand.regionLabel;
+  const regionLower = regionLabel.toLowerCase();
+  const regionPlural = pluralizeLabel(regionLabel);
+  const regionPluralLower = regionPlural.toLowerCase();
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Issue #87: the dashboard's view (tab, page, page size, sort, filters) is
@@ -1430,7 +1437,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                   <div className="space-y-2">
                     <SortableLabel
                       htmlFor="state"
-                      label="State"
+                      label={regionLabel}
                       field="state"
                       currentSort={mySubmissionsSort}
                       onToggle={toggleMySubmissionsSort}
@@ -1439,15 +1446,15 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                       id="state"
                       value={stateFilter}
                       onValueChange={setStateFilter}
-                      placeholder="All States"
-                      allOption={{ value: "all", label: "All States" }}
+                      placeholder={`All ${regionPlural}`}
+                      allOption={{ value: "all", label: `All ${regionPlural}` }}
                       options={Array.isArray(stateOptions) ? stateOptions : []}
                       loading={isLoadingFilters}
                       error={!!filterError}
-                      errorMessage="Failed to load states"
-                      searchPlaceholder="Search states..."
-                      emptyMessage="No state found."
-                      aria-label="Filter by state"
+                      errorMessage={`Failed to load ${regionPluralLower}`}
+                      searchPlaceholder={`Search ${regionPluralLower}...`}
+                      emptyMessage={`No ${regionLower} found.`}
+                      aria-label={`Filter by ${regionLower}`}
                       disabled={filtersDisabled}
                     />
                   </div>
@@ -1963,7 +1970,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                     <div className="space-y-2">
                       <SortableLabel
                         htmlFor="editor-state-filter"
-                        label="State"
+                        label={regionLabel}
                         field="state"
                         currentSort={submissionQueueSort}
                         onToggle={toggleEditorHistorySort}
@@ -1972,15 +1979,15 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                         id="editor-state-filter"
                         value={editorStateFilter}
                         onValueChange={setEditorStateFilter}
-                        placeholder="All States"
-                        allOption={{ value: "all", label: "All States" }}
+                        placeholder={`All ${regionPlural}`}
+                        allOption={{ value: "all", label: `All ${regionPlural}` }}
                         options={Array.isArray(stateOptions) ? stateOptions : []}
                         loading={isLoadingFilters}
                         error={!!filterError}
-                        errorMessage="Failed to load states"
-                        searchPlaceholder="Search states..."
-                        emptyMessage="No state found."
-                        aria-label="Filter editor data by state"
+                        errorMessage={`Failed to load ${regionPluralLower}`}
+                        searchPlaceholder={`Search ${regionPluralLower}...`}
+                        emptyMessage={`No ${regionLower} found.`}
+                        aria-label={`Filter editor data by ${regionLower}`}
                         disabled={
                           editorHistoryLoading ||
                           isLoadingFilters ||

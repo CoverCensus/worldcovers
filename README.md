@@ -28,17 +28,20 @@ in [DECISIONS.md](./DECISIONS.md).
 
 New state Editors should read [Getting Started](./docs/getting-started.md).
 
-WorldCovers has three main code areas:
+WorldCovers has four main code areas:
 
 - [Common model](./backend/common): shared models, admin resources,
   API, and management commands.
-- [WoCo server](./backend/woco): Django settings, URL routing, and server
-  entry points.
+- [WoCo server](./backend/woco): Django settings, URL routing, site-pack
+  loading, and server entry points.
 - [Web UI](./frontend): React SPA served by Django in production and by Vite
   during frontend development.
+- [Site packs](./sites): per-catalog configuration (`site.json`), assets, and
+  Help docs selected via `WOCO_SITE_DIR` (defaults to `sites/apmc`).
 
 Public Help content is served from explicitly allowlisted Markdown documents
-in [docs](./docs) by `backend/common/api/help.py`. Developer and operator
+under `WOCO_SITE_DIR/docs` (default `sites/apmc/docs/`, symlinked to
+[docs](./docs)) by `backend/common/api/help.py`. Developer and operator
 material belongs under `docs/devel/`; adding a document does not publish it.
 
 For design and scope details, see [docs/devel/design.md](./docs/devel/design.md)

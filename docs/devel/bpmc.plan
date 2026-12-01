@@ -1,0 +1,155 @@
+# British Postal Markings Catalog (BPMC) Organization And Rollout Plan
+
+Status: Phases 1 and 2 implemented and locally verified on `catalog-split` (awaiting merge to `staging` and hosted verification). Phase 3 (host provisioning) and Phase 4 (first county catalog sample) remain pending.
+Audience: WorldCovers maintainers and operators. This file is internal and is not published in Help.
+
+## Agreed Decisions
+
+- **Sponsor and dataset:** The Royal Philatelic Society London (RPSL) serves the same sponsor role for the British Postal Markings Catalog (BPMC) that the U.S. Philatelic Classics Society (USPCS) serves for the American Postal Markings Catalog (APMC).
+- **Initial BPMC scope:** BPMC starts with available British county catalogs.
+- **Code organization:** Keep one shared WorldCovers core repository (`CoverCensus/worldcovers`, `staging` -> `main`). Do not maintain a long-lived `bpmc` branch or a separate fork while one team maintains both sites.
+- **Site configuration:** Store in-repo site packs under `sites/apmc/` and `sites/bpmc/` behind `WOCO_SITE_DIR` (defaulting to `sites/apmc` so existing APMC hosts work without `.env` changes). Using a directory path keeps it easy to move a society's pack into a separate repository later if governance requires it.
+- **Hosting and domains:** Co-host BPMC on the upgraded `woco.dev` server under `uk.woco.dev` with full process, filesystem, database, and backup isolation from APMC staging. Point `britishpostmarkcatalog.org` (and `www.britishpostmarkcatalog.org`) to redirect to `https://uk.woco.dev` for now, matching how `americanpostmarkcatalog.org` redirects to `https://hellowoco.app`.
+- **Initial site role:** Run `uk.woco.dev` with `WOCO_SITE_ROLE=staging` and an empty `WOCO_PRODUCTION_URL` because no RPSL Editors or Contributors are onboarded yet.
+- **Work tracking:** Use the single WorldCovers Trello board across all catalogs. Tag dataset-specific cards with both a title prefix (`[APMC]` or `[BPMC]`) and a matching Trello dataset label (`APMC` or `BPMC`), keeping existing `F1`-`F13` feature labels. Shared platform cards carry no dataset prefix.
+
+## Site-Pack Layout
+
+```text
+sites/
+  apmc/
+    site.json      # APMC / USPCS config, https://hellowoco.app, STATE/TERRITORY/DISTRICT primary, VA/WV split on
+    assets/        # society seal, hero image, favicons, site.webmanifest
+    docs/          # APMC public Help Markdown (served through the explicit allowlist)
+  bpmc/
+    site.json      # BPMC / RPSL config, production_url="", COUNTY primary, VA/WV split off, donate_url=null
+    assets/        # RPSL seal/placeholder, hero image, favicons, site.webmanifest
+    docs/          # BPMC public Help Markdown (served through the explicit allowlist)
+```
+
+`site.json` is loaded and validated at Django startup (fail closed on missing or invalid keys, matching `WOCO_SITE_ROLE` validation in `backend/woco/site_role.py`). Fields:
+
+- Identity: `site_code`, `app_name`, `app_long_name`, `org_name`, `org_url`, `contact_email`, `default_reference_code`.
+- Environment default: `default_production_url` (overridable by `WOCO_PRODUCTION_URL`; empty string allowed for staging-only sites with no production host yet).
+- Copy and policy: `donate_url` (nullable; hides Donate buttons and the Support section when null), `rights_statement`, `about_summary`, `home_subtitle`, `search_subtitle`.
+- Region and catalog behavior: `primary_region_tiers`, `subregion_tiers`, `region_label` (`State` vs. `County`), `editor_label` (`State Editor` vs. `County Editor`), `enable_va_wv_split` (`true` for APMC, `false` by default).
+
+## Phase 1: Core Site-Pack Plumbing And Staging Auth Fix
+
+Goal: Remove hardcoded APMC/USPCS branding and `hellowoco.app` fallbacks from core code with zero behavior change for APMC.
+
+### Backend changes
+
+- `backend/woco/settings.py`: Read `WOCO_SITE_DIR` (default `REPO_ROOT / "sites" / "apmc"`), load and validate `site.json`, and wire `SITE_NAME`, `WOCO_PRODUCTION_URL` default, API docs title/description, and admin headers from it.
+- `backend/common/catalog_codes.py`: Read `DEFAULT_REFERENCE_CODE` from the active site config instead of hardcoding `"APMC"`.
+- `backend/common/api/auth.py`: Extend `GET /api/v2/site/` (`SiteInfoView`) to return the public site configuration (identity, labels, optional `donate_url`, `rights_statement`, copy fields, `primary_region_tiers`, and nullable `production_url`) alongside `hostname` and `role`.
+- `backend/common/api/help.py`: Read allowlisted public Help Markdown from `WOCO_SITE_DIR / "docs"` while keeping the explicit `PUBLISHED_DOCS` allowlist rule unchanged.
+- `backend/woco/views.py`: Serve favicons and site assets from `WOCO_SITE_DIR / "assets"` before falling back to `frontend/dist` or `frontend/public`. Render HTML title and metadata from site config if needed on `ServeSPAView`.
+
+### Frontend changes
+
+- `frontend/src/services/site.ts`: Remove hardcoded `DEFAULT_PRODUCTION_URL = "https://hellowoco.app"`. Allow `productionUrl` and `productionHost` to be `null` when the backend returns an empty value. Map the public branding and region-tier fields returned by `GET /api/v2/site/`.
+- `frontend/src/pages/Auth.tsx`: Keep the existing staging link (`Create an account on <productionHost>`) when `onTestSite && site.productionUrl`. When `onTestSite && !site.productionUrl`, show a plain notice (`This is a staging site. Public account signup is not open yet.`) with no link, preventing a redirect to `hellowoco.app` or a redirect loop through `britishpostmarkcatalog.org`.
+- `frontend/src/constants/brand.ts` and UI consumers (`Navigation.tsx`, `Footer.tsx`, `SupportApmc.tsx`, `About.tsx`, `Index.tsx`, `Search.tsx`, `EditorRoster.tsx`, `ResetPassword.tsx`): Consume site branding, assets, copy, rights wording, and optional donation link from `useSiteInfo()` instead of hardcoded APMC/USPCS strings.
+
+### Verification for Phase 1
+
+- All existing backend and frontend tests pass with `WOCO_SITE_DIR=sites/apmc`.
+- New tests with `WOCO_SITE_DIR=sites/bpmc` verify:
+  - `GET /api/v2/site/` returns BPMC branding, `role="staging"`, and `production_url=""`.
+  - No APMC, USPCS, or `hellowoco.app` strings or PayPal controls appear in rendered BPMC pages or emails.
+  - `/auth` on BPMC staging displays the closed-signup notice without linking to APMC.
+  - Invalid or missing `site.json` refuses to start Django.
+
+## Phase 2: Config-Driven Primary Region Tiers
+
+Goal: Allow British counties (`COUNTY` tier) to act as primary Collections and Editor assignment units in BPMC without changing APMC's State-and-County behavior.
+
+### Current US-specific couplings to decouple
+
+- `backend/common/models.py`: `Region.SUBREGION_TIERS = ('COUNTY', 'CITY')` currently excludes `COUNTY` from primary jurisdictions, and `PostOffice.region` walks up from a `COUNTY` link to `parent_region`. Under BPMC county catalogs, that would route Editor responsibility, catalog codes, and display to a parent country instead of the County Collection.
+- `backend/common/api/v2/permissions.py`: `_get_user_assigned_regions` and `user_is_responsible_for_post_office` rely on `Region.including_counties()` and `PostOffice.region`.
+- `backend/common/filters.py`: Hardcoded Virginia/West Virginia split rule.
+- `frontend/src/services/regions.ts`: `STATE_SELECTOR_TIERS = ["STATE", "TERRITORY", "DISTRICT"]` drops `COUNTY` rows from Catalog Search and submission forms.
+
+### Changes
+
+- Drive primary vs. subregion tiers from site config (`primary_region_tiers`, `subregion_tiers`):
+  - APMC: `primary_region_tiers = ["STATE", "TERRITORY", "DISTRICT"]`, `subregion_tiers = ["COUNTY", "CITY"]`, `enable_va_wv_split = true`.
+  - BPMC: `primary_region_tiers = ["COUNTY", "COUNTRY", "OTHER"]` (finalize exact tier list in Phase 4 against a real county catalog), `subregion_tiers = ["CITY"]`, `enable_va_wv_split = false`.
+- Update `Region.matching_state_term()`, `Region.including_counties()`, `PostOffice.region`, `PostOfficeRegion.primary_links()`, and `frontend/src/services/regions.ts` to read configured tiers.
+- Replace hardcoded `"State"` and `"State editors"` UI labels with site-configured labels (`region_label`, `editor_label`).
+
+### Verification for Phase 2
+
+- All APMC tests (including VA/WV split, county linking on approval, Editor permission checks, and region dropdowns) pass unchanged under `sites/apmc`.
+- New BPMC tests verify that a `COUNTY`-tier Region with a Collection appears in Search and Submission selectors, mints `BPMC-<ABBREV>-M0001` catalog codes, and enforces Collection-scoped Editor permissions on Markings, Covers, Images, and Dates Seen.
+
+## Phase 3: Isolated `apmc` And `bpmc` Deployment On The `woco.dev` Host
+
+Run APMC staging (`woco.dev`) and BPMC staging (`uk.woco.dev`) as two symmetric, independent instances on the upgraded `woco.dev` host, both deploying from `staging`. Migrate the existing `wocod` / `/srv/woco` staging setup on `woco.dev` to `apmc` / `/srv/apmc` during this phase (`hellowoco.app` stays untouched on its own host).
+
+| Layer | APMC staging (`woco.dev`) | BPMC staging (`uk.woco.dev`) |
+| --- | --- | --- |
+| Linux service user | `apmc` | `bpmc` |
+| Checkout root | `/srv/apmc` | `/srv/bpmc` |
+| Config and secrets | `/srv/apmc/backend/.env`, `/srv/apmc/mysql.cnf` | `/srv/bpmc/backend/.env`, `/srv/bpmc/mysql.cnf` |
+| Media and static | `/srv/apmc/backend/media/`, `static/` | `/srv/bpmc/backend/media/`, `static/` |
+| MariaDB DB and user | `apmc` (`apmc@localhost`) | `bpmc` (`bpmc@localhost`) |
+| Gunicorn unit and port | `worldcovers-apmc.service` -> `127.0.0.1:8000` | `worldcovers-bpmc.service` -> `127.0.0.1:8001` |
+| Sudoers drop-in | `/etc/sudoers.d/apmc-deploy` | `/etc/sudoers.d/bpmc-deploy` |
+| Nginx site and log | `/etc/nginx/sites-available/apmc` (`woco.dev`) | `/etc/nginx/sites-available/bpmc` (`uk.woco.dev`) |
+| Backups | `/var/backups/apmc` (02:30 UTC) | `/var/backups/bpmc` (03:00 UTC) |
+
+### Host provisioning checklist and traps to avoid
+
+1. **Migrate APMC staging (`wocod` -> `apmc`, `/srv/woco` -> `/srv/apmc`):**
+   - Take a verified pre-change backup before modifying `woco.dev`.
+   - Create Linux service users `apmc` and `bpmc` (system users with home/shell matching existing deploy needs and SSH/operator group access as required).
+   - Move `/srv/woco` to `/srv/apmc` (updating ownership to `apmc:apmc` and re-creating `.venv` if absolute virtualenv paths point to `/srv/woco`), and move `/var/backups/woco` to `/var/backups/apmc` (owned by `apmc:apmc`).
+   - Dump the `worldcovers` MariaDB database into `apmc`, create `apmc@localhost` with privileges only on `apmc.*`, `test_apmc.*`, and `apmc\_%.*`, and update `/srv/apmc/mysql.cnf` and `/srv/apmc/backend/.env` (`DB_NAME=apmc`, `WOCO_SITE_DIR=/srv/apmc/sites/apmc`).
+   - Replace `worldcovers.service` with `worldcovers-apmc.service` (`User=apmc`, `Group=apmc`, `WorkingDirectory=/srv/apmc/backend`, `--bind 127.0.0.1:8000`), replace `/etc/sudoers.d/wocod-deploy` with `/etc/sudoers.d/apmc-deploy` (scoped only to `worldcovers-apmc`), and replace `worldcovers-backup.{service,timer}` with `worldcovers-backup-apmc.{service,timer}`.
+   - Once `woco.dev` is verified healthy on `apmc` / `/srv/apmc`, revoke `wocod@localhost`, drop the legacy `worldcovers` database on `woco.dev`, and remove the `wocod` Linux user and legacy `/etc/nginx/sites-enabled/woco` symlink.
+2. **Database isolation (`deploy/install-backup.sh` trap):** Grant `apmc@localhost` privileges only on `apmc.*`, `test_apmc.*`, and `apmc\_%.*`, and grant `bpmc@localhost` privileges only on `bpmc.*`, `test_bpmc.*`, and `bpmc\_%.*`. Neither account may access the other's database or rehearsal databases.
+3. **BPMC checkout and environment (`/srv/bpmc/backend/.env`):**
+   - Clone `CoverCensus/worldcovers` (`staging` branch) into `/srv/bpmc` owned by `bpmc:bpmc`, run `./deploy/deploy.sh` as `bpmc`.
+   - Set `DB_NAME=bpmc`, `DJANGO_APP_HOSTNAME=uk.woco.dev`, `WOCO_SITE_DIR=/srv/bpmc/sites/bpmc`, `WOCO_SITE_ROLE=staging`, `WOCO_PRODUCTION_URL=`, fresh `DJANGO_SECRET_KEY`, and `EMAIL_BACKEND=django.core.mail.backends.console.EmailBackend` until mail sending is needed. Omit `DEFAULT_FROM_EMAIL` or set it explicitly for BPMC so Django does not send with APMC sender text.
+4. **Systemd and sudoers for BPMC:** Install `/etc/systemd/system/worldcovers-bpmc.service` (`User=bpmc`, `Group=bpmc`, `WorkingDirectory=/srv/bpmc/backend`, `--bind 127.0.0.1:8001`). Grant `bpmc` NOPASSWD stop/start in `/etc/sudoers.d/bpmc-deploy` on `worldcovers-bpmc` only (never `worldcovers-apmc`).
+5. **Nginx shared log format trap:** `deploy/nginx-woco.conf.template` defines `log_format worldcovers_safe` inside the site file, which fails `nginx -t` if duplicated. Move `log_format worldcovers_safe` to `/etc/nginx/conf.d/worldcovers-log-format.conf`, serve `woco.dev` from `/etc/nginx/sites-available/apmc` (`/srv/apmc/...`, `127.0.0.1:8000`, `/var/log/nginx/apmc-access.log`), and serve `uk.woco.dev` from `/etc/nginx/sites-available/bpmc` (`/srv/bpmc/...`, `127.0.0.1:8001`, `/var/log/nginx/bpmc-access.log`).
+6. **TLS, HSTS, and cookies:** Issue a certbot TLS certificate for `uk.woco.dev` before opening traffic (`woco.dev` sends HSTS with `includeSubDomains`). Keep `SESSION_COOKIE_DOMAIN` and `CSRF_COOKIE_DOMAIN` unset (`None`, host-only) so sessions never cross between `woco.dev` and `uk.woco.dev`.
+7. **Domain redirect:** Configure Cloudflare redirect rules for `britishpostmarkcatalog.org` and `www.britishpostmarkcatalog.org` to redirect to `https://uk.woco.dev`.
+8. **Backups:** Install `worldcovers-backup-apmc.{service,timer}` (02:30 UTC, `User=apmc`, `/var/backups/apmc`, `WOCO_APP_ROOT=/srv/apmc`, `WOCO_DB_NAME=apmc`, `WOCO_MYSQL_CNF=/srv/apmc/mysql.cnf`, `WOCO_MEDIA_ROOT=/srv/apmc/backend/media`, `WOCO_SERVICE=worldcovers-apmc`) and `worldcovers-backup-bpmc.{service,timer}` (03:00 UTC, `User=bpmc`, `/var/backups/bpmc`, `WOCO_APP_ROOT=/srv/bpmc`, `WOCO_DB_NAME=bpmc`, `WOCO_MYSQL_CNF=/srv/bpmc/mysql.cnf`, `WOCO_MEDIA_ROOT=/srv/bpmc/backend/media`, `WOCO_SERVICE=worldcovers-bpmc`), plus matching per-instance alert units (`worldcovers-backup-alert-apmc@.service` and `worldcovers-backup-alert-bpmc@.service`) and an updated `/etc/update-motd.d/99-worldcovers-backup` checking both `/var/backups/apmc` and `/var/backups/bpmc`. Run first verified backups for both immediately.
+9. **Operator tooling and shared-host rule:** Update local staging scripts/skills that target `woco.dev` (such as `worldcovers-auth-sync`) from `wocod` / `/srv/woco` / `worldcovers` to `apmc` / `/srv/apmc` / `apmc`. Once real BPMC catalog data lives on `uk.woco.dev`, treat `/var/backups/bpmc` as production-grade (including off-box pulls) and do not run host-wide rebuilds or MariaDB restarts for APMC staging without checking BPMC first.
+
+## Phase 4: First BPMC County Catalog Sample
+
+Before adding any rate, currency, or British-specific schema changes, inspect one real permissioned British county catalog sample to settle:
+
+- **Rates and currency:** `Marking.rate_val` is currently a plain decimal and `frontend/src/pages/Contribute.tsx` labels it `Rate Value (cents)`. Confirm how pre-decimal British rates (pence, halfpence, shillings, pounds) appear in the source catalog and what minimal model/display change is needed.
+- **Region hierarchy and abbreviations:** Confirm county names, historical boundaries, 2-to-3-character abbreviations for catalog codes (`BPMC-<ABBREV>-M0001`), and whether any non-county Regions (such as London, Scotland, Ireland, or ship/overseas mail) need separate tiers.
+- **Reference Works and rights:** Record exact source citations, edition details, and confirmed reuse permissions for the BPMC `rights-and-attribution.md` Help article.
+- **Character set:** Flag any non-ASCII inscriptions or catalog text before import so handling is decided explicitly under the project's ASCII policy.
+
+## Trello Board And Project Documentation Status
+
+Completed:
+
+1. **Trello board (`WorldCovers`):**
+   - Created `APMC` and `BPMC` dataset labels alongside existing `F1`-`F13` labels.
+   - Opened `T125` (Phase 1, `F12`, `Testing`), `T126` (Phase 2, `F2`/`F7`, `Testing`), `T127` (`[BPMC]`, Phase 3, `F10`/`F13`/`BPMC`, `To Do`), and `T128` (`[BPMC]`, Phase 4, `F11`/`BPMC`, `To Do`).
+2. **Project documents:**
+   - Updated `ISSUE.md` scope to WorldCovers (`APMC` and `BPMC`), removed the "British catalogs: a separate project" exclusion, and added `T125`-`T128`.
+   - Added lasting rules for `WOCO_SITE_DIR` site packs and configurable primary Region tiers to `DECISIONS.md`, and updated `README.md` and `docs/devel/model.md`.
+
+Remaining (during Phase 3):
+
+- Document the verified co-hosted `apmc` / `bpmc` layout and shared nginx `log_format` convention in `docs/devel/DEPLOY.md`, and update staging operator tooling (`worldcovers-auth-sync`) once `woco.dev` is migrated.
+
+## End-To-End Acceptance Criteria
+
+- `woco.dev` and `hellowoco.app` continue to run APMC with no branding, permission, search, or signup regressions.
+- `https://uk.woco.dev` serves BPMC with RPSL branding, `GET /api/v2/site/` reporting `role="staging"` and empty `production_url`, closed public signup, and no APMC/USPCS references.
+- `https://britishpostmarkcatalog.org` and `https://www.britishpostmarkcatalog.org` redirect cleanly to `https://uk.woco.dev`.
+- `bpmc` cannot read `/srv/apmc` secrets or access the `apmc` database; `apmc` cannot read `/srv/bpmc` secrets or access the `bpmc` database.
+- Nightly verified backups succeed independently for both `/var/backups/apmc` and `/var/backups/bpmc`.
+- One British county catalog is loaded and browsable on `uk.woco.dev` with verified county Collections, catalog codes, and citations.

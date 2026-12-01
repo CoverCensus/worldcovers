@@ -4,6 +4,7 @@
 ###################################################################################################
 from datetime import date
 
+from django.conf import settings
 import django_filters
 from django.db.models import Q
 from rest_framework import filters
@@ -47,14 +48,17 @@ WV_STATEHOOD_DATE = date(1863, 6, 20)
 PRE_STATEHOOD_PREDICATE = Q(date__lte=WV_STATEHOOD_DATE)
 
 
+def va_wv_split_enabled() -> bool:
+    """True when the active site pack enables pre-statehood VA/WV cross-listing."""
+    config = getattr(settings, "WOCO_SITE_CONFIG", None)
+    return True if config is None else bool(config.enable_va_wv_split)
+
+
 def pre_statehood_wv_marking_ids():
     """Markings at West Virginia towns with evidence of pre-statehood use.
 
-    EVIDENCE REQUIRED, never inferred. Reese, 2026-08-25: "under no
-    circumstances should it cross unless told. If any date is predated before
-    June 20 1863, then you mark it as cross." So an UNDATED marking does not
-    cross-list -- 92 of them on prod at the time of writing. Absence of a date
-    is not evidence of an early one.
+    EVIDENCE REQUIRED, never inferred. Returns an empty queryset when the
+    active site pack disables the VA/WV split (Trello T126).
 
     Three implementation constraints, each a documented failure in this repo:
 
@@ -64,11 +68,10 @@ def pre_statehood_wv_marking_ids():
       path, where a second multi-valued relation would fan the result out.
 
     * ANY date qualifies, so this queries dates_seen directly rather than
-      Marking.earliest_seen. The two agree on today's data (1,066 either way),
-      which makes the choice look arbitrary -- it is not. #121 changed
-      earliest_seen to resolve by SPAN CONTAINMENT, so it is no longer a strict
-      minimum: a coarse YEAR row can be absorbed into a later precise date
-      inside its span. Reading the dates says what the rule says.
+      Marking.earliest_seen. #121 changed earliest_seen to resolve by SPAN
+      CONTAINMENT, so it is no longer a strict minimum: a coarse YEAR row can
+      be absorbed into a later precise date inside its span. Reading the dates
+      says what the rule says.
 
     * A bare YEAR is stored as its floor, 1863-01-01
       (DateSeen.generated_date_for_parts), so "1863" qualifies. That is
@@ -78,20 +81,19 @@ def pre_statehood_wv_marking_ids():
     the marking existed pre-statehood. Same scope compute_marking_date_ranges
     already walks (date_range.py).
     """
+    if not va_wv_split_enabled():
+        return Marking.objects.none().values("pk")
+
     from .models import Cover, DateSeen, PostOffice
 
     # Resolve WV's primary-tier regions FIRST, on Region's own columns, then
     # match the junction against that set in a single filter().
     #
-    # ⛔ The obvious spelling is wrong and was written here first:
-    #     PostOffice.objects.filter(post_office_regions__region__abbrev="WV")
-    #       .exclude(post_office_regions__region__region_tier__in=SUBREGION_TIERS)
-    # The .exclude() crosses the junction, so it compiles to NOT EXISTS and
-    # means "this town has NO county link at all" -- which dropped every WV
-    # town that has one, i.e. all of them. Same shape as the measured failure
-    # in views.py town_options, where it left 593 of 2,162 post offices.
+    # Do not rewrite as PostOffice.exclude(post_office_regions__region__region_tier__in=...):
+    # excluding across the junction compiles to NOT EXISTS and drops every WV
+    # town that also has a county link.
     wv_regions = Region.objects.filter(abbrev__iexact="WV").exclude(
-        region_tier__in=Region.SUBREGION_TIERS)
+        region_tier__in=Region.configured_subregion_tiers())
     wv_towns = PostOffice.objects.filter(
         post_office_regions__region__in=wv_regions).values("pk")
 
@@ -120,9 +122,9 @@ def filter_markings_by_state_term(queryset, value):
     A blank term is a no-op, not "match nothing" -- django-filter calls the
     method for an empty `?state=` and the list must stay whole.
 
-    Issue #123: when the term resolves to Virginia, pre-statehood West Virginia
-    markings are included as well. One entry, two filter memberships -- the
-    marking's own state stays West Virginia.
+    Issue #123: when the term resolves to Virginia and VA/WV split is enabled,
+    pre-statehood West Virginia markings are included as well. One entry, two
+    filter memberships -- the marking's own state stays West Virginia.
 
     ONE .filter() with an OR'd Q, not two chained .filter() calls. Two calls
     against the same to-many emit two separate joins on post_office_region and
@@ -137,8 +139,8 @@ def filter_markings_by_state_term(queryset, value):
     regions = regions_matching_state_term(value)
     predicate = Q(post_office__post_office_regions__region__in=regions)
 
-    if regions.filter(abbrev__iexact="VA").exclude(
-        region_tier__in=Region.SUBREGION_TIERS
+    if va_wv_split_enabled() and regions.filter(abbrev__iexact="VA").exclude(
+        region_tier__in=Region.configured_subregion_tiers()
     ).exists():
         predicate |= Q(pk__in=pre_statehood_wv_marking_ids())
 
