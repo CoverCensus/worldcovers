@@ -8,55 +8,94 @@ Source of truth:
 - App build steps: `deploy/deploy.sh`
 - Data refresh: `tools/reload_data.sh`
 - Service definition: `deploy/worldcovers.service`
+- Instance names, users, and paths: `docs/devel/DEPLOY.md`, section Hosts
+
+## Instances
+
+Three instances run on two servers. Commands below use the placeholders in
+the header row; substitute the values for the instance you are working on.
+This table mirrors [DEPLOY.md Hosts](DEPLOY.md#hosts); change both together.
+
+| Instance | Host | `<user>` | `<root>` | `<service>` | `<db>` | `<backups>` |
+| --- | --- | --- | --- | --- | --- | --- |
+| APMC production | `hellowoco.app` | `wocod` | `/srv/woco` | `worldcovers` | `worldcovers` | `/var/backups/woco` |
+| APMC staging | `woco.dev` | `apmc` | `/srv/apmc` | `worldcovers-apmc` | `apmc` | `/var/backups/apmc` |
+| BPMC staging | `uk.woco.dev` (same server as `woco.dev`) | `bpmc` | `/srv/bpmc` | `worldcovers-bpmc` | `bpmc` | `/var/backups/bpmc` |
 
 ## Service Management
 
-WorldCovers runs as the `worldcovers` systemd service backed by gunicorn.
+Each instance runs as its own systemd service backed by gunicorn. On the
+staging server, `worldcovers-apmc` and `worldcovers-bpmc` run side by side;
+stopping one does not affect the other.
 
 ```sh
-sudo systemctl status worldcovers
-sudo systemctl stop worldcovers
-sudo systemctl start worldcovers
-sudo systemctl restart worldcovers
-sudo journalctl -u worldcovers -f
+sudo systemctl status <service>
+sudo systemctl stop <service>
+sudo systemctl start <service>
+sudo systemctl restart <service>
+sudo journalctl -u <service> -f
 ```
 
 Expected exit code for successful commands: `0`.
 
 ## Manual Deploy
 
-This is the canonical manual deploy sequence. From the host as `wocod`, use
-`origin/staging` on staging and `origin/main` on production:
+The deploy procedure is written once, in
+[DEPLOY.md Deploy Flow](DEPLOY.md#deploy-flow): local verification first, then
+one copy-paste block per instance (APMC staging as `apmc`, BPMC staging as
+`bpmc`, production as `wocod`), then the `GET /api/v2/site/` checks. Staging
+deploys `origin/staging`; production deploys `origin/main`.
 
-```sh
-cd /srv/woco
-git fetch origin
-git reset --hard origin/staging
-sudo -n /bin/systemctl stop worldcovers
-./deploy/deploy.sh
-sudo -n /bin/systemctl start worldcovers
-```
-
-`deploy/deploy.sh` syncs Python dependencies, runs migrations, builds the
-frontend, and collects static files. It does not start or stop the service.
-
-For key rotation, unit-file updates, and sudoers requirements, see
-[DEPLOY.md](DEPLOY.md).
+For key rotation, unit-file updates, and sudoers requirements, see the other
+sections of [DEPLOY.md](DEPLOY.md).
 
 ## Data Refresh
 
-From a local checkout with prepared `tools/wip/` and `backend/media/` data:
+From a local checkout with prepared `tools/wip/` and `backend/media/` data,
+run `tools/push_data.sh` (cwd: repo root; expected exit code `0`). Three env
+vars pick the instance; set all three together for a staging instance:
+
+| Env var | Meaning | Default (production) |
+| --- | --- | --- |
+| `WOCO_HOST` | SSH target, `you@host` | `$WOCO_DEPLOY_USER@hellowoco.app` |
+| `WOCO_REMOTE_USER` | `<user>` from [Instances](#instances) | `wocod` |
+| `WOCO_REMOTE_ROOT` | `<root>` from [Instances](#instances) | `/srv/woco` |
+
+APMC production (defaults):
 
 ```sh
 ./tools/push_data.sh --dry-run
 ./tools/push_data.sh --import --state VA
 ```
 
-`--import` runs `tools/reload_data.sh` on the server as `wocod` for the
-selected bundle. The reload truncates and replaces all catalog import
-tables but does not touch submission, version, or recycle-bin history; see
+APMC staging (`woco.dev`):
+
+```sh
+WOCO_HOST=you@woco.dev WOCO_REMOTE_USER=apmc WOCO_REMOTE_ROOT=/srv/apmc ./tools/push_data.sh --dry-run
+WOCO_HOST=you@woco.dev WOCO_REMOTE_USER=apmc WOCO_REMOTE_ROOT=/srv/apmc ./tools/push_data.sh --import --state VA
+```
+
+BPMC staging (`uk.woco.dev`):
+
+```sh
+WOCO_HOST=you@uk.woco.dev WOCO_REMOTE_USER=bpmc WOCO_REMOTE_ROOT=/srv/bpmc ./tools/push_data.sh --dry-run
+WOCO_HOST=you@uk.woco.dev WOCO_REMOTE_USER=bpmc WOCO_REMOTE_ROOT=/srv/bpmc ./tools/push_data.sh --import --state VA
+```
+
+Pushed files are owned `<user>:<user>`. `--import` then runs
+`<root>/tools/refresh_data.sh` on the server as `<user>` for the selected
+bundle. The refresh keeps existing catalog records (the importer skips
+existing natural keys); see [TOOLS.md](TOOLS.md#toolsrefresh_datash). It
+does not truncate. For a full truncate-and-replace, run
+`<root>/tools/reload_data.sh` on the server as `<user>` instead; the reload
+truncates and replaces all catalog import tables but does not touch
+submission, version, or recycle-bin history. See
 [TOOLS.md](TOOLS.md#toolsreload_datash) for exactly what it runs and when to
 pair it with `wipe_user_data`.
+
+Your SSH user needs a scoped sudoers drop-in on the server for each instance
+it pushes to; the exact lines are in the header comment of
+`tools/push_data.sh`.
 
 ## Auth Backups
 
@@ -105,15 +144,20 @@ scp <prod>:/tmp/woco-auth.json ./woco-auth.json
 scp ./woco-auth.json <your-user>@<target-server>:/tmp/woco-auth.json
 ```
 
-Restore on the target host, dry-run first:
+Restore on the target instance, dry-run first. Use the target's `<user>`
+and `<root>` from [Instances](#instances); this example targets APMC staging
+on `woco.dev`:
 
 ```sh
-sudo -u wocod -H bash -lc \
-  'export PATH=$HOME/.local/bin:$PATH && cd /srv/woco && ./woco restore_auth /tmp/woco-auth.json --dry-run'
+sudo -u apmc -H bash -lc \
+  'export PATH=$HOME/.local/bin:$PATH && cd /srv/apmc && ./woco restore_auth /tmp/woco-auth.json --dry-run'
 
-sudo -u wocod -H bash -lc \
-  'export PATH=$HOME/.local/bin:$PATH && cd /srv/woco && ./woco restore_auth /tmp/woco-auth.json'
+sudo -u apmc -H bash -lc \
+  'export PATH=$HOME/.local/bin:$PATH && cd /srv/apmc && ./woco restore_auth /tmp/woco-auth.json'
 ```
+
+The `apmc` user must be able to read `/tmp/woco-auth.json`; after `scp`, run
+`sudo chown apmc /tmp/woco-auth.json` if it cannot.
 
 Behavior notes:
 
@@ -130,7 +174,7 @@ Clean up after the restore is confirmed:
 
 ```sh
 rm -f ./woco-auth.json                                   # local copy
-sudo -u wocod -H bash -lc 'rm -f /tmp/woco-auth.json'    # on the target
+sudo rm -f /tmp/woco-auth.json                           # on the target
 # and remove /tmp/woco-auth.json on prod
 ```
 
@@ -187,12 +231,18 @@ not establish that Hawaii has been transferred.
 
 ## Database Restore
 
-Snapshots are taken nightly by `worldcovers-backup.timer` and live under
-`/var/backups/woco/snapshots/`. Full detail in [BACKUP.md](BACKUP.md).
+Each instance has its own nightly timer and snapshot directory: production
+uses `worldcovers-backup.timer` and `/var/backups/woco/snapshots/`; staging
+uses `worldcovers-backup-apmc.timer` (`/var/backups/apmc`) and
+`worldcovers-backup-bpmc.timer` (`/var/backups/bpmc`). Full detail in
+[BACKUP.md](BACKUP.md).
+
+The backup and restore scripts default to the production instance. The
+production commands:
 
 ```sh
 # health, without logging in
-ssh <your-user>@<host> 'cat /var/backups/woco/STATUS.json'
+ssh <your-user>@hellowoco.app 'cat /var/backups/woco/STATUS.json'
 
 # on-demand snapshot before something destructive (no password needed)
 sudo -u wocod /usr/local/sbin/worldcovers-backup --tag pre-something
@@ -209,6 +259,30 @@ sudo -u wocod /usr/local/sbin/worldcovers-restore \
 
 Expected exit code: `0`.
 
+On the staging server, pass the instance settings to each script with `env`
+(the same variables the per-instance timers set). APMC staging:
+
+```sh
+ssh <your-user>@woco.dev 'cat /var/backups/apmc/STATUS.json'
+
+sudo -u apmc env WOCO_BACKUP_DIR=/var/backups/apmc WOCO_APP_ROOT=/srv/apmc WOCO_DB_NAME=apmc \
+  /usr/local/sbin/worldcovers-backup --tag pre-something
+
+sudo -u apmc env WOCO_BACKUP_DIR=/var/backups/apmc WOCO_APP_ROOT=/srv/apmc WOCO_DB_NAME=apmc \
+  WOCO_SERVICE=worldcovers-apmc \
+  /usr/local/sbin/worldcovers-restore --snapshot <name> --into apmc_rehearsal
+
+sudo -u apmc env WOCO_BACKUP_DIR=/var/backups/apmc WOCO_APP_ROOT=/srv/apmc WOCO_DB_NAME=apmc \
+  WOCO_SERVICE=worldcovers-apmc \
+  /usr/local/sbin/worldcovers-restore --snapshot <name> --into apmc \
+  --i-understand-this-overwrites $(hostname)
+```
+
+For BPMC staging, replace every `apmc` in those commands with `bpmc`.
+Expected exit code: `0`. A restore without these variables targets the
+production defaults (`/srv/woco`, database `worldcovers`) and fails on the
+staging server.
+
 **Always restore both halves.** The dump contains the `images` rows but not
 the files -- `MEDIA_ROOT` is a directory on disk. A database-only restore gives a
 complete-looking catalog with every image link broken.
@@ -223,7 +297,8 @@ the current environment status.
 
 Run the one-time django-reversion baseline after the skip-list code is live.
 The order matters because excluded audit/snapshot models should not get
-baseline revisions.
+baseline revisions. Run as the instance's `<user>` from its `<root>` (see
+[Instances](#instances)); production shown:
 
 ```sh
 cd /srv/woco
@@ -234,7 +309,8 @@ Expected exit code: `0`. The command prints per-model counts.
 
 Run revision pruning manually as needed, for example monthly. No systemd timer
 or cron job is installed for *revision pruning* yet (the only timer this project
-installs is `worldcovers-backup.timer`; see [BACKUP.md](BACKUP.md)).
+installs is the backup timer; see [BACKUP.md](BACKUP.md)). Again run as
+`<user>` from `<root>`; production shown:
 
 ```sh
 cd /srv/woco
@@ -259,11 +335,15 @@ For management command details, see [TOOLS.md](TOOLS.md).
 
 ## Runtime Environment
 
-Production and staging read:
+Each instance reads its own files under its `<root>` (see
+[Instances](#instances)):
 
-- `/srv/woco/mysql.cnf`: database credentials.
-- `/srv/woco/backend/.env`: `DEBUG`, `DJANGO_SECRET_KEY`, and other
-  decouple-backed Django settings. Written by `deploy/provision.sh`.
+- `<root>/mysql.cnf`: database credentials.
+- `<root>/backend/.env`: `DEBUG`, `DJANGO_SECRET_KEY`, and other
+  decouple-backed Django settings. Written by `deploy/provision.sh`. This is
+  also where the site is chosen: `WOCO_SITE_DIR` (`sites/apmc` or
+  `sites/bpmc`; unset means `sites/apmc`), `WOCO_SITE_ROLE`, and
+  `WOCO_PRODUCTION_URL`.
 
 For the full picture of which env file lives where and who reads it, see
 [BUILD.md](BUILD.md#environment-files).

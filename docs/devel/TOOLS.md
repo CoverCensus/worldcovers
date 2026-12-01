@@ -591,24 +591,37 @@ before running one against a server.
 
 ### `tools/push_data.sh`
 
-Run from a local checkout:
+Run from a local checkout (cwd: repo root):
 
 ```sh
-WOCO_HOST=woco.dev ./tools/push_data.sh
-WOCO_HOST=woco.dev ./tools/push_data.sh --dry-run
-WOCO_HOST=woco.dev ./tools/push_data.sh --state VA
-WOCO_HOST=woco.dev ./tools/push_data.sh --import --state VA
-WOCO_HOST=woco.dev ./tools/push_data.sh --import --bundle-dir tools/wip/out/v1_va
+./tools/push_data.sh
+./tools/push_data.sh --dry-run
+./tools/push_data.sh --state VA
+./tools/push_data.sh --import --state VA
+./tools/push_data.sh --import --bundle-dir tools/wip/out/v1_va
 ```
 
 Expected exit code: `0`.
 
-Syncs local `tools/wip/` and `backend/media/` to the staging host. With
-`--import`, it runs `/srv/woco/tools/refresh_data.sh` remotely as `wocod` for
-the selected bundle. `--state VA` resolves to `tools/wip/out/v1_va`.
+Syncs local `tools/wip/` and `backend/media/` to the selected host, owned
+`<user>:<user>` (`<user>` is `WOCO_REMOTE_USER`, `<root>` is
+`WOCO_REMOTE_ROOT`; both per instance in
+[RUNBOOK.md Instances](RUNBOOK.md#instances)). With `--import`, it runs `<root>/tools/refresh_data.sh`
+remotely as `<user>` for the selected bundle. `--state VA` resolves to
+`tools/wip/out/v1_va`. With `--state`, only that state's bundle and media
+directory are uploaded.
 
-With `--state`, only that state's bundle and media directory are uploaded.
-Set `WOCO_HOST=woco.dev` for staging; the default host is `hellowoco.app`.
+The defaults target APMC production (`hellowoco.app`, user `wocod`, root
+`/srv/woco`). For a staging instance set all three env vars:
+
+```sh
+# APMC staging
+WOCO_HOST=you@woco.dev WOCO_REMOTE_USER=apmc WOCO_REMOTE_ROOT=/srv/apmc ./tools/push_data.sh --state VA
+# BPMC staging
+WOCO_HOST=you@uk.woco.dev WOCO_REMOTE_USER=bpmc WOCO_REMOTE_ROOT=/srv/bpmc ./tools/push_data.sh --state VA
+```
+
+See [RUNBOOK.md Data Refresh](RUNBOOK.md#data-refresh) for the env var table.
 
 ### `tools/refresh_data.sh`
 
