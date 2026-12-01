@@ -616,7 +616,7 @@ class PostOfficeViewSet(viewsets.ModelViewSet):
         """
         pairs = (
             PostOfficeRegion.objects
-            .exclude(region__region_tier__in=Region.SUBREGION_TIERS)
+            .exclude(region__region_tier__in=Region.configured_subregion_tiers())
             .exclude(post_office__name__isnull=True)
             .exclude(post_office__name__exact="")
             .values_list("post_office__name", "region__name")
@@ -628,15 +628,14 @@ class PostOfficeViewSet(viewsets.ModelViewSet):
             for town, state in pairs
         ]
 
-        # A town whose only links are county links (the quarantined towns whose
-        # state could not be resolved -- 3 locally) would otherwise vanish from
+        # A town whose only links are subregion links would otherwise vanish from
         # the autocomplete entirely. Offer it with a blank state, which the
-        # form already handles, rather than naming its county as its state.
+        # form already handles, rather than naming its subregion as its state.
         # Left unevaluated on purpose: Django inlines it as a subquery, so
         # this stays one round trip instead of pulling ~5,700 ids into Python.
         towns_with_a_state = (
             PostOfficeRegion.objects
-            .exclude(region__region_tier__in=Region.SUBREGION_TIERS)
+            .exclude(region__region_tier__in=Region.configured_subregion_tiers())
             .values("post_office_id")
         )
         stateless = (
@@ -3290,7 +3289,7 @@ def _submission_parent_locations(instances):
     if post_office_ids:
         links = (
             PostOfficeRegion.objects.filter(post_office_id__in=post_office_ids)
-            .exclude(region__region_tier__in=Region.SUBREGION_TIERS)
+            .exclude(region__region_tier__in=Region.configured_subregion_tiers())
             .select_related("region")
             .order_by(
                 F("region__defunct_date").desc(nulls_first=True),
@@ -4218,6 +4217,8 @@ COUNTY_PROPOSED_MAX_TEXT = 200
 def _county_request_error(data):
     county_id = data.get("county_id")
     if county_id not in (None, ""):
+        if not Region.has_subregion_county():
+            return "Subregion county selection is not enabled for this catalog."
         try:
             county_pk = int(str(county_id).strip())
         except (TypeError, ValueError):

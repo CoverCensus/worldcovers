@@ -215,6 +215,45 @@ export function resolveSiteBrand(site: Partial<SiteInfo> | null | undefined): Si
   };
 }
 
+export function pluralizeLabel(label: string): string {
+  const cleaned = label.trim();
+  if (!cleaned) return "";
+  if (/[^aeiou]y$/i.test(cleaned)) {
+    return `${cleaned.slice(0, -1)}ies`;
+  }
+  return `${cleaned}s`;
+}
+
+export function regionFieldLabel(
+  brand: Pick<SiteBrand, "regionLabel" | "primaryRegionTiers">,
+): string {
+  if (
+    brand.regionLabel === "State" &&
+    brand.primaryRegionTiers.some((tier) => tier.toUpperCase() === "TERRITORY")
+  ) {
+    return "State/Territory";
+  }
+  return brand.regionLabel;
+}
+
+export function regionCoveredLabel(
+  brand: Pick<SiteBrand, "regionLabel" | "primaryRegionTiers">,
+): string {
+  if (
+    brand.regionLabel === "State" &&
+    brand.primaryRegionTiers.some((tier) => tier.toUpperCase() === "TERRITORY")
+  ) {
+    return "States/Territories Covered";
+  }
+  return `${pluralizeLabel(brand.regionLabel)} Covered`;
+}
+
+export function hasSubregionCounty(
+  brand: Pick<SiteBrand, "subregionTiers">,
+): boolean {
+  return brand.subregionTiers.some((tier) => tier.toUpperCase() === "COUNTY");
+}
+
 export function getBootstrappedSiteInfo(): SiteInfo | null {
   if (typeof window === "undefined") return null;
   const raw = (window as { __WOCO_SITE__?: unknown }).__WOCO_SITE__;
@@ -227,11 +266,18 @@ export function getBootstrappedSiteInfo(): SiteInfo | null {
 }
 
 let cached: Promise<SiteInfo> | null = null;
+let lastResolvedSite: SiteInfo | null = null;
+
+/** Synchronous read of the active site info if already resolved or bootstrapped. */
+export function getActiveSiteInfo(): SiteInfo | null {
+  return lastResolvedSite ?? getBootstrappedSiteInfo();
+}
 
 export function getSiteInfo(): Promise<SiteInfo> {
   if (!cached) {
     const bootstrapped = getBootstrappedSiteInfo();
     if (bootstrapped) {
+      lastResolvedSite = bootstrapped;
       cached = Promise.resolve(bootstrapped);
       return cached;
     }
@@ -240,7 +286,11 @@ export function getSiteInfo(): Promise<SiteInfo> {
     // break because it could not learn which site it is on.
     cached = Promise.resolve()
       .then(() => apiClient.get<SiteApiResponse>("/site/"))
-      .then((res) => mapSiteInfo(res.data ?? {}))
+      .then((res) => {
+        const mapped = mapSiteInfo(res.data ?? {});
+        lastResolvedSite = mapped;
+        return mapped;
+      })
       .catch((err: unknown) => {
         cached = null;
         throw err;
@@ -252,4 +302,5 @@ export function getSiteInfo(): Promise<SiteInfo> {
 /** Tests only: forget the shared answer. */
 export function resetSiteInfoCache(): void {
   cached = null;
+  lastResolvedSite = null;
 }

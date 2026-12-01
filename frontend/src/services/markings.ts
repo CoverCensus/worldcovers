@@ -1,5 +1,6 @@
 import { type SubmittedData } from "@/lib/submission";
 import apiClient, { ensureCsrfToken } from "@/lib/api";
+import { getActiveSiteInfo } from "@/services/site";
 import { sortCoversEarliestFirst } from "@/lib/associatedCoverSort";
 import type { ComparisonRow } from "@/lib/editComparison";
 import { normalizeAngle } from "@/lib/imageRotation";
@@ -733,48 +734,58 @@ function mapCitationList(raw: unknown): MarkingCitation[] {
 }
 
 /**
- * Region tiers that are sub-state divisions rather than jurisdictions in their
- * own right. Mirrors Region.SUBREGION_TIERS on the backend. A marking's
- * `regions` list carries every link, county rows included, so any consumer
- * that means "state/territory" has to filter. (issue #103)
+ * Default sub-jurisdiction tiers (APMC). Live displays read the active site
+ * pack's subregion_tiers (Trello T126) so BPMC can treat COUNTY as primary.
  */
-const SUBREGION_TIERS = new Set(["COUNTY", "CITY"]);
+const DEFAULT_SUBREGION_TIERS = ["COUNTY", "CITY"] as const;
 
-/** The state/territory affiliations of a marking's town, county rows removed. */
-export function primaryRegions(
-  record: Pick<MarkingRecord, "regions">,
-): MarkingRegion[] {
-  return record.regions.filter((r) => !SUBREGION_TIERS.has(r.regionTier.toUpperCase()));
+function resolveSubregionTierSet(subregionTiers?: readonly string[]): Set<string> {
+  const list = subregionTiers ?? getActiveSiteInfo()?.subregionTiers ?? DEFAULT_SUBREGION_TIERS;
+  return new Set(list.map((tier) => tier.toUpperCase()));
 }
 
-/** The county rows of a marking's town, which render as their own field. */
+/** Primary jurisdiction affiliations of a marking's town, configured subregions removed. */
+export function primaryRegions(
+  record: Pick<MarkingRecord, "regions">,
+  subregionTiers?: readonly string[],
+): MarkingRegion[] {
+  const excluded = resolveSubregionTierSet(subregionTiers);
+  return record.regions.filter((r) => !excluded.has(r.regionTier.toUpperCase()));
+}
+
+/** Subregion county rows of a marking's town (empty when COUNTY is a primary tier). */
 export function countyRegions(
   record: Pick<MarkingRecord, "regions">,
+  subregionTiers?: readonly string[],
 ): MarkingRegion[] {
+  if (!resolveSubregionTierSet(subregionTiers).has("COUNTY")) {
+    return [];
+  }
   return record.regions.filter((r) => r.regionTier.toUpperCase() === "COUNTY");
 }
 
 /**
- * Display string for the "State/Territory" row: every territory a town belonged
- * to, current-first, comma-separated (multi-territory support, #24). Falls back
- * to the single primary region (`state`) when the regions list is absent (e.g.
- * search-list payloads that don't include it). Exported for unit testing.
- *
- * Counties are excluded: since the VPHC ingest every VA/WV town is also linked
- * to its county, which made this read "Virginia, Accomack". (issue #103)
+ * Display string for the primary Region row: every primary jurisdiction a town
+ * belonged to, current-first, comma-separated (multi-territory support, #24).
+ * Falls back to the single primary region (`state`) when the regions list is
+ * absent or only holds subregions.
  */
 export function regionsDisplay(
   record: Pick<MarkingRecord, "regions" | "state">,
+  subregionTiers?: readonly string[],
 ): string {
-  const names = primaryRegions(record)
+  const names = primaryRegions(record, subregionTiers)
     .map((r) => r.name.trim())
     .filter((n) => n !== "");
   return names.length > 0 ? names.join(", ") : record.state;
 }
 
-/** Display string for the "County" row: comma-separated county names, or "". */
-export function countyDisplay(record: Pick<MarkingRecord, "regions">): string {
-  return countyRegions(record)
+/** Display string for the subregion "County" row: comma-separated county names, or "". */
+export function countyDisplay(
+  record: Pick<MarkingRecord, "regions">,
+  subregionTiers?: readonly string[],
+): string {
+  return countyRegions(record, subregionTiers)
     .map((r) => r.name.trim())
     .filter((n) => n !== "")
     .join(", ");

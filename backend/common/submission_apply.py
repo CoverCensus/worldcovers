@@ -1106,6 +1106,10 @@ def _validate_county(payload: dict, state_name: str) -> Region | None:
     raw = payload.get("county_id")
     if raw in (None, ""):
         return None
+    if not Region.has_subregion_county():
+        raise SubmissionApplyError(
+            "Subregion county selection is not enabled for this catalog."
+        )
     county_id = _parse_int(raw)
     if county_id is None:
         raise SubmissionApplyError("county_id {!r} is not a Region id.".format(raw))
@@ -1131,7 +1135,9 @@ def _validate_county(payload: dict, state_name: str) -> Region | None:
 
 
 def _current_county_name(post_office: PostOffice) -> str | None:
-    """Name of the town's current county link, or None (several: the current-first one)."""
+    """Name of the town's current subregion county link, or None."""
+    if not Region.has_subregion_county():
+        return None
     for region in post_office.regions:
         if region.region_tier == "COUNTY":
             return region.name

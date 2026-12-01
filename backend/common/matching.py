@@ -76,7 +76,7 @@ def primary_region_subquery(field):
     return Subquery(
         PostOfficeRegion.objects
         .filter(post_office_id=OuterRef("post_office_id"))
-        .exclude(region__region_tier__in=Region.SUBREGION_TIERS)
+        .exclude(region__region_tier__in=Region.configured_subregion_tiers())
         .order_by(
             F("region__defunct_date").desc(nulls_first=True),
             F("region__established_date").desc(nulls_last=True),

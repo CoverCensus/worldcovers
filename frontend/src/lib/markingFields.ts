@@ -104,14 +104,15 @@ function inscriptionLabel(t: MarkingTypeValue | null): string {
 // Townmarks. Catalog text row is editor-only.
 export function buildMarkingFields(
   i: MarkingFieldInput,
-  opts: { isStaff: boolean },
+  opts: { isStaff: boolean; regionLabel?: string },
 ): MarkingFieldRow[] {
   const showPhysical = !i.isManuscript;
+  const primaryRegionLabel = opts.regionLabel?.trim() || "State/Territory";
   const rows: MarkingFieldRow[] = [
     { label: "Type", value: typeLabel(i.type), alwaysShow: false },
     { label: "Manuscript", value: i.isManuscript ? "Yes" : "No", alwaysShow: false },
     {
-      label: "State/Territory",
+      label: primaryRegionLabel,
       value: i.crossListedPreStatehood
         ? `${i.state} - also listed under Virginia (pre-statehood)`
         : i.state,

@@ -13,9 +13,14 @@ import { EditorNavigation } from "@/components/EditorNavigation";
 import { Footer } from "@/components/Footer";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
+import { useSiteInfo } from "@/hooks/useSiteInfo";
+import { pluralizeLabel, resolveSiteBrand } from "@/services/site";
 import { getEditorRoster, type RosterState } from "@/services/editorRoster";
 
 export default function EditorRoster() {
+  const brand = resolveSiteBrand(useSiteInfo());
+  const editorPlural = pluralizeLabel(brand.editorLabel);
+  const regionLower = brand.regionLabel.toLowerCase();
   const [states, setStates] = useState<RosterState[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -47,10 +52,10 @@ export default function EditorRoster() {
       <div className="flex-1 bg-background">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           <h1 className="font-heading text-3xl md:text-4xl font-bold text-foreground mb-2">
-            State editors
+            {editorPlural}
           </h1>
           <p className="text-muted-foreground mb-6">
-            Current Editor assignments for each state. Visible to Editors and
+            Current Editor assignments for each {regionLower}. Visible to Editors and
             Administrators only.
           </p>
 
@@ -69,7 +74,9 @@ export default function EditorRoster() {
             </div>
           )}
           {!error && states !== null && states.length === 0 && (
-            <p className="text-muted-foreground">No state editors are assigned yet.</p>
+            <p className="text-muted-foreground">
+              No {editorPlural.toLowerCase()} are assigned yet.
+            </p>
           )}
 
           {states && states.length > 0 && (

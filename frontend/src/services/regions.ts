@@ -3,6 +3,7 @@
  * Single source: GET /regions/ (supports assigned_only=true for State Editors).
  */
 import apiClient from "@/lib/api";
+import { getActiveSiteInfo } from "@/services/site";
 
 /** One item from GET /regions/ (DRF snake_case) */
 export interface RegionApiItem {
@@ -65,21 +66,19 @@ function getResponseRows<T>(data: unknown): { rows: T[]; next: string | null } {
 }
 
 /**
- * Tiers that are a legitimate answer to "which state/territory?".
- *
- * An allowlist, unlike the backend's Region.SUBREGION_TIERS exclusion, because
- * this list also has to drop COUNTRY ("United States of America" is not a
- * state). The cost of that is the reminder below.
- *
- * ⚠ A future PROVINCE (Canada) must be added here or it will silently not
- * appear in the dropdown.
- *
- * Without this the endpoint returns every Region and the dropdown reads
- * "Accomack, Alabama, Alaska, Albemarle, Alexandria, Alleghany, Amelia…" --
- * 196 entries for 57 real jurisdictions, because the VPHC ingest added 141
- * county rows. (issue #103)
+ * Default primary Region tiers (APMC). Live requests read the active site
+ * pack's primary_region_tiers (Trello T126) when available, falling back here.
  */
 export const STATE_SELECTOR_TIERS = ["STATE", "TERRITORY", "DISTRICT"] as const;
+
+export function resolvePrimaryRegionTiers(
+  tiers?: readonly string[],
+): readonly string[] {
+  if (tiers && tiers.length > 0) return tiers;
+  const active = getActiveSiteInfo()?.primaryRegionTiers;
+  if (active && active.length > 0) return active;
+  return STATE_SELECTOR_TIERS;
+}
 
 async function collectRegionRows(params: Record<string, string>): Promise<RegionApiItem[]> {
   const rows: RegionApiItem[] = [];
@@ -108,14 +107,18 @@ function regionId(row: RegionApiItem): number | undefined {
 }
 
 /**
- * Fetches regions from GET /regions/.
+ * Fetches primary Regions from GET /regions/.
  * Follows pagination so the filter dropdown gets every region.
- * @param assignedOnly - when true, only regions assigned to the current State Editor.
+ * @param assignedOnly - when true, only regions assigned to the current Editor.
+ * @param primaryTiers - override the active site pack's primary_region_tiers.
  */
-export async function getRegions(assignedOnly?: boolean): Promise<StateOption[]> {
+export async function getRegions(
+  assignedOnly?: boolean,
+  primaryTiers?: readonly string[],
+): Promise<StateOption[]> {
   const params: Record<string, string> = {
     page_size: "500",
-    region_tier__in: STATE_SELECTOR_TIERS.join(","),
+    region_tier__in: resolvePrimaryRegionTiers(primaryTiers).join(","),
   };
   if (assignedOnly) params.assigned_only = "true";
   const rows = await collectRegionRows(params);
@@ -157,6 +160,8 @@ export async function getCountyRegions(stateRegionId: number): Promise<CountyOpt
 /**
  * Fetches only the regions assigned to the current user.
  */
-export async function getAssignedRegions(): Promise<StateOption[]> {
-  return getRegions(true);
+export async function getAssignedRegions(
+  primaryTiers?: readonly string[],
+): Promise<StateOption[]> {
+  return getRegions(true, primaryTiers);
 }

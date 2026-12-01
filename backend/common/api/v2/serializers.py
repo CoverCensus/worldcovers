@@ -966,8 +966,10 @@ def _marking_cross_lists_to_virginia(marking) -> bool:
     Marking; it is deliberately a query, not a re-implementation, so the two
     paths cannot drift.
     """
-    from common.filters import pre_statehood_wv_marking_ids
+    from common.filters import pre_statehood_wv_marking_ids, va_wv_split_enabled
 
+    if not va_wv_split_enabled():
+        return False
     annotated = getattr(marking, "cross_listed_pre_statehood", None)
     if annotated is not None:
         return bool(annotated)

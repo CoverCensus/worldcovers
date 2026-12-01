@@ -68,6 +68,18 @@ describe("getRegions tier filtering", () => {
       expect(config.params.region_tier__in).toBe("STATE,TERRITORY,DISTRICT");
     });
   });
+
+  it("uses site-configured primary tiers when provided (BPMC COUNTY primary)", () => {
+    mockedGet.mockResolvedValue(
+      page([{ id: 10, name: "Kent", abbrev: "KEN", region_tier: "COUNTY" }]),
+    );
+    return getRegions(false, ["COUNTY", "COUNTRY", "OTHER"]).then((options) => {
+      const [url, config] = mockedGet.mock.calls[0];
+      expect(url).toBe("/regions/");
+      expect(config.params.region_tier__in).toBe("COUNTY,COUNTRY,OTHER");
+      expect(options).toEqual([{ value: "Kent", label: "Kent", id: 10, abbrev: "KEN" }]);
+    });
+  });
 });
 
 describe("getCountyRegions (T70)", () => {

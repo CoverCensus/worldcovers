@@ -8,7 +8,7 @@ Contributor left alone compares equal to the submission.
 """
 import re
 
-from common.models import Citation, DateSeen
+from common.models import Citation, DateSeen, Region
 
 _URL_TAIL = re.compile(r"https?://\S+$")
 _LEGACY_PAGE = re.compile(r"^Page number:\s*(.*)$", re.IGNORECASE | re.MULTILINE)
@@ -52,10 +52,14 @@ def _digits(value):
 def marking_edit_baseline(record):
     """Map a MarkingSerializer representation (what the edit form prefills
     from) to the submit keys of a Marking edit."""
-    counties = [
-        r for r in record.get("regions") or []
-        if str(r.get("region_tier") or "").upper() == "COUNTY"
-    ]
+    counties = (
+        [
+            r for r in record.get("regions") or []
+            if str(r.get("region_tier") or "").upper() == "COUNTY"
+        ]
+        if Region.has_subregion_county()
+        else []
+    )
     county = counties[0] if counties else None
     baseline = {
         "state": record.get("state") or "",

@@ -1346,4 +1346,36 @@ behavior isolated.
 [SiteBranding.bpmc.test.tsx](frontend/src/components/SiteBranding.bpmc.test.tsx).
 
 **Open work:** [T125](ISSUE.md#f12-engineering) hosted verification;
-[T126](ISSUE.md#f2-collection-discovery) for config-driven primary Region tiers.
+[T126](ISSUE.md#f2-collection-discovery) hosted verification.
+
+## Drive Primary Region Tiers And VA/WV Split From Site Config
+
+**Do:** Read `primary_region_tiers`, `subregion_tiers`, `region_label`,
+`editor_label`, and `enable_va_wv_split` from the active site pack
+(`WOCO_SITE_CONFIG` on the backend; `GET /api/v2/site/` and
+`window.__WOCO_SITE__` on the frontend). Resolve primary Regions, subregion
+inheritance (`Region.including_counties`), `PostOffice.region`, catalog code
+prefixes, Editor permissions, Region selectors, and secondary County fields
+through those configured tiers. Gate the Virginia/West Virginia pre-statehood
+cross-listing rule on `enable_va_wv_split`.
+
+**Don't:** Hardcode `("COUNTY", "CITY")` as subregions or
+`("STATE", "TERRITORY", "DISTRICT")` as primary tiers in live query or UI paths,
+walk a primary `COUNTY` Region up to its parent `COUNTRY` when `COUNTY` is not
+in `subregion_tiers`, or render a duplicate secondary County selector when
+`COUNTY` is already the primary Region tier.
+
+**Why:** APMC organizes Collections by State/Territory with optional County
+subregions, while BPMC organizes Collections directly by County. Reading tiers
+and labels from site config keeps both catalogs on one codebase without
+breaking APMC's State-and-County behavior.
+
+**Evidence:** [models.py](backend/common/models.py),
+[filters.py](backend/common/filters.py),
+[regions.ts](frontend/src/services/regions.ts),
+[test_region_tier_config.py](backend/common/tests/test_region_tier_config.py),
+and [RegionTiers.bpmc.test.tsx](frontend/src/pages/RegionTiers.bpmc.test.tsx).
+
+**Open work:** [T126](ISSUE.md#f2-collection-discovery) hosted verification;
+[T128](ISSUE.md#f11-catalog-data-pipeline) to confirm BPMC's final non-county
+tiers against a real British county catalog sample.

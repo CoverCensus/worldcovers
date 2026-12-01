@@ -14,7 +14,7 @@ import {
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { useSiteInfo } from "@/hooks/useSiteInfo";
-import { resolveSiteBrand } from "@/services/site";
+import { regionCoveredLabel, resolveSiteBrand } from "@/services/site";
 import { getRegions } from "@/services/regions";
 import { getPostOfficeCount } from "@/services/postOffices";
 import { getMarkingCount } from "@/services/markings";
@@ -119,16 +119,18 @@ const Index = () => {
   });
 
   const { earliestYear, latestYear } = useMarkingYearRange();
+  const primaryTiersKey = brand.primaryRegionTiers.join(",");
 
   useEffect(() => {
     let cancelled = false;
 
     const loadStats = async () => {
+      const primaryTiers = primaryTiersKey ? primaryTiersKey.split(",") : undefined;
       const [markingsResult, officesResult, regionsResult] =
         await Promise.allSettled([
           getMarkingCount(),
           getPostOfficeCount(),
-          getRegions(false),
+          getRegions(false, primaryTiers),
         ]);
 
       if (cancelled) return;
@@ -152,7 +154,7 @@ const Index = () => {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [primaryTiersKey]);
 
   const markingsStatDisplay =
     stats.markings != null ? stats.markings.toLocaleString() : "-";
@@ -234,7 +236,7 @@ const Index = () => {
               <div className="text-3xl md:text-4xl font-heading font-bold text-primary mb-2">
                 {stats.states != null ? stats.states.toLocaleString() : "-"}
               </div>
-              <div className="text-sm text-muted-foreground">States/Territories Covered</div>
+              <div className="text-sm text-muted-foreground">{regionCoveredLabel(brand)}</div>
             </div>
             <div className="text-center">
               <div className="text-3xl md:text-4xl font-heading font-bold text-primary mb-2">
@@ -266,7 +268,7 @@ const Index = () => {
                 </div>
                 <h3 className="font-heading text-xl font-semibold mb-2">Advanced Search</h3>
                 <p className="text-muted-foreground text-sm leading-relaxed">
-                  Filter by state, town, date range, marking type, color, and more. View results in list or gallery format.
+                  Filter by {brand.regionLabel.toLowerCase()}, town, date range, marking type, color, and more. View results in list or gallery format.
                 </p>
               </CardContent>
             </Card>

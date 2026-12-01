@@ -168,7 +168,8 @@ def collection_scope(collection: catalog.Collection) -> dict[str, set[int]]:
     regions = {collection.region_id}
     while True:
         children = set(catalog.Region.objects.filter(
-            parent_region_id__in=regions, region_tier__in=catalog.Region.SUBREGION_TIERS,
+            parent_region_id__in=regions,
+            region_tier__in=catalog.Region.configured_subregion_tiers(),
         ).values_list("pk", flat=True))
         if children <= regions:
             break

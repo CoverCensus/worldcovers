@@ -35,6 +35,8 @@ import { catalogHref } from "@/lib/catalogParams";
 import { useCatalogNeighbours, type CatalogNeighbour } from "@/hooks/useCatalogNeighbours";
 import { CatalogNeighbourNav } from "@/components/entry-detail/CatalogNeighbourNav";
 import { buildMarkingFields } from "@/lib/markingFields";
+import { useSiteInfo } from "@/hooks/useSiteInfo";
+import { regionFieldLabel, resolveSiteBrand } from "@/services/site";
 import { formatRateValue } from "@/lib/rateDisplay";
 import { isTrueCircleShapeName } from "@/lib/shapeDisplay";
 import { MarkingFieldsDisplay } from "@/components/MarkingFieldsDisplay";
@@ -300,6 +302,7 @@ const RecordDetail = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const user = useAuth();
+  const brand = resolveSiteBrand(useSiteInfo());
   const { toast } = useToast();
   const { id } = useParams();
   const [api, setApi] = useState<CarouselApi>();
@@ -821,21 +824,14 @@ const RecordDetail = () => {
     {
       type: record.type,
       isManuscript: record.isManuscript,
-      state: regionsDisplay(record),
+      state: regionsDisplay(record, brand.subregionTiers),
       crossListedPreStatehood: record.crossListedPreStatehood,
-      // Each territory/state becomes a chip linking to a region-filtered
-      // search. The Search page's `state` param matches on region name, and
-      // its filter traverses the post_office_regions M2M. (issue #28)
-      //
-      // Counties are filtered out and rendered as their own County row below:
-      // a town's `regions` list carries every link, so since the VPHC ingest
-      // this was showing an "Accomack" chip beside "Virginia" that searched
-      // for a state named Accomack. (issue #103)
-      regionTags: primaryRegions(record).map((r) => ({
+      // Each primary Region becomes a chip linking to a region-filtered search.
+      regionTags: primaryRegions(record, brand.subregionTiers).map((r) => ({
         label: r.name,
         to: `/search?state=${encodeURIComponent(r.name)}`,
       })),
-      county: countyDisplay(record),
+      county: countyDisplay(record, brand.subregionTiers),
       town: record.town,
       postOfficeId: record.postOfficeId,
       inscriptionTxt: record.inscriptionTxt,
@@ -856,7 +852,7 @@ const RecordDetail = () => {
       catalogTxt: record.catalogTxt,
       code: record.code,
     },
-    { isStaff },
+    { isStaff, regionLabel: regionFieldLabel(brand) },
   );
 
   const coverCount = associatedCovers.length;

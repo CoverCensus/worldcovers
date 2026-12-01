@@ -795,13 +795,10 @@ class Region(TimestampedModel):
     model.md domain type: Region
     """
     REGION_TIER_CHOICES = [('COUNTRY', 'Country'), ('TERRITORY', 'Territory'), ('STATE', 'State'), ('PROVINCE', 'Province'), ('COUNTY', 'County'), ('CITY', 'City'), ('DISTRICT', 'District'), ('OTHER', 'Other')]
-    # Tiers that are never an answer to "which state is this marking in?".
-    # The VPHC ingest gave every VA/WV post office a second, COUNTY-tier region
-    # link (issue #103), so any read path that resolves or matches a town's
-    # state has to exclude these or it sees the county as an equal candidate.
-    # Deliberately an exclusion list rather than an allowlist: a future
-    # PROVINCE (Canada) is a legitimate primary jurisdiction and must not have
-    # to be remembered here to keep working.
+    # Default tiers when WOCO_SITE_CONFIG is absent; live queries read the
+    # active site pack through configured_primary_tiers() and
+    # configured_subregion_tiers() (Trello T126).
+    PRIMARY_REGION_TIERS = ('STATE', 'TERRITORY', 'DISTRICT')
     SUBREGION_TIERS = ('COUNTY', 'CITY')
     code = models.CharField(max_length=30, unique=True, null=True, blank=True, help_text='Editor-assigned reference identifier')
     name = models.CharField(max_length=100, help_text='Canonical region name for the applicable historical period')
@@ -820,11 +817,35 @@ class Region(TimestampedModel):
         return self.name
 
     @classmethod
+    def configured_primary_tiers(cls) -> tuple[str, ...]:
+        """Primary Collection Region tiers for the active site pack."""
+        config = getattr(settings, "WOCO_SITE_CONFIG", None)
+        if config is None:
+            return cls.PRIMARY_REGION_TIERS
+        return tuple(config.primary_region_tiers)
+
+    @classmethod
+    def configured_subregion_tiers(cls) -> tuple[str, ...]:
+        """Sub-jurisdiction tiers excluded from primary Region resolution."""
+        config = getattr(settings, "WOCO_SITE_CONFIG", None)
+        if config is None:
+            return cls.SUBREGION_TIERS
+        return tuple(config.subregion_tiers)
+
+    @classmethod
+    def has_subregion_county(cls) -> bool:
+        """True when COUNTY is a subregion under a primary Region (e.g. APMC)."""
+        return "COUNTY" in cls.configured_subregion_tiers()
+
+    @classmethod
     def including_counties(cls, regions: models.QuerySet) -> models.QuerySet:
-        """Include Counties whose parent is one of the given Regions."""
+        """Include configured child subregions whose parent is in regions."""
+        sub_tiers = cls.configured_subregion_tiers()
+        if not sub_tiers:
+            return cls.objects.filter(pk__in=regions)
         return cls.objects.filter(
             Q(pk__in=regions)
-            | Q(region_tier="COUNTY", parent_region__in=regions)
+            | Q(region_tier__in=sub_tiers, parent_region__in=regions)
         )
 
     @classmethod
@@ -847,7 +868,7 @@ class Region(TimestampedModel):
         return cls.objects.filter(
             Q(name__iexact=text)
             | (Q(abbrev__iexact=text)
-               & ~Q(region_tier__in=cls.SUBREGION_TIERS))
+               & ~Q(region_tier__in=cls.configured_subregion_tiers()))
         )
 
     @classmethod
@@ -1009,7 +1030,7 @@ class PostOfficeRegion(TimestampedModel):
     def primary_links(cls) -> models.QuerySet:
         """Use the same Region order for single offices and catalog pages."""
         return cls.objects.exclude(
-            region__region_tier__in=Region.SUBREGION_TIERS,
+            region__region_tier__in=Region.configured_subregion_tiers(),
         ).select_related('region').order_by(
             F('region__defunct_date').desc(nulls_first=True),
             F('region__established_date').desc(nulls_last=True),
@@ -1017,10 +1038,12 @@ class PostOfficeRegion(TimestampedModel):
 
     @classmethod
     def county_links(cls) -> models.QuerySet:
-        """Parent Regions used only when an office has no primary link."""
+        """Parent Regions used only when COUNTY is a subregion and no primary link exists."""
+        if not Region.has_subregion_county():
+            return cls.objects.none()
         return cls.objects.filter(
             region__region_tier='COUNTY',
-            region__parent_region__region_tier__in=('STATE', 'TERRITORY', 'DISTRICT'),
+            region__parent_region__region_tier__in=Region.configured_primary_tiers(),
         ).select_related('region__parent_region').order_by(
             F('region__parent_region__defunct_date').desc(nulls_first=True),
             F('region__parent_region__established_date').desc(nulls_last=True),
