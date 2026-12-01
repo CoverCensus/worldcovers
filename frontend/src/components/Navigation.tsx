@@ -75,36 +75,63 @@ export const Navigation = () => {
   };
 
   return (
-    <nav className="bg-card border-b border-border sticky top-0 z-50 shadow-archival-sm">
+    <nav className="bg-nav border-b border-border sticky top-0 z-50 shadow-archival-sm">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex justify-between items-center h-20">
-          {/* Logo: the Society seal opens the sponsor site (T99); the name still goes home. */}
+          {/* Logo: sponsor seal opens the sponsor site (T99); otherwise show the W mark. */}
           <div className="flex items-center space-x-2">
-            {brand.orgSealUrl && (
-              <ExternalLink
-                href={brand.orgUrl}
-                aria-label={`${brand.orgName} website`}
-                className={isHome ? "flex items-start self-start pt-8 md:pt-16" : "flex items-center"}
-              >
-                <img
-                  src={brand.orgSealUrl}
-                  alt={brand.orgName}
-                  width={isHome ? 128 : 64}
-                  height={isHome ? 128 : 64}
-                  className={
-                    isHome
-                      ? "w-24 h-24 md:w-32 md:h-32 rounded-full bg-card ring-4 ring-card shadow-archival-md"
-                      : "w-16 h-16 rounded-sm"
-                  }
-                />
-              </ExternalLink>
-            )}
+            {brand.orgSealUrl &&
+              (brand.orgUrl ? (
+                <ExternalLink
+                  href={brand.orgUrl}
+                  aria-label={`${brand.orgName} website`}
+                  className={isHome ? "flex items-start self-start pt-8 md:pt-16" : "flex items-center"}
+                >
+                  <img
+                    src={brand.orgSealUrl}
+                    alt={brand.orgName}
+                    width={isHome ? 128 : 64}
+                    height={isHome ? 128 : 64}
+                    className={
+                      isHome
+                        ? "w-24 h-24 md:w-32 md:h-32 rounded-full bg-card ring-4 ring-card shadow-archival-md"
+                        : "w-16 h-16 rounded-sm"
+                    }
+                  />
+                </ExternalLink>
+              ) : (
+                <NavLink
+                  to="/"
+                  aria-label={`${brand.appName} home`}
+                  className={isHome ? "flex items-start self-start pt-8 md:pt-16" : "flex items-center"}
+                >
+                  <img
+                    src={brand.orgSealUrl}
+                    alt={brand.orgName}
+                    width={isHome ? 128 : 64}
+                    height={isHome ? 128 : 64}
+                    className={
+                      isHome
+                        ? "w-24 h-24 md:w-32 md:h-32 rounded-full bg-card ring-4 ring-card shadow-archival-md"
+                        : "w-16 h-16 rounded-sm"
+                    }
+                  />
+                </NavLink>
+              ))}
             <NavLink
               to="/"
-              className="font-heading text-xl font-semibold text-foreground"
+              className="flex items-center space-x-2 font-heading text-xl font-semibold text-nav-foreground"
               aria-label={`${brand.appName} home`}
             >
-              {brand.appName}
+              {!brand.orgSealUrl && (
+                <div
+                  className="w-8 h-8 bg-nav-mark rounded-sm flex items-center justify-center"
+                  aria-hidden="true"
+                >
+                  <span className="text-nav-mark-foreground font-heading font-bold text-lg">W</span>
+                </div>
+              )}
+              <span>{brand.appName}</span>
             </NavLink>
           </div>
 
@@ -122,37 +149,37 @@ export const Navigation = () => {
             <NavLink
               to="/"
               end
-              className="px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
-              activeClassName="text-primary font-semibold"
+              className="px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground transition-colors"
+              activeClassName="text-nav-active font-semibold"
             >
               Home
             </NavLink>
             <NavLink
               to="/search"
-              className="px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
-              activeClassName="text-primary font-semibold"
+              className="px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground transition-colors"
+              activeClassName="text-nav-active font-semibold"
             >
               Catalog
             </NavLink>
             <NavLink
               to="/about"
-              className="px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
-              activeClassName="text-primary font-semibold"
+              className="px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground transition-colors"
+              activeClassName="text-nav-active font-semibold"
             >
               About
             </NavLink>
             <NavLink
               to="/help"
-              className="px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
-              activeClassName="text-primary font-semibold"
+              className="px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground transition-colors"
+              activeClassName="text-nav-active font-semibold"
             >
               Help
             </NavLink>
             {!user && (
               <NavLink
                 to="/auth"
-                className="px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
-                activeClassName="text-primary font-semibold"
+                className="px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground transition-colors"
+                activeClassName="text-nav-active font-semibold"
               >
                 Login
               </NavLink>
@@ -163,10 +190,10 @@ export const Navigation = () => {
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-transparent transition-colors"
+                    className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground hover:bg-transparent transition-colors"
                   >
                     <Avatar className="h-7 w-7">
-                      <AvatarFallback className="text-xs bg-primary/10 text-primary">
+                      <AvatarFallback className="text-xs bg-nav-mark/10 text-nav-mark">
                         {(user.username || user.email || "U").charAt(0).toUpperCase()}
                       </AvatarFallback>
                     </Avatar>
@@ -205,7 +232,7 @@ export const Navigation = () => {
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
             aria-expanded={mobileMenuOpen}
-            className="md:hidden p-2 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted"
+            className="md:hidden p-2 rounded-md text-nav-muted hover:text-nav-foreground hover:bg-nav-foreground/10"
           >
             {mobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
           </button>

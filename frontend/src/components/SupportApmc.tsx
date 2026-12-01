@@ -27,9 +27,13 @@ export const SupportApmc = () => {
         </Button>
         <p className="text-sm text-muted-foreground mt-4">
           Donations go to the{" "}
-          <ExternalLink href={brand.orgUrl} className="text-primary hover:underline">
-            {brand.orgName}
-          </ExternalLink>
+          {brand.orgUrl ? (
+            <ExternalLink href={brand.orgUrl} className="text-primary hover:underline">
+              {brand.orgName}
+            </ExternalLink>
+          ) : (
+            brand.orgName
+          )}
           , the nonprofit that sponsors the {brand.appName}, through PayPal.
         </p>
       </div>

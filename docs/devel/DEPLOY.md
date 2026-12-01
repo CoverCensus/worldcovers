@@ -87,33 +87,66 @@ Use the production hostname in that command when provisioning production.
 
 ## Hosts
 
-Both hosts keep the repo at `/srv/woco`, owned by `wocod:wocod`.
-Deploys run over SSH as `wocod`; nothing deploys as `root`.
+Production (`hellowoco.app`) keeps one single-instance checkout at `/srv/woco`,
+owned by `wocod:wocod`.
+
+The staging host (`woco.dev`) co-hosts two isolated instances deploying from
+`staging`: APMC staging (`woco.dev`) under `apmc` at `/srv/apmc` and BPMC
+staging (`uk.woco.dev`) under `bpmc` at `/srv/bpmc`. Deploys run over SSH as
+each instance's service user; nothing deploys as `root`.
 
 ```text
-staging:
+staging (APMC):
   host: woco.dev
+  user: apmc
+  root: /srv/apmc
   branch: staging
-  unit updates: sudo /usr/local/sbin/worldcovers-apply-unit
+  service: worldcovers-apmc (127.0.0.1:8000)
+  database: apmc (apmc@localhost; grants on apmc.*, test_apmc.*, apmc\_%.*)
+  site pack: /srv/apmc/sites/apmc
+  backups: /var/backups/apmc (worldcovers-backup-apmc.timer, 02:30 UTC)
+  unit updates: manual root apply only
 
-production:
+staging (BPMC):
+  host: uk.woco.dev (same server as woco.dev)
+  user: bpmc
+  root: /srv/bpmc
+  branch: staging
+  service: worldcovers-bpmc (127.0.0.1:8001)
+  database: bpmc (bpmc@localhost; grants on bpmc.*, test_bpmc.*, bpmc\_%.*)
+  site pack: /srv/bpmc/sites/bpmc (WOCO_SITE_ROLE=staging, WOCO_PRODUCTION_URL=)
+  backups: /var/backups/bpmc (worldcovers-backup-bpmc.timer, 03:00 UTC)
+  unit updates: manual root apply only
+
+production (APMC):
   host: hellowoco.app
+  user: wocod
+  root: /srv/woco
   branch: main
+  service: worldcovers (127.0.0.1:8000)
+  database: worldcovers
   unit updates: manual root apply only
 ```
 
-Expected host layout:
+On the co-hosted staging server, keep `log_format worldcovers_safe` once in
+`/etc/nginx/conf.d/worldcovers-log-format.conf` so multiple site files
+(`/etc/nginx/sites-available/apmc` and `/etc/nginx/sites-available/bpmc`) do
+not duplicate the directive and fail `nginx -t`. Keep `SESSION_COOKIE_DOMAIN`
+and `CSRF_COOKIE_DOMAIN` unset (`None`, host-only) so sessions never cross
+between `woco.dev` and `uk.woco.dev`.
+
+Expected checkout layout (under `/srv/apmc`, `/srv/bpmc`, or `/srv/woco`):
 
 ```text
-/srv/woco/
+<root>/
   backend/
   deploy/
   frontend/
+  sites/
   tools/
   mysql.cnf
   backend/.env
   .venv/
-  backups/
 ```
 
 ## Serving A Second Hostname
@@ -178,25 +211,37 @@ checking a `staging` deploy and `10.11` for production. See
 [BUILD.md](BUILD.md#verification) for the commands. Deploy only if every
 check passes.
 
-Deploy `staging` to `woco.dev` for testing and `main` to `hellowoco.app` for
-regular catalog and Editor work. Run one deployment at a time. Verify that
-`GET /api/v2/site/` reports `staging` on `woco.dev` and `production` on
-`hellowoco.app`, with `production_url` set to `https://hellowoco.app` on
-both. The sign-up page and test-site badge use this role.
+Deploy `staging` to `woco.dev` (APMC) and `uk.woco.dev` (BPMC) for testing,
+and `main` to `hellowoco.app` for regular catalog and Editor work. Run one
+deployment at a time. Verify `GET /api/v2/site/`:
 
-Staging deploy over SSH as `wocod`:
+- `woco.dev`: `role="staging"`, `site_code="apmc"`, `production_url="https://hellowoco.app"`.
+- `uk.woco.dev`: `role="staging"`, `site_code="bpmc"`, `production_url=""`.
+- `hellowoco.app`: `role="production"`, `site_code="apmc"`, `production_url="https://hellowoco.app"`.
+
+APMC staging deploy over SSH as `apmc` on `woco.dev`:
 
 ```sh
-git -C /srv/woco fetch origin
-git -C /srv/woco reset --hard origin/staging
-git -C /srv/woco clean -fd backend/common/migrations
-sudo -n /usr/local/sbin/worldcovers-apply-unit  # only if the unit differs
-sudo -n /bin/systemctl stop worldcovers
-cd /srv/woco && ./deploy/deploy.sh
-sudo -n /bin/systemctl start worldcovers
+git -C /srv/apmc fetch origin
+git -C /srv/apmc reset --hard origin/staging
+git -C /srv/apmc clean -fd backend/common/migrations
+sudo -n /bin/systemctl stop worldcovers-apmc
+cd /srv/apmc && ./deploy/deploy.sh
+sudo -n /bin/systemctl start worldcovers-apmc
 ```
 
-Production deploy over SSH as `wocod`:
+BPMC staging deploy over SSH as `bpmc` on `woco.dev`:
+
+```sh
+git -C /srv/bpmc fetch origin
+git -C /srv/bpmc reset --hard origin/staging
+git -C /srv/bpmc clean -fd backend/common/migrations
+sudo -n /bin/systemctl stop worldcovers-bpmc
+cd /srv/bpmc && ./deploy/deploy.sh
+sudo -n /bin/systemctl start worldcovers-bpmc
+```
+
+Production deploy over SSH as `wocod` on `hellowoco.app`:
 
 ```sh
 git -C /srv/woco fetch origin
@@ -262,23 +307,26 @@ For the manual (non-CI) deploy sequence, see
 
 ## Sudoers
 
-Production allows only service stop and start:
+Production (`hellowoco.app`) allows only service stop and start:
 
 ```text
 wocod ALL=(ALL) NOPASSWD: /bin/systemctl stop worldcovers
 wocod ALL=(ALL) NOPASSWD: /bin/systemctl start worldcovers
 ```
 
-Staging allows service stop, service start, and the audited root-owned helper:
+Staging (`woco.dev`) isolates each instance to its own unit in
+`/etc/sudoers.d/apmc-deploy` and `/etc/sudoers.d/bpmc-deploy`:
 
 ```text
-wocod ALL=(ALL) NOPASSWD: /bin/systemctl stop worldcovers
-wocod ALL=(ALL) NOPASSWD: /bin/systemctl start worldcovers
-wocod ALL=(root) NOPASSWD: /usr/local/sbin/worldcovers-apply-unit
+apmc ALL=(ALL) NOPASSWD: /bin/systemctl stop worldcovers-apmc
+apmc ALL=(ALL) NOPASSWD: /bin/systemctl start worldcovers-apmc
+
+bpmc ALL=(ALL) NOPASSWD: /bin/systemctl stop worldcovers-bpmc
+bpmc ALL=(ALL) NOPASSWD: /bin/systemctl start worldcovers-bpmc
 ```
 
-Do not grant direct CI sudo access to `/usr/bin/install` or
-`/bin/systemctl daemon-reload` on either host.
+Do not grant direct deploy sudo access to `/usr/bin/install`,
+`/bin/systemctl daemon-reload`, or another instance's service unit.
 
 ## Staging Unit Helper
 

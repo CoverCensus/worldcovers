@@ -189,8 +189,8 @@ with "DJANGO_SECRET_KEY not found", recheck step 4.
 
 ### 8. Start the dev server
 
-For day-to-day development with frontend hot-reload, use `./woco dev` (see
-[the launcher section](#launcher) below). To run just Django manually:
+For day-to-day development with frontend hot-reload, use `./woco dev apmc` or `./woco dev bpmc`
+(see [the launcher section](#launcher) below). To run just Django manually:
 
 ```sh
 ./woco runserver
@@ -214,8 +214,12 @@ the setup script directly, so it also works before `.venv` exists.
 - macOS and Linux: `./woco <command>`
 - Windows cmd.exe and PowerShell: `.\woco.bat <command>`
 
-`./woco dev` is the one-command dev launcher. It reads Django's `DEBUG`
-setting and picks the right mode:
+`./woco dev SITE` is the one-command dev launcher. Run it from the repo root.
+Name the site pack to serve: `apmc` or `bpmc` (a folder under `sites/`).
+The argument is required and overrides any `WOCO_SITE_DIR` in `.env`.
+With no site, or an unknown one, it prints the valid choices and exits with
+code 2 before starting anything. It reads Django's `DEBUG` setting and picks
+the right mode:
 
 - `DEBUG=True` (the default): starts the Vite dev server on :8080 (with hot
   module reload) and Django on :8000 in the same terminal. Open

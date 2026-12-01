@@ -78,10 +78,11 @@ and app user, writes `mysql.cnf`, builds the frontend, runs migrations, and
 collects static files. Press Enter at the app-password prompt to generate a
 random password. The command is idempotent -- safe to re-run any time.
 
-Then start the dev server:
+Then start the dev server from the repo root, naming the site pack
+(`apmc` or `bpmc`, a folder under `sites/`):
 
 ```sh
-./woco dev
+./woco dev apmc
 ```
 
 Open `http://localhost:8080`. Expected: the SPA loads with an empty
@@ -115,21 +116,24 @@ database updates before restarting:
 ./woco createcachetable
 ```
 
-`./woco dev` starts servers; it does not run these commands. Missing migrations
+`./woco dev SITE` starts servers; it does not run these commands. Missing migrations
 or the account rate-limit cache table can prevent site and admin login.
 `./woco setup dev` and hosted deployment already run both commands.
 
-For day-to-day development, run:
+For day-to-day development, run from the repo root:
 
 ```sh
-./woco dev
+./woco dev apmc
 ```
+
+Name the site pack to serve: `apmc` or `bpmc` (a folder under `sites/`).
+The argument is required and overrides any `WOCO_SITE_DIR` in `.env`.
 
 With `DEBUG=True`, this starts Vite on `http://localhost:8080` and Django on
 `http://127.0.0.1:8000`. Open the Vite URL for frontend hot reload. API,
 admin, media, and static requests are proxied to Django.
 
-With `DEBUG=False`, `./woco dev` builds `frontend/dist/` and serves the built
+With `DEBUG=False`, `./woco dev SITE` builds `frontend/dist/` and serves the built
 SPA through Django at `http://127.0.0.1:8000`.
 
 For local test commands and the verification checks that must pass before a

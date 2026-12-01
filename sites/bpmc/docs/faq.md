@@ -2,7 +2,7 @@
 
 ## What is the BPMC?
 
-The British Postal Markings Catalog (BPMC) is an open-access catalog of historical British postal markings and covers, sponsored by the Royal Philatelic Society London (RPSL).
+The British Postal Markings Catalog (BPMC) is an open-access catalog of historical British postal markings and covers.
 
 ## Who can browse the catalog?
 

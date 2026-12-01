@@ -5,7 +5,7 @@ A reference for the terminology used in BPMC data, interface, and supporting doc
 ## Core Terms
 
 - **Administrator.** A user who manages accounts, Collections, Editor assignments, and site configuration.
-- **BPMC.** *British Postal Markings Catalog.* The catalog published by this site under the sponsorship of the Royal Philatelic Society London (RPSL).
+- **BPMC.** *British Postal Markings Catalog.* The catalog of historical British postal markings and covers published by this site.
 - **Citation.** A link between an Entry and a Reference Work, with optional page, edition, or catalog reference details.
 - **Collection.** The curatorial grouping for a Region. In the BPMC, Collections are organized primarily by British county so County Editors can review Submissions for their assigned counties.
 - **Contributor.** A signed-in user who can propose new Markings, Covers, edits, and images through Submissions.

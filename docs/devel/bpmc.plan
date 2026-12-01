@@ -1,6 +1,6 @@
 # British Postal Markings Catalog (BPMC) Organization And Rollout Plan
 
-Status: Phases 1 and 2 implemented and locally verified on `catalog-split` (awaiting merge to `staging` and hosted verification). Phase 3 (host provisioning) and Phase 4 (first county catalog sample) remain pending.
+Status: Phases 1 and 2 merged to `staging` (`4b9dbaa`) and live on `woco.dev` and `uk.woco.dev`. Phase 3 host migration (`apmc` / `bpmc`), TLS, independent backups, and `britishpostmarkcatalog.org` redirects are live and in `Testing` (`T125`-`T127`); Phase 4 (first county catalog sample, `T128`) remains pending.
 Audience: WorldCovers maintainers and operators. This file is internal and is not published in Help.
 
 ## Agreed Decisions
@@ -136,14 +136,15 @@ Completed:
 
 1. **Trello board (`WorldCovers`):**
    - Created `APMC` and `BPMC` dataset labels alongside existing `F1`-`F13` labels.
-   - Opened `T125` (Phase 1, `F12`, `Testing`), `T126` (Phase 2, `F2`/`F7`, `Testing`), `T127` (`[BPMC]`, Phase 3, `F10`/`F13`/`BPMC`, `To Do`), and `T128` (`[BPMC]`, Phase 4, `F11`/`BPMC`, `To Do`).
-2. **Project documents:**
+   - Opened `T125` (Phase 1, `F12`, `Testing`), `T126` (Phase 2, `F2`/`F7`, `Testing`), `T127` (`[BPMC]`, Phase 3, `F10`/`F13`/`BPMC`, `Testing`), and `T128` (`[BPMC]`, Phase 4, `F11`/`BPMC`, `To Do`).
+2. **Project documents and operator tooling:**
    - Updated `ISSUE.md` scope to WorldCovers (`APMC` and `BPMC`), removed the "British catalogs: a separate project" exclusion, and added `T125`-`T128`.
    - Added lasting rules for `WOCO_SITE_DIR` site packs and configurable primary Region tiers to `DECISIONS.md`, and updated `README.md` and `docs/devel/model.md`.
+   - Documented the verified co-hosted `apmc` / `bpmc` layout and shared nginx `log_format` convention in `docs/devel/DEPLOY.md`, and updated the local `worldcovers-auth-sync` skill for `/srv/apmc` on `woco.dev`.
 
-Remaining (during Phase 3):
+Remaining (Phase 3 acceptance and Phase 4):
 
-- Document the verified co-hosted `apmc` / `bpmc` layout and shared nginx `log_format` convention in `docs/devel/DEPLOY.md`, and update staging operator tooling (`worldcovers-auth-sync`) once `woco.dev` is migrated.
+- Confirm hosted acceptance on `T125`-`T127`, then inspect one real permissioned British county catalog sample (`T128`).
 
 ## End-To-End Acceptance Criteria
 

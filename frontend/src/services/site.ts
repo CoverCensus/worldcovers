@@ -27,7 +27,7 @@ export interface SiteBrand {
   appName: string;
   appLongName: string;
   orgName: string;
-  orgUrl: string;
+  orgUrl: string | null;
   contactEmail: string;
   defaultReferenceCode: string;
   donateUrl: string | null;
@@ -155,6 +155,8 @@ export function mapSiteInfo(raw: SiteApiResponse): SiteInfo {
   const given = text(raw.production_url).replace(/\/+$/, "");
   const productionUrl = /^https?:\/\/[^\s/]+$/i.test(given) ? given : null;
 
+  const hasOrgUrlKey = "org_url" in raw;
+  const orgUrl = hasOrgUrlKey ? safeHttpUrl(raw.org_url) : DEFAULT_SITE_BRAND.orgUrl;
   const hasDonateKey = "donate_url" in raw;
   const donateUrl = hasDonateKey ? safeHttpUrl(raw.donate_url) : null;
   const hasSealKey = "org_seal_url" in raw;
@@ -170,7 +172,7 @@ export function mapSiteInfo(raw: SiteApiResponse): SiteInfo {
     appName: nonEmptyOr(raw.app_name, DEFAULT_SITE_BRAND.appName),
     appLongName: nonEmptyOr(raw.app_long_name, DEFAULT_SITE_BRAND.appLongName),
     orgName: nonEmptyOr(raw.org_name, DEFAULT_SITE_BRAND.orgName),
-    orgUrl: safeHttpUrl(raw.org_url) ?? DEFAULT_SITE_BRAND.orgUrl,
+    orgUrl,
     contactEmail: nonEmptyOr(raw.contact_email, DEFAULT_SITE_BRAND.contactEmail),
     defaultReferenceCode: nonEmptyOr(
       raw.default_reference_code,
@@ -197,7 +199,7 @@ export function resolveSiteBrand(site: Partial<SiteInfo> | null | undefined): Si
     appName: site.appName ?? DEFAULT_SITE_BRAND.appName,
     appLongName: site.appLongName ?? DEFAULT_SITE_BRAND.appLongName,
     orgName: site.orgName ?? DEFAULT_SITE_BRAND.orgName,
-    orgUrl: site.orgUrl ?? DEFAULT_SITE_BRAND.orgUrl,
+    orgUrl: site.orgUrl !== undefined ? site.orgUrl : DEFAULT_SITE_BRAND.orgUrl,
     contactEmail: site.contactEmail ?? DEFAULT_SITE_BRAND.contactEmail,
     defaultReferenceCode: site.defaultReferenceCode ?? DEFAULT_SITE_BRAND.defaultReferenceCode,
     donateUrl: site.donateUrl !== undefined ? site.donateUrl : DEFAULT_SITE_BRAND.donateUrl,

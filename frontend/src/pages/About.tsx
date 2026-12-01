@@ -12,6 +12,9 @@ import { resolveSiteBrand } from "@/services/site";
 // and how to help, ending in the shared Support block when the site has a donate_url.
 const About = () => {
   const brand = resolveSiteBrand(useSiteInfo());
+  const aboutHeading = /^[A-Z0-9]+$/.test(brand.appName)
+    ? `About the ${brand.appName}`
+    : `About ${brand.appName}`;
   return (
     <div className="min-h-screen flex flex-col">
       <Navigation />
@@ -20,7 +23,7 @@ const About = () => {
         <section className="bg-gradient-to-br from-background to-secondary border-b border-border">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 md:py-20 text-center">
             <h1 className="font-heading text-4xl md:text-5xl font-bold text-foreground mb-4">
-              About the {brand.appName}
+              {aboutHeading}
             </h1>
             <p className="text-lg md:text-xl text-muted-foreground max-w-3xl mx-auto">
               {brand.aboutSummary}
@@ -53,13 +56,22 @@ const About = () => {
                   </div>
                   <h2 className="font-heading text-xl font-semibold mb-2">Who stands behind it</h2>
                   <p className="text-muted-foreground text-sm leading-relaxed">
-                    The catalog is sponsored by the{" "}
-                    <ExternalLink href={brand.orgUrl} className="text-primary hover:underline">
-                      {brand.orgName}
-                    </ExternalLink>
-                    , a nonprofit society of collectors and postal historians. Volunteer{" "}
-                    {brand.editorLabel.toLowerCase()}s review every submission, and the software is
-                    built and kept up by volunteers.
+                    {brand.orgUrl ? (
+                      <>
+                        The catalog is sponsored by the{" "}
+                        <ExternalLink href={brand.orgUrl} className="text-primary hover:underline">
+                          {brand.orgName}
+                        </ExternalLink>
+                        , a nonprofit society of collectors and postal historians.{" "}
+                      </>
+                    ) : (
+                      <>
+                        The catalog runs on WorldCovers, a free, open-source platform for postal
+                        history research.{" "}
+                      </>
+                    )}
+                    Volunteer {brand.editorLabel.toLowerCase()}s review every submission, and the
+                    software is built and kept up by volunteers.
                   </p>
                 </CardContent>
               </Card>
