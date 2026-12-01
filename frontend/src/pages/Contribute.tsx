@@ -62,9 +62,11 @@ import {
   createSubmission,
   deleteOwnSubmission,
   getDirectCatalogCodeSuggestion,
+  approveSubmittedEntry,
 } from "@/services/submissions";
 import { ENTRY_LABELS } from "@/labels/entry";
 import { SUBMISSION_LABELS } from "@/labels/submission";
+import { ToastAction } from "@/components/ui/toast";
 import {
   MARKING_SUBMISSION_GUIDELINES,
   INSCRIPTION_TEXT_HELP,
@@ -619,6 +621,9 @@ const Contribute = () => {
   );
 
   const canEditCatalogCode = Boolean(isStateEditor);
+  // Editor-only "Submit & Approve" next to "Submit for Review".
+  // Same roles canReviewSubmission accepts; see approveSubmittedEntry.
+  const showSubmitAndApprove = isStateEditor;
 
   /** Town/City: letters, spaces, hyphens, apostrophes only */
   const sanitizeTown = (v: string) => v.replace(/[^a-zA-Z\s\-']/g, "");
@@ -1778,9 +1783,13 @@ const Contribute = () => {
 
   const isCircularType = (raw: string) => isTrueCircleShapeName(raw);
 
+  // approve=true is the editor-only "Submit & Approve" button: create the
+  // submission exactly as "Submit for Review" does, then approve it
+  // (approveSubmittedEntry). It is ignored when saveAsDraft is true.
   const handleSubmit = async (
     e: FormEvent<HTMLFormElement> | MouseEvent<HTMLButtonElement>,
     saveAsDraft: boolean,
+    approve = false,
   ) => {
     e.preventDefault();
 
@@ -2297,12 +2306,55 @@ const Contribute = () => {
 
       const result = await createSubmission(body);
 
-      toast({
-        title: saveAsDraft ? "Draft saved" : copy.toastTitle,
-        description: saveAsDraft
-          ? "Your draft has been saved. You can find it under My Submissions on your dashboard."
-          : copy.toastBody,
-      });
+      if (approve && !saveAsDraft) {
+        // Collapse-on-create may return a different id than the one edited.
+        const submittedId = result.submissionId ?? editSubmissionId;
+        const outcome = submittedId != null
+          ? await approveSubmittedEntry(submittedId)
+          : { status: "not_approved" as const, error: "The server did not return a submission id." };
+        if (outcome.status === "approved") {
+          const markingId = outcome.result.markingId;
+          // A Cover sent with a new Marking becomes its own pending
+          // submission on approval and still needs its own review
+          // (DECISIONS.md "Submit A Marking And Its Cover Together, Approve Each").
+          const coverSubmissionId = outcome.result.pendingCoverSubmissionId;
+          toast({
+            title: "Submitted and approved",
+            description: coverSubmissionId != null
+              ? "The Marking is published. Its Cover is a separate submission waiting in the review queue."
+              : "The Marking is approved and published to the site.",
+            action: coverSubmissionId != null ? (
+              <ToastAction
+                altText="Review the Cover submission created with this marking"
+                onClick={() => navigate(`/submission/${coverSubmissionId}`)}
+              >
+                Review the Cover
+              </ToastAction>
+            ) : undefined,
+          });
+          // Land on the published record. Without a marking id, fall through
+          // to the same navigation "Submit for Review" uses.
+          if (markingId != null) {
+            navigate(`/record/${markingId}`);
+            return;
+          }
+        } else {
+          // The submission exists and is pending; say so and navigate as a
+          // plain submit would, so the editor can approve it from the queue.
+          toast({
+            title: "Submitted, but not approved",
+            description: `It is waiting in the review queue. ${outcome.error}`,
+            variant: "destructive",
+          });
+        }
+      } else {
+        toast({
+          title: saveAsDraft ? "Draft saved" : copy.toastTitle,
+          description: saveAsDraft
+            ? "Your draft has been saved. You can find it under My Submissions on your dashboard."
+            : copy.toastBody,
+        });
+      }
 
       if (saveAsDraft) {
         navigate(dashboardHrefForTab("submissions"));
@@ -3808,14 +3860,32 @@ const Contribute = () => {
                       <Button
                         type="submit"
                         className={
-                          isMarkingEditAction
-                            ? "w-full sm:flex-1 bg-green-800 text-white hover:bg-green-900"
-                            : "w-full sm:flex-1 bg-primary text-primary-foreground hover:bg-primary/90"
+                          showSubmitAndApprove
+                            ? "w-full sm:flex-1 bg-yellow-500 text-black hover:bg-yellow-600"
+                            : isMarkingEditAction
+                              ? "w-full sm:flex-1 bg-green-800 text-white hover:bg-green-900"
+                              : "w-full sm:flex-1 bg-primary text-primary-foreground hover:bg-primary/90"
                         }
                         disabled={submitting || noAssignedStates}
                       >
-                        {submitting ? "Submitting..." : copy.button}
+                        {submitting
+                          ? "Submitting..."
+                          : showSubmitAndApprove
+                            ? SUBMISSION_LABELS.action.submitForReview
+                            : copy.button}
                       </Button>
+                      {showSubmitAndApprove && (
+                        <Button
+                          type="button"
+                          className="w-full sm:flex-1 bg-green-800 text-white hover:bg-green-900"
+                          disabled={submitting || noAssignedStates}
+                          onClick={(e) => {
+                            handleSubmit(e, false, true);
+                          }}
+                        >
+                          {SUBMISSION_LABELS.action.submitAndApprove}
+                        </Button>
+                      )}
                       {isMarkingEditAction && (
                         <Button
                           type="button"

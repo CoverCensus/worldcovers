@@ -3,8 +3,9 @@
 WorldCovers is a Django and React application for cataloging stampless covers
 and postal markings.
 
-The staging/beta host runs at [woco.dev](https://woco.dev/). Production
-deployment is currently `hellowoco.app`.
+Use [hellowoco.app](https://hellowoco.app/) for the live catalog and regular
+Editor work. [woco.dev](https://woco.dev/) is the staging host for testing
+upgrades and changes.
 
 > "Another success is the post-office, with its educating energy augmented by cheapness and guarded by a certain religious sentiment in mankind; so that the power of a wafer or a drop of wax or gluten to guard a letter, as it flies over sea over land and comes to its address as if a battalion of artillery brought it, I look upon as a fine meter of civilization."
 
@@ -27,17 +28,20 @@ in [DECISIONS.md](./DECISIONS.md).
 
 New state Editors should read [Getting Started](./docs/getting-started.md).
 
-WorldCovers has three main code areas:
+WorldCovers has four main code areas:
 
 - [Common model](./backend/common): shared models, admin resources,
   API, and management commands.
-- [WoCo server](./backend/woco): Django settings, URL routing, and server
-  entry points.
+- [WoCo server](./backend/woco): Django settings, URL routing, site-pack
+  loading, and server entry points.
 - [Web UI](./frontend): React SPA served by Django in production and by Vite
   during frontend development.
+- [Site packs](./sites): per-catalog configuration (`site.json`), assets, and
+  Help docs selected via `WOCO_SITE_DIR` (defaults to `sites/apmc`).
 
 Public Help content is served from explicitly allowlisted Markdown documents
-in [docs](./docs) by `backend/common/api/help.py`. Developer and operator
+under `WOCO_SITE_DIR/docs` (default `sites/apmc/docs/`, symlinked to
+[docs](./docs)) by `backend/common/api/help.py`. Developer and operator
 material belongs under `docs/devel/`; adding a document does not publish it.
 
 For design and scope details, see [docs/devel/design.md](./docs/devel/design.md)
@@ -169,10 +173,10 @@ The deployment source of truth is:
 - [deploy/worldcovers.service](./deploy/worldcovers.service)
 - [deploy/worldcovers-apply-unit.sh](./deploy/worldcovers-apply-unit.sh)
 
-Deploys are run by hand by a maintainer since 2026-10-30 (see
-[DEPLOY.md](./docs/devel/DEPLOY.md#deploy-flow)); the GitHub Actions
-workflows were removed from the repository. The operator stops and starts the
-`worldcovers` service around each deploy and runs one deployment at a time.
+Maintainers have deployed by hand since 2026-10-30. See
+[DEPLOY.md](./docs/devel/DEPLOY.md#deploy-flow) for the workflow removal and
+manual steps. The operator stops and starts the `worldcovers` service
+around each deploy and runs one deployment at a time.
 Staging can apply a changed systemd unit through the audited helper; production
 fails closed until a root operator reviews and applies unit changes manually.
 `deploy/deploy.sh` runs dependency sync, migrations, frontend build, and

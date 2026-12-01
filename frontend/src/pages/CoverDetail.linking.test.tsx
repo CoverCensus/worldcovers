@@ -13,10 +13,9 @@ jest.mock("@/hooks/useAuth", () => ({ useAuth: jest.fn() }));
 jest.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: jest.fn() }) }));
 jest.mock("@/components/Navigation", () => ({ Navigation: () => null }));
 jest.mock("@/components/Footer", () => ({ Footer: () => null }));
-jest.mock("@/components/entry-detail/EntryDetailLayout", () => ({
-  EntryDetailLayout: ({ rightColumn }: { rightColumn: React.ReactNode }) => <div>{rightColumn}</div>,
+jest.mock("@/components/entry-detail/EntryImageGalleryCard", () => ({
+  EntryImageGalleryCard: () => <h2>Cover image gallery</h2>,
 }));
-jest.mock("@/components/entry-detail/EntryImageGalleryCard", () => ({ EntryImageGalleryCard: () => null }));
 jest.mock("@/components/entry-detail/EntryAssociatedThumbnailsCard", () => ({ EntryAssociatedThumbnailsCard: () => null }));
 jest.mock("@/components/entry-detail/EntryRecordHistoryCard", () => ({ EntryRecordHistoryCard: () => null }));
 jest.mock("@/components/entry-detail/EntryCitationsCard", () => ({ EntryCitationsCard: () => null }));
@@ -112,6 +111,16 @@ describe("Cover linking search", () => {
     expect(row.hasAttribute("disabled")).toBe(true);
     expect(screen.getByText("Linked: Pending review")).toBeTruthy();
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it("places pending Cover review between the page heading and the gallery", async () => {
+    links.mockResolvedValue({ links: [{ id: 2, coverId: 7, markingId: 42, reviewStatus: "pending" }], error: null });
+    openPage();
+    const review = await screen.findByRole("heading", { name: "Review this cover" });
+    const title = screen.getByRole("heading", { name: "Cover", level: 1 });
+    const gallery = screen.getByRole("heading", { name: "Cover image gallery" });
+    expect(title.compareDocumentPosition(review)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(review.compareDocumentPosition(gallery)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it("blocks linking when association loading fails", async () => {

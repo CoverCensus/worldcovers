@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Copy, Crop, Info, Loader2, MessageSquare, Pencil, Plus, Recycle, Star, Trash2 } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Copy, Crop, Info, Loader2, MessageSquare, Pencil, Plus, Recycle, Star, Trash2, Undo2 } from "lucide-react";
 import { Navigation } from "@/components/Navigation";
 import { AdminEditLink } from "@/components/AdminEditLink";
 import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Carousel,
@@ -724,7 +723,7 @@ const RecordDetail = () => {
     const ok = await updateMarkingReviewed(record.id, next);
     if (ok) {
       setRecord({ ...record, isReviewed: next });
-      toast({ title: next ? "Marked as reviewed" : "Marked as not reviewed" });
+      toast({ title: next ? "Marking confirmed" : "Confirmation undone" });
     } else {
       toast({
         title: "Could not update review status",
@@ -946,6 +945,63 @@ const RecordDetail = () => {
             )}
           </div>
 
+          {/* State-editor review control (Issue #22). Sits directly under the
+              "Marking" heading and above the image/details columns so it reads
+              the same on desktop and mobile. Only shown to editors/admins
+              (isStaff) on non-removed markings; the backend independently
+              enforces that the editor is responsible for this record's region.
+              Two states, both driven by record.isReviewed:
+                false -> "Marking listing not confirmed" + [Confirm]
+                true  -> "Marking confirmed" + [Undo confirmation]
+              Both buttons call handleReviewedToggle, which keeps the existing
+              save, toast and refetch-on-failure behavior. */}
+          {isStaff && !record.isRemoved && (
+            <div
+              className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-md border bg-muted/40 px-4 py-3"
+              data-testid="marking-review-control"
+            >
+              {record.isReviewed ? (
+                <span className="flex items-center gap-2 text-sm font-medium text-foreground">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                  Marking confirmed
+                </span>
+              ) : (
+                <span className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                  <Info className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  Marking listing not confirmed
+                </span>
+              )}
+              {record.isReviewed ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={savingReviewed}
+                  onClick={() => handleReviewedToggle(false)}
+                >
+                  {savingReviewed ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Undo2 className="mr-2 h-4 w-4" aria-hidden="true" />
+                  )}
+                  Undo confirmation
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  disabled={savingReviewed}
+                  onClick={() => handleReviewedToggle(true)}
+                >
+                  {savingReviewed ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <CheckCircle2 className="mr-2 h-4 w-4" aria-hidden="true" />
+                  )}
+                  Confirm
+                </Button>
+              )}
+            </div>
+          )}
+
           <div className="grid items-start lg:grid-cols-2 gap-8">
             <div className="space-y-6">
               <Card className="shadow-archival-lg">
@@ -1105,7 +1161,7 @@ const RecordDetail = () => {
                               <img
                                 src={img.imageUrl || imageNotAvailable}
                                 alt={img.originalFilename || `Thumbnail ${idx + 1}`}
-                                className="h-full w-full object-cover"
+                                className="h-full w-full object-contain bg-muted"
                               />
                             </button>
                             <ThumbnailImageActions
@@ -1187,25 +1243,6 @@ const RecordDetail = () => {
                 </CardHeader>
                 <CardContent>
                   <MarkingFieldsDisplay rows={detailRows} mode="record" />
-                  {/* State-editor review toggle (Issue #22): only shown to
-                      editors/admins. The backend independently enforces that
-                      the editor is responsible for this record's region. */}
-                  {isStaff && !record.isRemoved && (
-                    <div className="mt-4 flex items-center gap-2 border-t pt-4">
-                      <Checkbox
-                        id="marking-reviewed"
-                        checked={record.isReviewed}
-                        disabled={savingReviewed}
-                        onCheckedChange={(value) => handleReviewedToggle(value === true)}
-                      />
-                      <label
-                        htmlFor="marking-reviewed"
-                        className="text-sm font-medium leading-none"
-                      >
-                        Reviewed / confirmed
-                      </label>
-                    </div>
-                  )}
                 </CardContent>
               </Card>
 
@@ -1309,7 +1346,7 @@ const RecordDetail = () => {
                                     <ImageOrPlaceholder
                                       src={thumb}
                                       alt={codeLabel}
-                                      className="md:w-32 md:h-32 w-full h-48 object-cover rounded border border-border"
+                                      className="md:w-32 md:h-32 w-full h-48 object-contain bg-muted rounded border border-border"
                                     />
                                     {/* Ian, 2026-09-23: the cover's date "under or on the thumbnail". */}
                                     {earliestLabel && (

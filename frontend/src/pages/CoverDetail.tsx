@@ -890,6 +890,65 @@ const CoverDetailPage = () => {
         headerAction={
           !cover.isRemoved ? <AdminEditLink user={user} kind="cover" recordId={cover.id} /> : undefined
         }
+        beforeColumns={canReviewCover && (
+          <Card className="shadow-archival-lg border-primary/20">
+            <CardHeader>
+              <CardTitle className="font-heading text-lg">Review this cover</CardTitle>
+              <p className="text-sm text-muted-foreground">
+                Choose Approve, Reject, or Return.
+              </p>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="cover-detail-review-notes">Comment</Label>
+                <Textarea
+                  id="cover-detail-review-notes"
+                  placeholder="Optional for approvals, required for rejection/revision."
+                  rows={4}
+                  value={coverReviewNotes}
+                  onChange={(e) => {
+                    setCoverReviewNotes(e.target.value);
+                    if (coverReviewError && e.target.value.trim()) setCoverReviewError(null);
+                  }}
+                  disabled={coverReviewBusy}
+                  className={`resize-none ${coverReviewError ? "border-destructive" : ""}`}
+                />
+                {coverReviewError ? (
+                  <p className="text-sm text-destructive">{coverReviewError}</p>
+                ) : null}
+              </div>
+              <div className="flex flex-wrap gap-2 pt-2">
+                <Button
+                  type="button"
+                  onClick={() => void submitCoverReview("approve")}
+                  disabled={coverReviewBusy}
+                  className="bg-green-600 hover:bg-green-700"
+                >
+                  <CheckCircle className="mr-2 h-4 w-4" />
+                  {coverReviewBusy ? "Submitting..." : "Approve"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  onClick={() => void submitCoverReview("reject")}
+                  disabled={coverReviewBusy}
+                >
+                  <XCircle className="mr-2 h-4 w-4" />
+                  Reject
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => void submitCoverReview("request-revision")}
+                  disabled={coverReviewBusy}
+                >
+                  <MessageSquare className="mr-2 h-4 w-4" />
+                  Return
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        )}
         leftColumn={
           <>
             <EntryImageGalleryCard
@@ -1037,66 +1096,6 @@ const CoverDetailPage = () => {
                 )}
               </CardContent>
             </Card>
-
-            {canReviewCover && (
-              <Card className="shadow-archival-lg border-primary/20">
-                <CardHeader>
-                  <CardTitle className="font-heading text-lg">Review this cover</CardTitle>
-                  <p className="text-sm text-muted-foreground">
-                    Choose Approve, Reject, or Return.
-                  </p>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="cover-detail-review-notes">Comment</Label>
-                    <Textarea
-                      id="cover-detail-review-notes"
-                      placeholder="Optional for approvals, required for rejection/revision."
-                      rows={4}
-                      value={coverReviewNotes}
-                      onChange={(e) => {
-                        setCoverReviewNotes(e.target.value);
-                        if (coverReviewError && e.target.value.trim()) setCoverReviewError(null);
-                      }}
-                      disabled={coverReviewBusy}
-                      className={`resize-none ${coverReviewError ? "border-destructive" : ""}`}
-                    />
-                    {coverReviewError ? (
-                      <p className="text-sm text-destructive">{coverReviewError}</p>
-                    ) : null}
-                  </div>
-                  <div className="flex flex-wrap gap-2 pt-2">
-                    <Button
-                      type="button"
-                      onClick={() => void submitCoverReview("approve")}
-                      disabled={coverReviewBusy}
-                      className="bg-green-600 hover:bg-green-700"
-                    >
-                      <CheckCircle className="mr-2 h-4 w-4" />
-                      {coverReviewBusy ? "Submitting..." : "Approve"}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="destructive"
-                      onClick={() => void submitCoverReview("reject")}
-                      disabled={coverReviewBusy}
-                    >
-                      <XCircle className="mr-2 h-4 w-4" />
-                      Reject
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => void submitCoverReview("request-revision")}
-                      disabled={coverReviewBusy}
-                    >
-                      <MessageSquare className="mr-2 h-4 w-4" />
-                      Return
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
-            )}
 
             <Card className="shadow-archival-md">
               <CardHeader>

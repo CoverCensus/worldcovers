@@ -175,11 +175,17 @@ const Index = () => {
       {/* Hero Section */}
       <section className="relative bg-gradient-to-br from-background to-secondary overflow-hidden">
         {brand.heroImageUrl && (
+          /*
+            Show the full hero image below lg (object-contain object-top) so
+            top-edge markings are not cropped off. At lg and up, object-cover
+            with object-top keeps top-edge markings visible and trims the
+            bottom instead. The 20% fade is unchanged.
+          */
           <div className="absolute inset-0 opacity-20">
             <img
               src={brand.heroImageUrl}
               alt=""
-              className="w-full h-full object-cover"
+              className="w-full h-full object-contain object-top lg:object-cover"
             />
           </div>
         )}

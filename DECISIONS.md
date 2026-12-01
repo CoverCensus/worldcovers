@@ -47,7 +47,10 @@ Check responsibility before ordinary Image creation, updates, and deletion.
 Check both source and destination when moving an Image, including the linked
 Marking Regions for a Cover. Preserve existing Administrator overrides and
 Contributor restrictions. A County-only Post Office uses its parent primary
-Region for responsibility; County jurisdiction remains on PostOfficeRegion.
+Region for responsibility when `COUNTY` is in `subregion_tiers` (APMC); when
+`COUNTY` is a primary tier (BPMC), the County owns its own Collection (see
+"Drive Primary Region Tiers And VA/WV Split From Site Config"). County
+jurisdiction remains on PostOfficeRegion.
 
 **Don't:** Rely on a hidden button, a filtered screen, or permission to enter
 the review area as proof that the user may change any Entry.
@@ -135,9 +138,13 @@ cumulative credit; preserve the public-credit rule below when changing edits.
 
 ## Link A Submitted County To The Town Only When It Has None
 
-**Do:** Let a Marking submission name the county of its Post Office
+**Do:** When `COUNTY` is in `subregion_tiers` (`Region.has_subregion_county()`,
+as in APMC), let a Marking submission name the county of its Post Office
 (`county_id`, a COUNTY Region under the submitted state) and, at approval,
 link it through `PostOfficeRegion` when the town has no county link yet.
+When `COUNTY` is a primary Region tier (as in BPMC), omit the secondary County
+field and refuse `county_id` (see "Drive Primary Region Tiers And VA/WV Split
+From Site Config").
 Treat an absent or empty `county_id` as silence: no link changes. Show the
 Editor, before approval, whether the county will be linked or differs from
 the catalog's, computed on the server (`describe_county_intent`, exposed as
@@ -427,9 +434,12 @@ disable signup if needed rather than restoring an unguarded login route.
 **Do:** Let the backend say which site it is (`GET /api/v2/site/`: hostname,
 role, production URL, derived from `DJANGO_APP_HOSTNAME`, overridable with
 `WOCO_SITE_ROLE`) and let the SPA ask it once per page load. On a
-non-production site, turn the sign-in page's "Create account" into a link to
-production's `/auth` with a one-sentence notice, and badge the footer "Test
-site". Give Administrators a Dashboard card listing login requests (inactive
+non-production site with a configured `production_url`, turn the sign-in
+page's "Create account" into a link to production's `/auth` with a
+one-sentence notice, and badge the footer "Test site". When a staging site
+has an empty `WOCO_PRODUCTION_URL` (no production host yet), show a
+closed-signup notice with no link instead (see "Select Society Branding And
+Help Through WOCO_SITE_DIR Site Packs"). Give Administrators a Dashboard card listing login requests (inactive
 accounts with no usable password that have never signed in, left from the
 old request flow) with a link to each account in Django admin, where manual
 activation still happens. Keep that list superuser-only, because it carries
@@ -677,6 +687,32 @@ parent foreign key is the upgrade path if side-by-side review is wanted.
 
 **Evidence:** `test_pending_cover.py`,
 `Contribute.pendingCover.test.tsx`, `contributionDisplay.pendingCover.test.ts`.
+
+## Let Editors Submit And Approve In One Step
+
+**Do:** On the Marking form (`Contribute.tsx`) and the Cover form
+(`CoverEdit.tsx`), show editor, administrator, and superuser roles two
+buttons: "Submit for Review" and "Submit & Approve". "Submit & Approve"
+creates the submission through `POST /submissions/` exactly as the other
+button does, then calls the existing `POST /submissions/{id}/approve/`
+through `approveSubmittedEntry` (`frontend/src/services/submissions.ts`).
+Send no catalog code on that approve call, so the server keeps the stored
+code or mints one, as bulk approve does. If approval fails, keep the pending
+submission and tell the Editor it is in the review queue.
+
+**Don't:** Add a server flag or endpoint that publishes on submit, check
+collection assignment in the browser, or approve the Cover submission that a
+new Marking's approval creates.
+
+**Why:** Editors were submitting their own work and then approving it from
+the queue. Two requests reuse the one approval path, so permissions
+(`_user_may_review_submission`), catalog codes, and the audit trail stay the
+same. The Submission still passes through pending to approved, so "Keep
+Submissions Separate From Publication" holds. "Submit A Marking And Its Cover
+Together, Approve Each" still applies to the Cover.
+
+**Evidence:** `SubmitAndApprove.test.tsx`,
+`submissions.submitAndApprove.test.ts`.
 
 ## Use One Frontend Submission Definition
 
@@ -1141,28 +1177,37 @@ case where a draft appears on the record page.
 
 ## Name The Product From One Place
 
-**Do:** Take the product name from `frontend/src/constants/brand.ts`
-(`APP_NAME`, `APP_LONG_NAME`, `ORG_NAME`, `CONTACT_EMAIL`) on the frontend
-and from `settings.SITE_NAME` on the backend, including every email subject
-and body, the API schema title, the admin header and the allauth templates
-(the account adapter injects `site_name` into their context). Keep the seal
-as a PNG on a white background, regenerated into every icon from the one
-source file, with the icon file names unchanged. Pass the site name through
-`escape()` wherever an email body is built by hand.
+**Do:** Select active society branding, labels, and assets from the active
+site pack (`WOCO_SITE_DIR/site.json`, default `sites/apmc`), exposed by
+`GET /api/v2/site/` and `window.__WOCO_SITE__`, consumed through
+`useSiteInfo()` / `resolveSiteBrand()` on the frontend (with
+`frontend/src/constants/brand.ts` as the APMC fallback) and through
+`settings.SITE_NAME` and `settings.WOCO_SITE_CONFIG` on the backend, including
+every email subject and body, the API schema title, the admin header, and the
+allauth templates (the account adapter injects `site_name` into their context).
+Keep APMC's seal as a PNG on a white background, regenerated into every icon
+from the one source file, with the icon file names unchanged. Pass the site
+name through `escape()` wherever an email body is built by hand.
 
-**Don't:** Type "APMC", "WorldCovers" or the Society's name into a page,
-template, subject line or document by hand. Do not rename the localStorage
-keys (`worldcovers_user`, `worldcovers.*`): that signs every user out. Do
-not change the `worldcovers.org` mail addresses; they are real.
+**Don't:** Type "APMC", "BPMC", "WorldCovers", or a Society's name into a
+page, template, subject line, or document by hand. Do not rename the
+localStorage keys (`worldcovers_user`, `worldcovers.*`): that signs every user
+out. Do not change the `worldcovers.org` mail addresses; they are real.
 
-**Why:** The catalog presents as APMC with the Society seal on every
-screen, by decision of the U.S. Philatelic Classics Society. One constant
-per side makes a rename a one-line edit. Internal identifiers are not branding.
+**Why:** Each hosted catalog presents its sponsoring Society's name and seal
+on every screen while sharing one codebase. Keeping branding in one site pack
+per catalog prevents leakage and makes updates localized. Internal identifiers
+are not branding. See also "Select Society Branding And Help Through
+WOCO_SITE_DIR Site Packs" below.
 
-**Evidence:** [brand constants](frontend/src/constants/brand.ts),
+**Evidence:** [site_config.py](backend/woco/site_config.py),
+[brand constants](frontend/src/constants/brand.ts),
+[site service](frontend/src/services/site.ts),
 [account adapter](backend/common/account_adapter.py),
 [brand wording tests](backend/common/tests/test_brand_wording.py),
-[header test](frontend/src/components/Navigation.brand.test.tsx).
+[site config tests](backend/common/tests/test_site_config.py),
+[header test](frontend/src/components/Navigation.brand.test.tsx), and
+[BPMC branding test](frontend/src/components/SiteBranding.bpmc.test.tsx).
 
 ## End Every SPA API URL In A Slash
 

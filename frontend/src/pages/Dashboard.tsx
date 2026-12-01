@@ -1707,7 +1707,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                             <ImageOrPlaceholder
                               src={submission.image_url}
                               alt={submission.name}
-                              className="w-full h-full object-cover rounded border border-border hover:opacity-90 transition-opacity"
+                              className="w-full h-full object-contain bg-muted rounded border border-border hover:opacity-90 transition-opacity"
                             />
                           </button>
                           <div className="flex-1 min-w-0">
@@ -2276,7 +2276,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                                     <ImageOrPlaceholder
                                       src={m.mainImage?.imageUrl ?? null}
                                       alt={displayLabel}
-                                      className="w-full h-full object-cover rounded border border-border hover:opacity-90 transition-opacity"
+                                      className="w-full h-full object-contain bg-muted rounded border border-border hover:opacity-90 transition-opacity"
                                     />
                                   </button>
                                   <div className="min-w-0">
@@ -2463,7 +2463,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                               <ImageOrPlaceholder
                                 src={item.image_url}
                                 alt={displayLabel}
-                                className="w-full h-full object-cover rounded border border-border hover:opacity-90 transition-opacity"
+                                className="w-full h-full object-contain bg-muted rounded border border-border hover:opacity-90 transition-opacity"
                               />
                             </button>
                             <div className="min-w-0">

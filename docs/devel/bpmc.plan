@@ -1,6 +1,6 @@
 # British Postal Markings Catalog (BPMC) Organization And Rollout Plan
 
-Status: Planned (no code, server configuration, or Trello changes applied yet).
+Status: Phases 1 and 2 implemented and locally verified on `catalog-split` (awaiting merge to `staging` and hosted verification). Phase 3 (host provisioning) and Phase 4 (first county catalog sample) remain pending.
 Audience: WorldCovers maintainers and operators. This file is internal and is not published in Help.
 
 ## Agreed Decisions
@@ -85,38 +85,41 @@ Goal: Allow British counties (`COUNTY` tier) to act as primary Collections and E
 - All APMC tests (including VA/WV split, county linking on approval, Editor permission checks, and region dropdowns) pass unchanged under `sites/apmc`.
 - New BPMC tests verify that a `COUNTY`-tier Region with a Collection appears in Search and Submission selectors, mints `BPMC-<ABBREV>-M0001` catalog codes, and enforces Collection-scoped Editor permissions on Markings, Covers, Images, and Dates Seen.
 
-## Phase 3: Isolated `uk.woco.dev` Deployment On The `woco.dev` Host
+## Phase 3: Isolated `apmc` And `bpmc` Deployment On The `woco.dev` Host
 
-Run APMC staging and BPMC as two independent instances on the upgraded `woco.dev` host.
+Run APMC staging (`woco.dev`) and BPMC staging (`uk.woco.dev`) as two symmetric, independent instances on the upgraded `woco.dev` host, both deploying from `staging`. Migrate the existing `wocod` / `/srv/woco` staging setup on `woco.dev` to `apmc` / `/srv/apmc` during this phase (`hellowoco.app` stays untouched on its own host).
 
-| Layer | APMC staging (existing, untouched) | BPMC staging (new) |
+| Layer | APMC staging (`woco.dev`) | BPMC staging (`uk.woco.dev`) |
 | --- | --- | --- |
-| Linux service user | `wocod` | `bpmcd` |
-| Checkout root | `/srv/woco` | `/srv/bpmc` |
-| Config and secrets | `/srv/woco/backend/.env`, `/srv/woco/mysql.cnf` | `/srv/bpmc/backend/.env`, `/srv/bpmc/mysql.cnf` |
-| Media and static | `/srv/woco/backend/media/`, `static/` | `/srv/bpmc/backend/media/`, `static/` |
-| MariaDB DB and user | `worldcovers` (`wocod@localhost`) | `bpmc` (`bpmcd@localhost`) |
-| Gunicorn unit and port | `worldcovers.service` -> `127.0.0.1:8000` | `worldcovers-bpmc.service` -> `127.0.0.1:8001` |
-| Sudoers drop-in | `/etc/sudoers.d/wocod-deploy` | `/etc/sudoers.d/bpmcd-deploy` |
-| Nginx site and log | `/etc/nginx/sites-available/woco` (`woco.dev`) | `/etc/nginx/sites-available/bpmc` (`uk.woco.dev`) |
-| Backups | `/var/backups/woco` (02:30 UTC) | `/var/backups/bpmc` (03:00 UTC) |
+| Linux service user | `apmc` | `bpmc` |
+| Checkout root | `/srv/apmc` | `/srv/bpmc` |
+| Config and secrets | `/srv/apmc/backend/.env`, `/srv/apmc/mysql.cnf` | `/srv/bpmc/backend/.env`, `/srv/bpmc/mysql.cnf` |
+| Media and static | `/srv/apmc/backend/media/`, `static/` | `/srv/bpmc/backend/media/`, `static/` |
+| MariaDB DB and user | `apmc` (`apmc@localhost`) | `bpmc` (`bpmc@localhost`) |
+| Gunicorn unit and port | `worldcovers-apmc.service` -> `127.0.0.1:8000` | `worldcovers-bpmc.service` -> `127.0.0.1:8001` |
+| Sudoers drop-in | `/etc/sudoers.d/apmc-deploy` | `/etc/sudoers.d/bpmc-deploy` |
+| Nginx site and log | `/etc/nginx/sites-available/apmc` (`woco.dev`) | `/etc/nginx/sites-available/bpmc` (`uk.woco.dev`) |
+| Backups | `/var/backups/apmc` (02:30 UTC) | `/var/backups/bpmc` (03:00 UTC) |
 
 ### Host provisioning checklist and traps to avoid
 
-1. **Database isolation (`deploy/install-backup.sh` trap):** `install-backup.sh` grants `wocod@localhost` `ALL PRIVILEGES ON worldcovers\_%.*`. Name the BPMC database **`bpmc`** (never `worldcovers_bpmc`) and grant `bpmcd@localhost` privileges only on `bpmc.*`, `test_bpmc.*`, and `bpmc\_%.*`.
-2. **Environment (`/srv/bpmc/backend/.env`):**
-   - `DB_NAME=bpmc`
-   - `DJANGO_APP_HOSTNAME=uk.woco.dev`
-   - `WOCO_SITE_DIR=/srv/bpmc/sites/bpmc`
-   - `WOCO_SITE_ROLE=staging`
-   - `WOCO_PRODUCTION_URL=`
-   - Fresh `DJANGO_SECRET_KEY` and `EMAIL_BACKEND=django.core.mail.backends.console.EmailBackend` until mail sending is needed.
-3. **Systemd and sudoers:** Install `/etc/systemd/system/worldcovers-bpmc.service` (`User=bpmcd`, `Group=bpmcd`, `WorkingDirectory=/srv/bpmc/backend`, `--bind 127.0.0.1:8001`). Grant `bpmcd` NOPASSWD stop/start on `worldcovers-bpmc` only (never `worldcovers`).
-4. **Nginx shared log format trap:** `deploy/nginx-woco.conf.template` defines `log_format worldcovers_safe` inside the site file, which fails `nginx -t` if duplicated. Move `log_format worldcovers_safe` to `/etc/nginx/conf.d/worldcovers-log-format.conf`, update `/etc/nginx/sites-available/woco` to reuse it, and add `/etc/nginx/sites-available/bpmc` proxying `uk.woco.dev` to `http://127.0.0.1:8001` with `/var/log/nginx/bpmc-access.log`.
-5. **TLS, HSTS, and cookies:** Issue a certbot TLS certificate for `uk.woco.dev` before opening traffic (`woco.dev` sends HSTS with `includeSubDomains`). Keep `SESSION_COOKIE_DOMAIN` and `CSRF_COOKIE_DOMAIN` unset (`None`, host-only) so sessions never cross between `woco.dev` and `uk.woco.dev`.
-6. **Domain redirect:** Configure Cloudflare redirect rules for `britishpostmarkcatalog.org` and `www.britishpostmarkcatalog.org` to redirect to `https://uk.woco.dev`.
-7. **Backups:** Install `worldcovers-backup-bpmc.service` and `worldcovers-backup-bpmc.timer` (03:00 UTC) calling `/usr/local/sbin/worldcovers-backup --scheduled` with `WOCO_BACKUP_DIR=/var/backups/bpmc`, `WOCO_APP_ROOT=/srv/bpmc`, `WOCO_DB_NAME=bpmc`, `WOCO_MYSQL_CNF=/srv/bpmc/mysql.cnf`, `WOCO_MEDIA_ROOT=/srv/bpmc/backend/media`, and `WOCO_SERVICE=worldcovers-bpmc`. Run a first verified backup immediately.
-8. **Shared-host operational rule:** Once real BPMC catalog data lives on `uk.woco.dev`, treat `/var/backups/bpmc` as production-grade (including off-box pulls) and do not run host-wide rebuilds or MariaDB restarts for APMC staging without checking BPMC first.
+1. **Migrate APMC staging (`wocod` -> `apmc`, `/srv/woco` -> `/srv/apmc`):**
+   - Take a verified pre-change backup before modifying `woco.dev`.
+   - Create Linux service users `apmc` and `bpmc` (system users with home/shell matching existing deploy needs and SSH/operator group access as required).
+   - Move `/srv/woco` to `/srv/apmc` (updating ownership to `apmc:apmc` and re-creating `.venv` if absolute virtualenv paths point to `/srv/woco`), and move `/var/backups/woco` to `/var/backups/apmc` (owned by `apmc:apmc`).
+   - Dump the `worldcovers` MariaDB database into `apmc`, create `apmc@localhost` with privileges only on `apmc.*`, `test_apmc.*`, and `apmc\_%.*`, and update `/srv/apmc/mysql.cnf` and `/srv/apmc/backend/.env` (`DB_NAME=apmc`, `WOCO_SITE_DIR=/srv/apmc/sites/apmc`).
+   - Replace `worldcovers.service` with `worldcovers-apmc.service` (`User=apmc`, `Group=apmc`, `WorkingDirectory=/srv/apmc/backend`, `--bind 127.0.0.1:8000`), replace `/etc/sudoers.d/wocod-deploy` with `/etc/sudoers.d/apmc-deploy` (scoped only to `worldcovers-apmc`), and replace `worldcovers-backup.{service,timer}` with `worldcovers-backup-apmc.{service,timer}`.
+   - Once `woco.dev` is verified healthy on `apmc` / `/srv/apmc`, revoke `wocod@localhost`, drop the legacy `worldcovers` database on `woco.dev`, and remove the `wocod` Linux user and legacy `/etc/nginx/sites-enabled/woco` symlink.
+2. **Database isolation (`deploy/install-backup.sh` trap):** Grant `apmc@localhost` privileges only on `apmc.*`, `test_apmc.*`, and `apmc\_%.*`, and grant `bpmc@localhost` privileges only on `bpmc.*`, `test_bpmc.*`, and `bpmc\_%.*`. Neither account may access the other's database or rehearsal databases.
+3. **BPMC checkout and environment (`/srv/bpmc/backend/.env`):**
+   - Clone `CoverCensus/worldcovers` (`staging` branch) into `/srv/bpmc` owned by `bpmc:bpmc`, run `./deploy/deploy.sh` as `bpmc`.
+   - Set `DB_NAME=bpmc`, `DJANGO_APP_HOSTNAME=uk.woco.dev`, `WOCO_SITE_DIR=/srv/bpmc/sites/bpmc`, `WOCO_SITE_ROLE=staging`, `WOCO_PRODUCTION_URL=`, fresh `DJANGO_SECRET_KEY`, and `EMAIL_BACKEND=django.core.mail.backends.console.EmailBackend` until mail sending is needed. Omit `DEFAULT_FROM_EMAIL` or set it explicitly for BPMC so Django does not send with APMC sender text.
+4. **Systemd and sudoers for BPMC:** Install `/etc/systemd/system/worldcovers-bpmc.service` (`User=bpmc`, `Group=bpmc`, `WorkingDirectory=/srv/bpmc/backend`, `--bind 127.0.0.1:8001`). Grant `bpmc` NOPASSWD stop/start in `/etc/sudoers.d/bpmc-deploy` on `worldcovers-bpmc` only (never `worldcovers-apmc`).
+5. **Nginx shared log format trap:** `deploy/nginx-woco.conf.template` defines `log_format worldcovers_safe` inside the site file, which fails `nginx -t` if duplicated. Move `log_format worldcovers_safe` to `/etc/nginx/conf.d/worldcovers-log-format.conf`, serve `woco.dev` from `/etc/nginx/sites-available/apmc` (`/srv/apmc/...`, `127.0.0.1:8000`, `/var/log/nginx/apmc-access.log`), and serve `uk.woco.dev` from `/etc/nginx/sites-available/bpmc` (`/srv/bpmc/...`, `127.0.0.1:8001`, `/var/log/nginx/bpmc-access.log`).
+6. **TLS, HSTS, and cookies:** Issue a certbot TLS certificate for `uk.woco.dev` before opening traffic (`woco.dev` sends HSTS with `includeSubDomains`). Keep `SESSION_COOKIE_DOMAIN` and `CSRF_COOKIE_DOMAIN` unset (`None`, host-only) so sessions never cross between `woco.dev` and `uk.woco.dev`.
+7. **Domain redirect:** Configure Cloudflare redirect rules for `britishpostmarkcatalog.org` and `www.britishpostmarkcatalog.org` to redirect to `https://uk.woco.dev`.
+8. **Backups:** Install `worldcovers-backup-apmc.{service,timer}` (02:30 UTC, `User=apmc`, `/var/backups/apmc`, `WOCO_APP_ROOT=/srv/apmc`, `WOCO_DB_NAME=apmc`, `WOCO_MYSQL_CNF=/srv/apmc/mysql.cnf`, `WOCO_MEDIA_ROOT=/srv/apmc/backend/media`, `WOCO_SERVICE=worldcovers-apmc`) and `worldcovers-backup-bpmc.{service,timer}` (03:00 UTC, `User=bpmc`, `/var/backups/bpmc`, `WOCO_APP_ROOT=/srv/bpmc`, `WOCO_DB_NAME=bpmc`, `WOCO_MYSQL_CNF=/srv/bpmc/mysql.cnf`, `WOCO_MEDIA_ROOT=/srv/bpmc/backend/media`, `WOCO_SERVICE=worldcovers-bpmc`), plus matching per-instance alert units (`worldcovers-backup-alert-apmc@.service` and `worldcovers-backup-alert-bpmc@.service`) and an updated `/etc/update-motd.d/99-worldcovers-backup` checking both `/var/backups/apmc` and `/var/backups/bpmc`. Run first verified backups for both immediately.
+9. **Operator tooling and shared-host rule:** Update local staging scripts/skills that target `woco.dev` (such as `worldcovers-auth-sync`) from `wocod` / `/srv/woco` / `worldcovers` to `apmc` / `/srv/apmc` / `apmc`. Once real BPMC catalog data lives on `uk.woco.dev`, treat `/var/backups/bpmc` as production-grade (including off-box pulls) and do not run host-wide rebuilds or MariaDB restarts for APMC staging without checking BPMC first.
 
 ## Phase 4: First BPMC County Catalog Sample
 
@@ -127,28 +130,26 @@ Before adding any rate, currency, or British-specific schema changes, inspect on
 - **Reference Works and rights:** Record exact source citations, edition details, and confirmed reuse permissions for the BPMC `rights-and-attribution.md` Help article.
 - **Character set:** Flag any non-ASCII inscriptions or catalog text before import so handling is decided explicitly under the project's ASCII policy.
 
-## Trello Board And Project Documentation Updates
+## Trello Board And Project Documentation Status
 
-Apply these updates once authorized (checking live Trello archived and active cards for the highest `T` number before creating new cards):
+Completed:
 
 1. **Trello board (`WorldCovers`):**
-   - Create two dataset labels: `APMC` and `BPMC`.
-   - Use `[APMC]` / `[BPMC]` title prefixes on all dataset-specific cards.
-   - Open four cards:
-     - Core (`F12`): Site-pack configuration (`WOCO_SITE_DIR`), branding/Help extraction, and staging-without-production-URL handling (Phase 1).
-     - Core (`F2`, `F7`): Configurable primary Region tiers for county-based Collections (Phase 2).
-     - `[BPMC]` (`F10`, `F13`, `BPMC` label): Provision isolated `uk.woco.dev` instance on `woco.dev` host and redirect `britishpostmarkcatalog.org` (Phase 3).
-     - `[BPMC]` (`F11`, `BPMC` label): Review one British county catalog sample for rate/currency, county codes, and Reference Works before first import (Phase 4).
+   - Created `APMC` and `BPMC` dataset labels alongside existing `F1`-`F13` labels.
+   - Opened `T125` (Phase 1, `F12`, `Testing`), `T126` (Phase 2, `F2`/`F7`, `Testing`), `T127` (`[BPMC]`, Phase 3, `F10`/`F13`/`BPMC`, `To Do`), and `T128` (`[BPMC]`, Phase 4, `F11`/`BPMC`, `To Do`).
 2. **Project documents:**
-   - Update `ISSUE.md` scope from APMC-only to WorldCovers (`APMC` and `BPMC`), remove the "British catalogs: a separate project" exclusion, and add rows mapped to the new Trello cards.
-   - Add lasting rules for site packs and configurable primary Region tiers to `DECISIONS.md` once Phase 1 and Phase 2 are implemented.
-   - Document the co-hosted multi-instance layout and `nginx` shared `log_format` convention in `docs/devel/DEPLOY.md`.
+   - Updated `ISSUE.md` scope to WorldCovers (`APMC` and `BPMC`), removed the "British catalogs: a separate project" exclusion, and added `T125`-`T128`.
+   - Added lasting rules for `WOCO_SITE_DIR` site packs and configurable primary Region tiers to `DECISIONS.md`, and updated `README.md` and `docs/devel/model.md`.
+
+Remaining (during Phase 3):
+
+- Document the verified co-hosted `apmc` / `bpmc` layout and shared nginx `log_format` convention in `docs/devel/DEPLOY.md`, and update staging operator tooling (`worldcovers-auth-sync`) once `woco.dev` is migrated.
 
 ## End-To-End Acceptance Criteria
 
 - `woco.dev` and `hellowoco.app` continue to run APMC with no branding, permission, search, or signup regressions.
 - `https://uk.woco.dev` serves BPMC with RPSL branding, `GET /api/v2/site/` reporting `role="staging"` and empty `production_url`, closed public signup, and no APMC/USPCS references.
 - `https://britishpostmarkcatalog.org` and `https://www.britishpostmarkcatalog.org` redirect cleanly to `https://uk.woco.dev`.
-- `bpmcd` cannot read `/srv/woco` secrets or access the `worldcovers` database; `wocod` cannot read `/srv/bpmc` secrets or access the `bpmc` database.
-- Nightly verified backups succeed independently for both `/var/backups/woco` and `/var/backups/bpmc`.
+- `bpmc` cannot read `/srv/apmc` secrets or access the `apmc` database; `apmc` cannot read `/srv/bpmc` secrets or access the `bpmc` database.
+- Nightly verified backups succeed independently for both `/var/backups/apmc` and `/var/backups/bpmc`.
 - One British county catalog is loaded and browsable on `uk.woco.dev` with verified county Collections, catalog codes, and citations.

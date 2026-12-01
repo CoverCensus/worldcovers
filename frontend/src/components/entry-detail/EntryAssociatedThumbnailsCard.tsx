@@ -107,7 +107,7 @@ export function EntryAssociatedThumbnailsCard({
                   <img
                     src={img.imageUrl || imageNotAvailable}
                     alt={img.originalFilename || `Thumbnail ${idx + 1}`}
-                    className="h-full w-full object-cover"
+                    className="h-full w-full object-contain bg-muted"
                   />
                 </button>
                 {(canReorder || onDeleteImage || onMoveImage || onRotateImage) && (
