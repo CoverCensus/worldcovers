@@ -14,13 +14,19 @@
   "search_subtitle": "Search and filter historical British postal markings and covers.",
   "primary_region_tiers": [
     "COUNTY",
+    "CITY",
     "COUNTRY",
     "OTHER"
   ],
-  "subregion_tiers": [
-    "CITY"
-  ],
+  "subregion_tiers": [],
   "region_label": "County",
   "editor_label": "County Editor",
+  "rate_unit": {
+    "name": "pence",
+    "singular": "penny",
+    "symbol": "d",
+    "position": "suffix",
+    "space": false
+  },
   "enable_va_wv_split": false
 }

@@ -23,5 +23,12 @@
   ],
   "region_label": "State",
   "editor_label": "State Editor",
+  "rate_unit": {
+    "name": "cents",
+    "singular": "cent",
+    "symbol": "\u00a2",
+    "position": "suffix",
+    "space": false
+  },
   "enable_va_wv_split": true
 }

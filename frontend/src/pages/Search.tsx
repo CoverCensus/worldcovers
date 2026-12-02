@@ -1258,7 +1258,7 @@ const Search = () => {
               ) : viewMode === "list" ? (
                 <div className="space-y-4">
                   {paginatedResults.map((record) => {
-                    const row = buildCatalogSearchRow(record);
+                    const row = buildCatalogSearchRow(record, brand.rateUnit);
                     return (
                       <Card
                         key={row.cardId}
@@ -1308,7 +1308,7 @@ const Search = () => {
               ) : (
                 <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
                   {paginatedResults.map((record) => {
-                    const row = buildCatalogSearchRow(record);
+                    const row = buildCatalogSearchRow(record, brand.rateUnit);
                     return (
                       <Card
                         key={row.cardId}

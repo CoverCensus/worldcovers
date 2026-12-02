@@ -30,6 +30,10 @@ VALID_REGION_TIERS = frozenset({
     "OTHER",
 })
 
+VALID_RATE_UNIT_POSITIONS = frozenset({"prefix", "suffix"})
+
+RATE_UNIT_KEYS = frozenset({"name", "singular", "symbol", "position", "space"})
+
 SITE_CODE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 REFERENCE_CODE_RE = re.compile(r"^[A-Z0-9][A-Z0-9_-]*$")
 
@@ -51,8 +55,29 @@ REQUIRED_KEYS = frozenset({
     "subregion_tiers",
     "region_label",
     "editor_label",
+    "rate_unit",
     "enable_va_wv_split",
 })
+
+
+@dataclass(frozen=True)
+class RateUnit:
+    """Site-level display and entry unit for Marking.rate_val."""
+
+    name: str
+    singular: str
+    symbol: str
+    position: str
+    space: bool
+
+    def to_public_dict(self) -> dict[str, object]:
+        return {
+            "name": self.name,
+            "singular": self.singular,
+            "symbol": self.symbol,
+            "position": self.position,
+            "space": self.space,
+        }
 
 
 @dataclass(frozen=True)
@@ -75,6 +100,7 @@ class SiteConfig:
     subregion_tiers: tuple[str, ...]
     region_label: str
     editor_label: str
+    rate_unit: RateUnit
     enable_va_wv_split: bool
 
     @property
@@ -109,6 +135,7 @@ class SiteConfig:
             "subregion_tiers": list(self.subregion_tiers),
             "region_label": self.region_label,
             "editor_label": self.editor_label,
+            "rate_unit": self.rate_unit.to_public_dict(),
             "org_seal_url": self.asset_url("org-seal"),
             "hero_image_url": self.asset_url("hero-cover"),
         }
@@ -224,6 +251,39 @@ def _require_bool(data: dict[str, object], key: str) -> bool:
     return value
 
 
+def _require_rate_unit(data: dict[str, object], key: str) -> RateUnit:
+    value = data[key]
+    if not isinstance(value, dict):
+        raise ImproperlyConfigured(f"site.json field {key!r} must be a JSON object")
+    keys = set(value.keys())
+    missing = sorted(RATE_UNIT_KEYS - keys)
+    if missing:
+        raise ImproperlyConfigured(
+            f"site.json field {key!r} is missing required keys: {', '.join(missing)}"
+        )
+    extra = sorted(keys - RATE_UNIT_KEYS)
+    if extra:
+        raise ImproperlyConfigured(
+            f"site.json field {key!r} has unknown keys: {', '.join(extra)}"
+        )
+    name = _require_non_empty_str(value, "name")
+    singular = _require_non_empty_str(value, "singular")
+    symbol = _require_non_empty_str(value, "symbol")
+    position = _require_non_empty_str(value, "position")
+    if position not in VALID_RATE_UNIT_POSITIONS:
+        raise ImproperlyConfigured(
+            f"site.json field '{key}.position' must be 'prefix' or 'suffix', got {position!r}"
+        )
+    space = _require_bool(value, "space")
+    return RateUnit(
+        name=name,
+        singular=singular,
+        symbol=symbol,
+        position=position,
+        space=space,
+    )
+
+
 def load_site_config(site_dir: Path) -> SiteConfig:
     """Read and validate site.json from site_dir, failing closed on any error."""
     resolved_dir = Path(site_dir).resolve()
@@ -293,5 +353,6 @@ def load_site_config(site_dir: Path) -> SiteConfig:
         subregion_tiers=subregion_tiers,
         region_label=_require_non_empty_str(raw, "region_label"),
         editor_label=_require_non_empty_str(raw, "editor_label"),
+        rate_unit=_require_rate_unit(raw, "rate_unit"),
         enable_va_wv_split=_require_bool(raw, "enable_va_wv_split"),
     )

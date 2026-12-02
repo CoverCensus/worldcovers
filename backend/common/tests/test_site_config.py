@@ -39,6 +39,13 @@ def _valid_payload() -> dict[str, object]:
         "subregion_tiers": ["CITY"],
         "region_label": "County",
         "editor_label": "County Editor",
+        "rate_unit": {
+            "name": "pence",
+            "singular": "penny",
+            "symbol": "d",
+            "position": "suffix",
+            "space": False,
+        },
         "enable_va_wv_split": False,
     }
 
@@ -62,6 +69,11 @@ class SitePackRepoTests(SimpleTestCase):
         self.assertIsNotNone(cfg.donate_url)
         self.assertEqual(cfg.primary_region_tiers, ("STATE", "TERRITORY", "DISTRICT"))
         self.assertEqual(cfg.subregion_tiers, ("COUNTY", "CITY"))
+        self.assertEqual(cfg.rate_unit.name, "cents")
+        self.assertEqual(cfg.rate_unit.singular, "cent")
+        self.assertEqual(cfg.rate_unit.symbol, "\u00a2")
+        self.assertEqual(cfg.rate_unit.position, "suffix")
+        self.assertFalse(cfg.rate_unit.space)
         self.assertTrue(cfg.enable_va_wv_split)
         self.assertTrue(cfg.assets_dir.is_dir())
         self.assertTrue(cfg.docs_dir.is_dir())
@@ -80,10 +92,15 @@ class SitePackRepoTests(SimpleTestCase):
         self.assertEqual(cfg.default_reference_code, "BPMC")
         self.assertEqual(cfg.default_production_url, "")
         self.assertIsNone(cfg.donate_url)
-        self.assertEqual(cfg.primary_region_tiers, ("COUNTY", "COUNTRY", "OTHER"))
-        self.assertEqual(cfg.subregion_tiers, ("CITY",))
+        self.assertEqual(cfg.primary_region_tiers, ("COUNTY", "CITY", "COUNTRY", "OTHER"))
+        self.assertEqual(cfg.subregion_tiers, ())
         self.assertEqual(cfg.region_label, "County")
         self.assertEqual(cfg.editor_label, "County Editor")
+        self.assertEqual(cfg.rate_unit.name, "pence")
+        self.assertEqual(cfg.rate_unit.singular, "penny")
+        self.assertEqual(cfg.rate_unit.symbol, "d")
+        self.assertEqual(cfg.rate_unit.position, "suffix")
+        self.assertFalse(cfg.rate_unit.space)
         self.assertFalse(cfg.enable_va_wv_split)
         self.assertEqual(derive_site_role("uk.woco.dev", cfg.default_production_url), "staging")
 
@@ -92,8 +109,10 @@ class SitePackRepoTests(SimpleTestCase):
         for slug in PUBLISHED_DOCS:
             self.assertTrue((cfg.docs_dir / f"{slug}.md").is_file(), slug)
 
-        # Ensure no APMC/USPCS or unconfirmed RPSL sponsorship strings appear in BPMC text files.
-        forbidden = (
+        # Ensure no APMC/USPCS strings appear anywhere in BPMC text files, and
+        # no unconfirmed RPSL site-sponsorship strings appear outside factual
+        # BCCPH source-rights attribution in rights-and-attribution.md.
+        always_forbidden = (
             "apmc",
             "uspcs",
             "ascc",
@@ -101,16 +120,24 @@ class SitePackRepoTests(SimpleTestCase):
             "hellowoco.app",
             "woco.dev",
             "paypal",
-            "rpsl",
-            "royal philatelic",
         )
+        sponsorship_forbidden = ("rpsl", "royal philatelic")
         text_exts = {".json", ".md", ".svg", ".webmanifest"}
         for path in [site_dir / "site.json", *cfg.docs_dir.glob("*.md"), *cfg.assets_dir.iterdir()]:
             if not path.is_file() or path.suffix.lower() not in text_exts:
                 continue
             text = path.read_text(encoding="utf-8").lower()
-            for token in forbidden:
+            for token in always_forbidden:
                 self.assertNotIn(token, text, f"Found {token!r} in {path}")
+            if path.name != "rights-and-attribution.md":
+                for token in sponsorship_forbidden:
+                    self.assertNotIn(token, text, f"Found {token!r} in {path}")
+
+        rights_text = (cfg.docs_dir / "rights-and-attribution.md").read_text(encoding="utf-8")
+        self.assertIn("BCCPH2", rights_text)
+        self.assertIn("0 9502797 8 1", rights_text)
+        self.assertIn("provisional approval", rights_text)
+        self.assertIn("embedded tracings", rights_text)
 
     def test_django_settings_wired_from_active_site_pack(self):
         self.assertEqual(settings.WOCO_SITE_CONFIG.site_code, "apmc")
@@ -171,6 +198,39 @@ class SiteConfigValidationTests(SimpleTestCase):
             ("primary_region_tiers", ["PARISH"]),
             ("primary_region_tiers", ["COUNTY", "COUNTY"]),
             ("subregion_tiers", ["COUNTY"]),
+            ("rate_unit", "pence"),
+            ("rate_unit", {"name": "pence"}),
+            (
+                "rate_unit",
+                {
+                    "name": "pence",
+                    "singular": "penny",
+                    "symbol": "d",
+                    "position": "middle",
+                    "space": False,
+                },
+            ),
+            (
+                "rate_unit",
+                {
+                    "name": "pence",
+                    "singular": "penny",
+                    "symbol": "d",
+                    "position": "suffix",
+                    "space": "no",
+                },
+            ),
+            (
+                "rate_unit",
+                {
+                    "name": "pence",
+                    "singular": "penny",
+                    "symbol": "d",
+                    "position": "suffix",
+                    "space": False,
+                    "extra": 1,
+                },
+            ),
             ("enable_va_wv_split", "false"),
         ]
         for key, bad_value in bad_cases:
@@ -188,6 +248,16 @@ class SiteConfigValidationTests(SimpleTestCase):
         self.assertIsNone(public["donate_url"])
         self.assertEqual(public["primary_region_tiers"], ["COUNTY"])
         self.assertEqual(public["subregion_tiers"], ["CITY"])
+        self.assertEqual(
+            public["rate_unit"],
+            {
+                "name": "pence",
+                "singular": "penny",
+                "symbol": "d",
+                "position": "suffix",
+                "space": False,
+            },
+        )
         self.assertNotIn("default_production_url", public)
         self.assertNotIn("enable_va_wv_split", public)
 
@@ -228,7 +298,21 @@ class SitePackBackendWiringTests(SimpleTestCase):
         self.assertIsNone(response.data["donate_url"])
         self.assertIsNone(response.data["org_seal_url"])
         self.assertEqual(response.data["hero_image_url"], "/site-assets/hero-cover.jpg")
-        self.assertEqual(response.data["primary_region_tiers"], ["COUNTY", "COUNTRY", "OTHER"])
+        self.assertEqual(
+            response.data["primary_region_tiers"],
+            ["COUNTY", "CITY", "COUNTRY", "OTHER"],
+        )
+        self.assertEqual(response.data["subregion_tiers"], [])
+        self.assertEqual(
+            response.data["rate_unit"],
+            {
+                "name": "pence",
+                "singular": "penny",
+                "symbol": "d",
+                "position": "suffix",
+                "space": False,
+            },
+        )
 
     def test_default_reference_code_follows_active_site_pack(self):
         self.assertEqual(default_reference_code(), "APMC")

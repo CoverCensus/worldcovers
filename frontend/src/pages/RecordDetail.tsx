@@ -840,7 +840,7 @@ const RecordDetail = () => {
       latestSeenTo,
       datesSeen: datesSeenValue,
       shapeName: record.shapeName,
-      rateValFormatted: formatRateValue(record.rateVal),
+      rateValFormatted: formatRateValue(record.rateVal, brand.rateUnit),
       dateFmt: record.dateFmt,
       impression: impressionValue,
       isIrreg: record.isIrreg,

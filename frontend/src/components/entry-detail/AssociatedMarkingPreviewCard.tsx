@@ -2,6 +2,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { ImageOrPlaceholder } from "@/components/ImageOrPlaceholder";
 import { CatalogRecordFields } from "@/components/CatalogRecordFields";
 import { buildCatalogSearchRow } from "@/lib/catalogRecordDisplay";
+import { useSiteInfo } from "@/hooks/useSiteInfo";
+import { resolveSiteBrand } from "@/services/site";
 import type { MarkingRecord } from "@/services/markings";
 
 export function AssociatedMarkingPreviewCard({
@@ -13,7 +15,8 @@ export function AssociatedMarkingPreviewCard({
   defaultImageUrl: string | null;
   onOpenMarking: () => void;
 }) {
-  const row = buildCatalogSearchRow(marking);
+  const brand = resolveSiteBrand(useSiteInfo());
+  const row = buildCatalogSearchRow(marking, brand.rateUnit);
   return (
     <Card className="shadow-archival-md hover:shadow-archival-lg transition-shadow">
       <CardContent className="p-4">

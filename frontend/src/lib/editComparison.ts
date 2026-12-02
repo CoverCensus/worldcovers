@@ -17,6 +17,7 @@ import { formatPartialDateInput, partialDateInputFromSubmittedData } from "@/lib
 import { submissionCitations } from "@/lib/submissionCitations";
 import type { CountyIntent } from "@/lib/submissionDisplay";
 import type { ReferenceWorkRecord } from "@/services/referenceWorks";
+import type { RateUnit } from "@/services/site";
 
 type Data = SubmittedData;
 
@@ -171,6 +172,7 @@ export function compareMarkingEdit(
   referenceWorks: ReferenceWorkRecord[],
   submissionId: number,
   countyIntent?: CountyIntent | null,
+  rateUnit?: RateUnit | null,
 ): ComparisonRow[] {
   // state_abbrev is a comparison aid, not a submit key the formatter knows.
   const { state_abbrev: stateAbbrev, ...current } = baseline;
@@ -181,8 +183,8 @@ export function compareMarkingEdit(
       for (const key of markingKeys(name)) delete proposed[key];
     }
   }
-  const before = submittedDataToFieldInput(canonicalNumbers(current), lookups, { submissionId });
-  const after = submittedDataToFieldInput(canonicalNumbers(proposed), lookups, { submissionId });
+  const before = submittedDataToFieldInput(canonicalNumbers(current), lookups, { submissionId, rateUnit });
+  const after = submittedDataToFieldInput(canonicalNumbers(proposed), lookups, { submissionId, rateUnit });
   const added = "Approval adds this as a recorded date";
 
   // Either spelling of the current state is the same state.

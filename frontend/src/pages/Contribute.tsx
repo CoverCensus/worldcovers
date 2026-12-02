@@ -83,7 +83,7 @@ import {
   SHAPE_HELP,
   COLOR_HELP,
   DESCRIPTION_HELP,
-  RATE_VALUE_HELP,
+  rateValueHelp,
   CATALOG_CODE_HELP,
   DIMENSIONS_HELP,
   REFERENCE_WORKS_HELP,
@@ -94,7 +94,11 @@ import { LocalCropImageDialog } from "@/components/LocalCropImageDialog";
 import { LocalRotateImageDialog } from "@/components/LocalRotateImageDialog";
 import { LowResolutionImageWarning } from "@/components/LowResolutionImageWarning";
 import { looksLikeWrongKind, measureImageFile } from "@/lib/imageShape";
-import { formatRateNumber } from "@/lib/rateDisplay";
+import {
+  formatRateNumber,
+  rateValueLabel,
+  rateValueValidationError,
+} from "@/lib/rateDisplay";
 import { PartialDateFields } from "@/components/PartialDateFields";
 import { isBelowPreferredImageDpi, measureImageDpi } from "@/lib/imageResolution";
 import { useToast } from "@/hooks/use-toast";
@@ -1852,7 +1856,7 @@ const Contribute = () => {
       if (isRatemark && !rateValue.trim()) {
         errors.rateValue = "Rate Value is required for Ratemarks";
       } else if (showRateValueField && rateValueToSend && !/^\d+(?:\.\d{1,2})?$/.test(rateValueToSend)) {
-        errors.rateValue = "Rate Value must be cents, like 3 or 3.5";
+        errors.rateValue = rateValueValidationError(brand.rateUnit);
       }
 
       // At least one image must accompany every new entry. A marking edit
@@ -3402,9 +3406,9 @@ const Contribute = () => {
                     {showRateValueField && <div className="space-y-2">
                       <div className="flex items-center gap-1">
                         <Label htmlFor="rate-value">
-                          Rate Value (cents) <span className="text-destructive" aria-hidden="true">*</span>
+                          {rateValueLabel(brand.rateUnit)} <span className="text-destructive" aria-hidden="true">*</span>
                         </Label>
-                        <FieldHelp label="Rate Value">{RATE_VALUE_HELP}</FieldHelp>
+                        <FieldHelp label="Rate Value">{rateValueHelp(brand.rateUnit)}</FieldHelp>
                       </div>
                       <Input
                         id="rate-value"

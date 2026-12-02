@@ -9,6 +9,8 @@
  * in MARKING_TYPE_GUIDELINE is a sensible default; Ian can refine it later.
  */
 
+import { DEFAULT_SITE_BRAND, type RateUnit } from "@/services/site";
+
 export interface Guideline {
   label: string;
   body: string;
@@ -123,8 +125,14 @@ export const COLOR_HELP =
 export const DESCRIPTION_HELP =
   "Free-text annotations about this Marking: anything the structured fields cannot hold.";
 
-export const RATE_VALUE_HELP =
-  "The numeric amount of postage stated by a Ratemark, as a decimal value in cents. A 3-cent rate is entered as 3.";
+export function rateValueHelp(rateUnit: RateUnit = DEFAULT_SITE_BRAND.rateUnit): string {
+  return (
+    `The numeric amount of postage stated by a Ratemark, as a decimal value in ${rateUnit.name}. ` +
+    `A 3-${rateUnit.singular} rate is entered as 3.`
+  );
+}
+
+export const RATE_VALUE_HELP = rateValueHelp(DEFAULT_SITE_BRAND.rateUnit);
 
 export const CATALOG_CODE_HELP =
   "The Marking's identifier in the selected Reference Work's series (for example ASCC6-VA-M0001). Suggested from the State and Reference Works; Editors may adjust it.";
