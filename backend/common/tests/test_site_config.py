@@ -92,7 +92,7 @@ class SitePackRepoTests(SimpleTestCase):
         self.assertEqual(cfg.default_reference_code, "BPMC")
         self.assertEqual(cfg.default_production_url, "")
         self.assertIsNone(cfg.donate_url)
-        self.assertEqual(cfg.primary_region_tiers, ("COUNTY", "CITY", "COUNTRY", "OTHER"))
+        self.assertEqual(cfg.primary_region_tiers, ("COUNTY", "CITY", "ISLES", "OTHER"))
         self.assertEqual(cfg.subregion_tiers, ())
         self.assertEqual(cfg.region_label, "County")
         self.assertEqual(cfg.editor_label, "County Editor")
@@ -111,7 +111,7 @@ class SitePackRepoTests(SimpleTestCase):
 
         # Ensure no APMC/USPCS strings appear anywhere in BPMC text files, and
         # no unconfirmed RPSL site-sponsorship strings appear outside factual
-        # BCCPH source-rights attribution in rights-and-attribution.md.
+        # BCCPH source-rights attribution in rights_statement and rights-and-attribution.md.
         always_forbidden = (
             "apmc",
             "uspcs",
@@ -129,9 +129,20 @@ class SitePackRepoTests(SimpleTestCase):
             text = path.read_text(encoding="utf-8").lower()
             for token in always_forbidden:
                 self.assertNotIn(token, text, f"Found {token!r} in {path}")
-            if path.name != "rights-and-attribution.md":
+            if path.name == "site.json":
+                non_rights = {
+                    k: v for k, v in json.loads(path.read_text(encoding="utf-8")).items()
+                    if k != "rights_statement"
+                }
+                non_rights_text = json.dumps(non_rights).lower()
+                for token in sponsorship_forbidden:
+                    self.assertNotIn(token, non_rights_text, f"Found {token!r} in {path}")
+            elif path.name != "rights-and-attribution.md":
                 for token in sponsorship_forbidden:
                     self.assertNotIn(token, text, f"Found {token!r} in {path}")
+
+        self.assertIn("provisional approval", cfg.rights_statement)
+        self.assertIn("embedded tracings", cfg.rights_statement)
 
         rights_text = (cfg.docs_dir / "rights-and-attribution.md").read_text(encoding="utf-8")
         self.assertIn("BCCPH2", rights_text)
@@ -300,7 +311,7 @@ class SitePackBackendWiringTests(SimpleTestCase):
         self.assertEqual(response.data["hero_image_url"], "/site-assets/hero-cover.jpg")
         self.assertEqual(
             response.data["primary_region_tiers"],
-            ["COUNTY", "CITY", "COUNTRY", "OTHER"],
+            ["COUNTY", "CITY", "ISLES", "OTHER"],
         )
         self.assertEqual(response.data["subregion_tiers"], [])
         self.assertEqual(
@@ -389,5 +400,8 @@ class SitePackBackendWiringTests(SimpleTestCase):
         self.assertIn('window.__WOCO_SITE__=', rendered)
         self.assertIn('"site_code": "bpmc"', rendered)
         self.assertIn('"production_url": ""', rendered)
-        for token in ("APMC", "USPCS", "American", "hellowoco.app", "RPSL", "Royal Philatelic"):
+        for token in ("APMC", "USPCS", "American", "hellowoco.app"):
             self.assertNotIn(token, rendered)
+        rendered_without_rights = rendered.replace(self.bpmc_cfg.rights_statement, "")
+        for token in ("RPSL", "Royal Philatelic"):
+            self.assertNotIn(token, rendered_without_rights)

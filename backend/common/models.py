@@ -794,7 +794,7 @@ class Region(TimestampedModel):
 
     model.md domain type: Region
     """
-    REGION_TIER_CHOICES = [('COUNTRY', 'Country'), ('TERRITORY', 'Territory'), ('STATE', 'State'), ('PROVINCE', 'Province'), ('COUNTY', 'County'), ('CITY', 'City'), ('DISTRICT', 'District'), ('OTHER', 'Other')]
+    REGION_TIER_CHOICES = [('COUNTRY', 'Country'), ('TERRITORY', 'Territory'), ('STATE', 'State'), ('PROVINCE', 'Province'), ('COUNTY', 'County'), ('CITY', 'City'), ('DISTRICT', 'District'), ('ISLES', 'Isles'), ('OTHER', 'Other')]
     # Default tiers when WOCO_SITE_CONFIG is absent; live queries read the
     # active site pack through configured_primary_tiers() and
     # configured_subregion_tiers() (Trello T126).

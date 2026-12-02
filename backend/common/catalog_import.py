@@ -257,7 +257,7 @@ def office_candidates(items, edition, actor, publish=False):
             office_regions[code] = region
             office_names[region.abbrev, office_key(data["row"]["name"])] += 1
     collections = {}
-    queue_regions = {r for r in office_regions.values() if r} if not publish else set()
+    queue_regions = {r for r in office_regions.values() if r}
     if not publish and None in office_regions.values():
         queue_regions.add(by_code["USA-FL1"])
     for region in sorted(queue_regions, key=lambda r: r.pk):
@@ -278,7 +278,18 @@ def office_candidates(items, edition, actor, publish=False):
 
 
 def import_catalog(
-    directory, actor, dry_run, stdout, report, refresh=False, *, edition=None, allow_missing=False, publish=False, foreign=None
+    directory,
+    actor,
+    dry_run,
+    stdout,
+    report,
+    refresh=False,
+    *,
+    edition=None,
+    code_prefix=None,
+    allow_missing=False,
+    publish=False,
+    foreign=None,
 ):
     report = Path(report)
     protected = {directory / (stem + ".csv") for stem in RESOURCES}
@@ -286,6 +297,8 @@ def import_catalog(
         directory / name
         for name in (
             "fphc_manifest.json",
+            "run_manifest.json",
+            "quarantined.csv",
             "source_marking_map.csv",
             "fphc_pipeline_warnings.csv",
             "v1_pipeline_warnings.csv",
@@ -293,7 +306,7 @@ def import_catalog(
     )
     if report.resolve() in {path.resolve() for path in protected}:
         raise CommandError("Choose a report path outside the bundle input files.")
-    edition, items = source_items(directory, edition, allow_missing)
+    edition, items = source_items(directory, edition, allow_missing, code_prefix=code_prefix)
     foreign = foreign or {}
     if any(("MARKING", code) not in items for code in foreign):
         raise CommandError("Foreign Marking decision does not name a bundle Marking.")

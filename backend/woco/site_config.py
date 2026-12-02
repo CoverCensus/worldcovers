@@ -27,6 +27,7 @@ VALID_REGION_TIERS = frozenset({
     "COUNTY",
     "CITY",
     "DISTRICT",
+    "ISLES",
     "OTHER",
 })
 

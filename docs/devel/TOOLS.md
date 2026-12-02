@@ -25,12 +25,14 @@ What lives in bodger, not here:
   extraction (`ascc_page_processor.py`, `ascc_page_extract.py`,
   `ascc_image_extract.py`).
 - FPHC native-PDF extraction and FPHC2 bundle building (`fphc_extract.py`).
+- BCCPH2 workbook extraction and bundle building (`bccph_extract.py`,
+  `bccph_data_munger.py`).
 - VPHC workbook extraction, cross-examination, and ledger building
   (`vphc_extract.py`, `vphc_crossexam.py`, `vphc_manuscript_ledger.py`).
 - The tests and rules for all of the above.
 
 WorldCovers keeps only thin wrappers for those tools (`./woco ascc`,
-`./woco fphc`, `./woco bodger`). A wrapper finds the bodger checkout and
+`./woco fphc`, `./woco bccph`, `./woco bodger`). A wrapper finds the bodger checkout and
 runs the tool in bodger's own Python environment. Without bodger, a
 wrapper stops with a setup error and a non-zero exit code.
 
@@ -100,6 +102,7 @@ These shortcuts do not load Django:
 | [`./woco ascc doctor`, `munge`, `run`, `ocr`, `clean`](#ascc-bundle-building) | Build an ASCC bundle from legacy exports or scanned PDFs |
 | [`./woco bodger fphc_extract`](#fphc-source-extraction) | Dump text, tables, and images from the FPHC PDF |
 | [`./woco fphc extract`, `./woco fphc munge`](#build-and-import-the-fphc2-bundle) | Build the FPHC2 bundle |
+| [`./woco bccph extract`, `./woco bccph munge`](#build-and-import-the-bccph2-bundle) | Build a BCCPH2 bundle |
 | [`./woco bodger vphc_extract`, `vphc_crossexam`, `vphc_manuscript_ledger`](#vphc-extraction) | Extract and compare the VPHC workbook |
 | [`./woco bodger <script>`](#running-any-bodger-script) | Run any bodger tool by name |
 
@@ -109,6 +112,7 @@ These shortcuts do not load Django:
 |---|---|
 | [`./woco ascc import`](#ascc-import) | Queue an ASCC bundle for Editor review |
 | [`./woco fphc import`](#build-and-import-the-fphc2-bundle) | Import the FPHC2 bundle |
+| [`./woco bccph import`](#build-and-import-the-bccph2-bundle) | Validate and import a BCCPH2 bundle |
 | [`import_vphc_reference`](#import_vphc_reference) | Load VPHC counties, Post Offices, and Postmaster events |
 | [`apply_vphc_ledger`](#apply_vphc_ledger) | Apply reviewed VPHC actions and queue Marking Submissions |
 | [`import_apmc_bundle`](#import_apmc_bundle) | Umbrella importer; delegates to the ASCC importer |
@@ -137,6 +141,7 @@ These shortcuts do not load Django:
 | Command | What it does |
 |---|---|
 | [`./woco ascc drop`](#ascc-drop) | Delete one Region's imported catalog data |
+| [`./woco bccph drop`](#bccph-drop) | Delete one BCCPH2 Region's imported catalog data |
 | [`wipe_user_data`, `tools/wipe_user_data.sh`](#wipe_user_data) | Clear Submissions, versions, and recycle bins |
 | [`purge_recycle_bin`](#purge_recycle_bin) | Archive, verify, then permanently delete recycle-bin rows |
 
@@ -496,6 +501,45 @@ review. A changed, already applied source item requires a separate editorial
 decision. Import runs entirely in WorldCovers.
 The same subcommands work with `python backend/manage.py fphc`.
 
+### Build and import the BCCPH2 bundle
+
+`./woco bccph extract` and `./woco bccph munge` need bodger.
+`./woco bccph import` and `./woco bccph drop` run entirely in WorldCovers.
+
+Extract the workbook and build a fresh bundle directory:
+
+```sh
+./woco bccph extract --section RU
+./woco bccph munge --section RU --out /path/to/bccph_ru
+```
+
+Run `./woco bccph import` under `WOCO_SITE_DIR=sites/bpmc` against the target
+database. Preview with `--dry-run`, then run live:
+
+```sh
+WOCO_SITE_DIR=sites/bpmc ./woco bccph import /path/to/bccph_ru --dry-run
+WOCO_SITE_DIR=sites/bpmc ./woco bccph import /path/to/bccph_ru
+```
+
+Before writing to the database, `import` checks `run_manifest.json`
+(`catalog == "BCCPH2"`), `reference_works.csv`, SHA-256 checksums for all 11
+required CSVs, and `images.csv` tracing paths (`bccph/<abbrev>/<filename>`) and
+file checksums. Bundles with `quarantined_count > 0` fail closed unless
+`--allow-quarantined` is passed. On live runs, tracing PNGs are staged into
+`MEDIA_ROOT` atomically; `--dry-run` rolls back all database writes and leaves
+`MEDIA_ROOT` untouched.
+
+Modes (mutually exclusive):
+
+- `--main-catalog` (default): publishes directly through `import_catalog` with
+  `CatalogSourceItem` receipts and auto-creates active `Collection` rows for
+  primary Regions (`COUNTY`, `CITY`, `ISLES`, `OTHER`), while excluding parent
+  `COUNTRY` (`GBR`).
+- `--queue`: sends Entries to County Editor review as pending `Submission`s.
+  Supports `--refresh-pending`.
+- `--direct`: loads through `CatalogBundleCommand` for maintenance or local
+  `--truncate` resets.
+
 ### VPHC Commands
 
 These commands consume prepared VPHC artifacts. They do not extract the source
@@ -823,6 +867,19 @@ an automatic authorization to delete data.
 Expected exit code: `0`. The region code is positional. The dry run reports
 delete counts and rolls back. The legacy top-level command remains available
 as `./woco drop_ascc_state`.
+
+### `bccph drop`
+
+Delete imported BCCPH2 catalog data for one exact `Region.code`, keeping the
+parent `GBR` Region, shared lookups, and media files intact. Use this before
+re-importing a section after reviewed overrides resolve quarantined rows.
+
+```sh
+WOCO_SITE_DIR=sites/bpmc ./woco bccph drop GBR-RU1 --dry-run
+WOCO_SITE_DIR=sites/bpmc ./woco bccph drop GBR-RU1
+```
+
+Expected exit code: `0`. The dry run reports delete counts and rolls back.
 
 ### `wipe_user_data`
 

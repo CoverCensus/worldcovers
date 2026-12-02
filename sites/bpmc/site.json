@@ -8,14 +8,14 @@
   "default_reference_code": "BPMC",
   "default_production_url": "",
   "donate_url": null,
-  "rights_statement": "Catalog licensing and reuse terms are being finalized with source catalog rights holders.",
+  "rights_statement": "BCCPH2 catalog text and 462 embedded tracings are published with provisional approval from the Royal Philatelic Society London (RPSL); permanent open-data licensing is being finalized.",
   "about_summary": "A nonprofit, open-access philatelic database cataloging historical British postal markings and covers for researchers and collectors worldwide.",
   "home_subtitle": "Explore historical British postal markings across county catalogs. An open-access archive for researchers, collectors, and postal historians.",
   "search_subtitle": "Search and filter historical British postal markings and covers.",
   "primary_region_tiers": [
     "COUNTY",
     "CITY",
-    "COUNTRY",
+    "ISLES",
     "OTHER"
   ],
   "subregion_tiers": [],
