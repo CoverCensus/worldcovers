@@ -210,10 +210,10 @@ def _build_bundle(
     _write_csv(
         root / "citations.csv",
         [
-            "reference_work", "subject_type", "subject_id", "citation_detail",
+            "reference_work", "subject_type", "subject_id", "catalog_number", "citation_detail",
             "created_date", "modified_date", "created_by", "modified_by",
         ],
-        [{"subject_type": "MARKING", **row, **stamp} for row in citations],
+        [{"subject_type": "MARKING", "catalog_number": "", "citation_detail": "", **row, **stamp} for row in citations],
     )
 
     image_rows = images or []
@@ -313,11 +313,11 @@ def _build_rutland_bundle(
     citations: list[dict[str, str]] = []
 
     def add_marking(num: int, spec: dict[str, str], years: list[int], cite: str) -> None:
-        code = f"BPMC-RU-M{num:04d}"
+        code = f"BCCPH2-RU-M{num:04d}"
         markings.append({"code": code, **spec})
         for yr in years:
             dates_seen.append({"subject_id": code, "date": f"{yr}-01-01", "date_year": str(yr)})
-        citations.append({"reference_work": catalog, "subject_id": code, "citation_detail": cite})
+        citations.append({"reference_work": catalog, "subject_id": code, "catalog_number": cite, "citation_detail": ""})
 
     # M0001..M0009: Oakham standard markings (straight line, circular, double arc, uncertain size).
     add_marking(1, {"type": "TOWNMARK", "catalog_txt": "RU 10 | OAKHAM", "inscription_txt": "OAKHAM", "desc": "Rarity: G", "shape": "Straight Line", "lettering": "Serif", "color": "BLACK", "width": "43", "height": "6", "post_office": "GBR-RU1-1"}, [1795], "RU 10")
@@ -350,7 +350,7 @@ def _build_rutland_bundle(
 
     images = [
         {
-            "subject_id": "BPMC-RU-M0019",
+            "subject_id": "BCCPH2-RU-M0019",
             "original_filename": "rua.png",
             "storage_filename": "bccph/ru/rua.png",
             "file_checksum": png_hash,
@@ -522,10 +522,10 @@ class BccphCommandTests(TestCase):
             self.assertEqual(Marking.objects.count(), 22)
             self.assertEqual(
                 list(Marking.objects.order_by("code").values_list("code", flat=True)),
-                [f"BPMC-RU-M{i:04d}" for i in range(1, 23)],
+                [f"BCCPH2-RU-M{i:04d}" for i in range(1, 23)],
             )
 
-            ms = Marking.objects.get(code="BPMC-RU-M0012")
+            ms = Marking.objects.get(code="BCCPH2-RU-M0012")
             self.assertTrue(ms.is_manuscript)
             self.assertIsNone(ms.shape)
             self.assertIsNone(ms.lettering)
@@ -535,18 +535,18 @@ class BccphCommandTests(TestCase):
             self.assertEqual(ms.earliest_seen, date(1711, 1, 1))
             self.assertEqual(ms.latest_seen, date(1711, 1, 1))
 
-            dated = Marking.objects.get(code="BPMC-RU-M0010")
+            dated = Marking.objects.get(code="BCCPH2-RU-M0010")
             self.assertEqual(dated.date_fmt, "YMDD")
             self.assertEqual(dated.shape.name, "Double Arc")
             self.assertIsNone(dated.shape.code)
             self.assertEqual(dated.earliest_seen, date(1841, 1, 1))
             self.assertEqual(dated.latest_seen, date(1851, 1, 1))
 
-            rate = Marking.objects.get(code="BPMC-RU-M0021")
+            rate = Marking.objects.get(code="BCCPH2-RU-M0021")
             self.assertEqual(rate.type, "RATEMARK")
             self.assertEqual(rate.rate_val, Decimal("0.50"))
 
-            aux = Marking.objects.get(code="BPMC-RU-M0022")
+            aux = Marking.objects.get(code="BCCPH2-RU-M0022")
             self.assertEqual(aux.type, "AUXMARK")
             self.assertEqual(aux.inscription_txt, "Missent to")
 
@@ -562,11 +562,18 @@ class BccphCommandTests(TestCase):
 
             # Citations, DateSeen, tracing Image, and CatalogSourceItem receipts.
             self.assertEqual(Citation.objects.filter(reference_work__code="BCCPH2").count(), 22)
+            cite_m1 = Citation.objects.get(
+                reference_work__code="BCCPH2",
+                subject_type="MARKING",
+                subject_id=Marking.objects.get(code="BCCPH2-RU-M0001").pk,
+            )
+            self.assertEqual(cite_m1.catalog_number, "RU 10")
+            self.assertEqual(cite_m1.citation_detail, "")
             self.assertGreater(DateSeen.objects.count(), 22)
             img = Image.objects.get(storage_filename="bccph/ru/rua.png")
             self.assertTrue(img.is_tracing)
             self.assertEqual(img.subject_type, "MARKING")
-            self.assertEqual(img.subject_id, Marking.objects.get(code="BPMC-RU-M0019").pk)
+            self.assertEqual(img.subject_id, Marking.objects.get(code="BCCPH2-RU-M0019").pk)
             self.assertEqual(
                 CatalogSourceItem.objects.filter(reference_work__code="BCCPH2", applied=True).count(),
                 24,  # 2 offices + 22 markings
@@ -672,7 +679,7 @@ class BccphCommandTests(TestCase):
                 ],
                 markings=[
                     {
-                        "code": "BPMC-IW-M0001",
+                        "code": "BCCPH2-IW-M0001",
                         "type": "TOWNMARK",
                         "catalog_txt": "IW 1 | Ship Lre/ISLE OF WIGHT",
                         "inscription_txt": "Ship Lre/ISLE OF WIGHT",
@@ -684,7 +691,7 @@ class BccphCommandTests(TestCase):
                         "post_office": "GBR-IW1-1",
                     },
                     {
-                        "code": "BPMC-IS-M0001",
+                        "code": "BCCPH2-IS-M0001",
                         "type": "TOWNMARK",
                         "catalog_txt": "IS 1 | SCILLY",
                         "inscription_txt": "SCILLY",
@@ -696,7 +703,7 @@ class BccphCommandTests(TestCase):
                         "post_office": "GBR-IS1-1",
                     },
                     {
-                        "code": "BPMC-CI-M0001",
+                        "code": "BCCPH2-CI-M0001",
                         "type": "RATEMARK",
                         "catalog_txt": "CI 11 | Addl 1/2",
                         "inscription_txt": "Addl 1/2",
@@ -708,14 +715,14 @@ class BccphCommandTests(TestCase):
                     },
                 ],
                 dates_seen=[
-                    {"subject_id": "BPMC-IW-M0001", "date": "1800-01-01", "date_year": "1800"},
-                    {"subject_id": "BPMC-IS-M0001", "date": "1820-01-01", "date_year": "1820"},
-                    {"subject_id": "BPMC-CI-M0001", "date": "1835-01-01", "date_year": "1835"},
+                    {"subject_id": "BCCPH2-IW-M0001", "date": "1800-01-01", "date_year": "1800"},
+                    {"subject_id": "BCCPH2-IS-M0001", "date": "1820-01-01", "date_year": "1820"},
+                    {"subject_id": "BCCPH2-CI-M0001", "date": "1835-01-01", "date_year": "1835"},
                 ],
                 citations=[
-                    {"reference_work": "BCCPH2", "subject_id": "BPMC-IW-M0001", "citation_detail": "IW 1"},
-                    {"reference_work": "BCCPH2", "subject_id": "BPMC-IS-M0001", "citation_detail": "IS 1"},
-                    {"reference_work": "BCCPH2", "subject_id": "BPMC-CI-M0001", "citation_detail": "CI 11"},
+                    {"reference_work": "BCCPH2", "subject_id": "BCCPH2-IW-M0001", "catalog_number": "IW 1", "citation_detail": ""},
+                    {"reference_work": "BCCPH2", "subject_id": "BCCPH2-IS-M0001", "catalog_number": "IS 1", "citation_detail": ""},
+                    {"reference_work": "BCCPH2", "subject_id": "BCCPH2-CI-M0001", "catalog_number": "CI 11", "citation_detail": ""},
                 ],
                 shapes=["Double Oval", "Straight Line"],
             )
@@ -760,7 +767,7 @@ class BccphCommandTests(TestCase):
                             "--review-report", str(bundle / protected_name),
                         )
 
-    def test_extract_and_munge_forward_options_to_bodger(self):
+    def test_extract_and_womble_forward_options_to_bodger(self):
         with patch.object(sys, "path", [str(REPO_ROOT / "tools"), *sys.path]):
             with patch("bodger_tools.installation", return_value=(Path("/bodger"), Path("/python"))):
                 with patch("subprocess.run") as run:
@@ -783,7 +790,7 @@ class BccphCommandTests(TestCase):
 
                 with patch("subprocess.run") as run:
                     call_command(
-                        "bccph", "munge",
+                        "bccph", "womble",
                         "--cache", "/tmp/cache",
                         "--out", "/tmp/out",
                         "--media-out", "/tmp/media",
@@ -795,7 +802,7 @@ class BccphCommandTests(TestCase):
                 run.assert_called_once_with(
                     [
                         Path("/python"),
-                        Path("/bodger/tools/bccph_data_munger.py"),
+                        Path("/bodger/tools/bccph_wombler.py"),
                         "--out", "/tmp/out",
                         "--cache", "/tmp/cache",
                         "--media-out", "/tmp/media",

@@ -6,6 +6,7 @@ from pathlib import Path
 
 STEMS = {"post_offices": "OFFICE", "markings": "MARKING", "covers": "COVER"}
 AUDIT = {"created_by", "modified_by", "created_date", "modified_date"}
+STRICT_CITATION_EDITIONS = ("FPHC2", "BCCPH2", "PMOS2")
 
 
 def read_rows(directory: Path, stem: str) -> list[dict]:
@@ -62,7 +63,7 @@ def source_items(
                 if row["subject_type"] not in ("MARKING", "COVER"):
                     raise ValueError(f"Invalid subject type in {stem}")
                 key = (row["subject_type"], row["subject_id"])
-            if stem == "citations" and edition in ("FPHC2", "BCCPH2") and row["reference_work"] != edition:
+            if stem == "citations" and edition in STRICT_CITATION_EDITIONS and row["reference_work"] != edition:
                 raise ValueError(f"Unexpected Reference Work for {key}")
             items[key].setdefault(stem, []).append(row)
     for (kind, code), data in items.items():
@@ -71,7 +72,7 @@ def source_items(
             figure_office = edition == "FPHC2" and code.startswith("FPHC2-O-")
             if not regions and not figure_office:
                 raise ValueError(f"Missing Post Office Region for {code}")
-        elif edition in ("FPHC2", "BCCPH2") and not data.get("citations"):
+        elif edition in STRICT_CITATION_EDITIONS and not data.get("citations"):
             raise ValueError(f"Missing {edition} Citation for {code}")
         elif kind == "COVER" and not data.get("cover_markings"):
             raise ValueError(f"Missing CoverMarking for {code}")
@@ -81,9 +82,16 @@ def source_items(
 
 
 def source_citations(evidence, edition):
-    rows = [(c["reference_work"], c["citation_detail"]) for c in evidence.get("citations", [])]
+    rows = [
+        (
+            c["reference_work"],
+            (c.get("catalog_number") or "").strip(),
+            (c.get("citation_detail") or "").strip(),
+        )
+        for c in evidence.get("citations", [])
+    ]
     # The source code identifies the edition even on institutional Covers
     # for which ASCC supplies no separate page or Citation row.
-    if not any(code == edition for code, _ in rows):
-        rows.append((edition, ""))
+    if not any(code == edition for code, _, _ in rows):
+        rows.append((edition, "", ""))
     return rows

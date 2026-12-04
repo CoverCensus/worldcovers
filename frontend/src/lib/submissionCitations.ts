@@ -3,6 +3,7 @@ import type { EntryCitationItem } from "@/components/entry-detail/EntryCitations
 import type { ReferenceWorkRecord } from "@/services/referenceWorks";
 
 export type ReferenceDetailInput = {
+  catalogNumber?: string;
   pageNumber: string;
   citationUrl: string;
 };
@@ -11,16 +12,21 @@ export type ReferenceDetailPayload = Omit<SubmissionReference, "reference_work_i
   reference_work_id: number;
 };
 
-export function parseCitationDetail(text: string): ReferenceDetailInput {
+export function parseCitationDetail(text: string, catalogNumber = ""): ReferenceDetailInput {
+  const catNum = catalogNumber.trim();
   const legacyPage = text.match(/^Page number:\s*(.*)$/im);
   const legacyUrl = text.match(/^Citation url:\s*(.*)$/im);
   if (legacyPage || legacyUrl) {
-    return { pageNumber: legacyPage?.[1]?.trim() ?? "", citationUrl: legacyUrl?.[1]?.trim() ?? "" };
+    return {
+      ...(catNum ? { catalogNumber: catNum } : {}),
+      pageNumber: legacyPage?.[1]?.trim() ?? "",
+      citationUrl: legacyUrl?.[1]?.trim() ?? "",
+    };
   }
   const url = text.match(/https?:\/\/\S+$/)?.[0] ?? "";
   const page = (url ? text.slice(0, text.length - url.length) : text)
     .replace(/\s+-\s*$/, "").replace(/^p\.\s*/, "").trim();
-  return { pageNumber: page, citationUrl: url };
+  return { ...(catNum ? { catalogNumber: catNum } : {}), pageNumber: page, citationUrl: url };
 }
 
 export function referenceDetailsForForm(rows: SubmissionReference[] = []): Record<number, ReferenceDetailInput> {
@@ -28,7 +34,12 @@ export function referenceDetailsForForm(rows: SubmissionReference[] = []): Recor
   for (const row of rows ?? []) {
     const id = Number(row.reference_work_id);
     if (!Number.isInteger(id) || id <= 0) continue;
-    result[id] = { pageNumber: row.page_number?.trim() ?? "", citationUrl: row.url?.trim() ?? "" };
+    const catNum = row.catalog_number?.trim() ?? "";
+    result[id] = {
+      ...(catNum ? { catalogNumber: catNum } : {}),
+      pageNumber: row.page_number?.trim() ?? "",
+      citationUrl: row.url?.trim() ?? "",
+    };
   }
   return result;
 }
@@ -57,6 +68,7 @@ export function submissionCitations(
     const detail = details[id];
     return {
       id,
+      catalogNumber: detail?.catalogNumber ?? "",
       citationDetail: [detail?.pageNumber ? `p. ${detail.pageNumber}` : "", detail?.citationUrl]
         .filter(Boolean).join(" - "),
       referenceWork: referenceWorks.find((work) => work.id === id) ?? null,

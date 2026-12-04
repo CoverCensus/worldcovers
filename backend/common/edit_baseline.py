@@ -33,14 +33,16 @@ def _citation_detail_parts(text):
 
 
 def _citation_keys(citations):
-    """citations: (reference_work_id, citation_detail) pairs in record order."""
+    """citations: (reference_work_id, catalog_number, citation_detail) triples in record order."""
     ids, details = [], []
-    for reference_work_id, detail in citations:
+    for reference_work_id, catalog_number, detail in citations:
         page_number, url = _citation_detail_parts(str(detail or ""))
+        entry = {"reference_work_id": reference_work_id, "page_number": page_number, "url": url}
+        cat_num = str(catalog_number or "").strip()
+        if cat_num:
+            entry["catalog_number"] = cat_num
         ids.append(reference_work_id)
-        details.append(
-            {"reference_work_id": reference_work_id, "page_number": page_number, "url": url}
-        )
+        details.append(entry)
     return {"reference_work_ids": ids, "reference_work_details": details}
 
 
@@ -97,7 +99,7 @@ def marking_edit_baseline(record):
             baseline[f"{prefix}_granularity"] = record.get(f"{field}_granularity") or ""
     baseline.update(
         _citation_keys(
-            (row.get("reference_work"), row.get("citation_detail"))
+            (row.get("reference_work"), row.get("catalog_number"), row.get("citation_detail"))
             for row in record.get("citations") or []
         )
     )
@@ -132,7 +134,7 @@ def cover_edit_baseline(cover, cover_marking):
         _citation_keys(
             Citation.objects.filter(subject_type="COVER", subject_id=cover.pk)
             .order_by("pk")
-            .values_list("reference_work_id", "citation_detail")
+            .values_list("reference_work_id", "catalog_number", "citation_detail")
         )
     )
     return baseline

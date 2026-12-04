@@ -461,17 +461,21 @@ def _plan_citations(subject_type: str, subject_id: int, snapshot: dict[str, Any]
         limitations.append(LIMIT_NOT_RECORDED.format(what=RELATION_LABELS["citations"]))
         return plan
     current = {
-        (row.reference_work_id, (row.citation_detail or "").strip()): row
+        (row.reference_work_id, (row.catalog_number or "").strip(), (row.citation_detail or "").strip()): row
         for row in Citation.objects.filter(subject_type=subject_type, subject_id=subject_id)
     }
     wanted_ids = {_int_id(row["reference_work_id"], "reference_work_id") for row in wanted if row.get("reference_work_id")}
     existing_ids = set(ReferenceWork.objects.filter(pk__in=wanted_ids).values_list("pk", flat=True))
-    seen: set[tuple[int, str]] = set()
+    seen: set[tuple[int, str, str]] = set()
     for row in wanted:
         ref_id = row.get("reference_work_id")
         if not ref_id:
             continue
-        identity = (_int_id(ref_id, "reference_work_id"), (row.get("citation_detail") or "").strip())
+        identity = (
+            _int_id(ref_id, "reference_work_id"),
+            (row.get("catalog_number") or "").strip(),
+            (row.get("citation_detail") or "").strip(),
+        )
         if identity in seen:
             continue
         seen.add(identity)
@@ -487,7 +491,8 @@ def _plan_citations(subject_type: str, subject_id: int, snapshot: dict[str, Any]
                     "subject_type": subject_type,
                     "subject_id": subject_id,
                     "reference_work_id": identity[0],
-                    "citation_detail": identity[1],
+                    "catalog_number": identity[1],
+                    "citation_detail": identity[2],
                 }
             )
     plan.remove = [row for identity, row in current.items() if identity not in seen]

@@ -397,9 +397,21 @@ class CitationResource(PolymorphicSubjectResourceMixin, TimestampedModelResource
         widget=ForeignKeyWidget(ReferenceWork, 'code'),
     )
 
+    def before_import(self, dataset, **kwargs):
+        if dataset.headers and 'catalog_number' not in dataset.headers:
+            dataset.append_col([''] * len(dataset), header='catalog_number')
+        super().before_import(dataset, **kwargs)
+
+    def before_import_row(self, row, **kwargs):
+        super().before_import_row(row, **kwargs)
+        if row.get('catalog_number') is None:
+            row['catalog_number'] = ''
+        if row.get('citation_detail') is None:
+            row['citation_detail'] = ''
+
     class Meta(TimestampedModelResource.Meta):
         model = Citation
-        import_id_fields = ['reference_work', 'subject_type', 'subject_id', 'citation_detail']
+        import_id_fields = ['reference_work', 'subject_type', 'subject_id', 'catalog_number', 'citation_detail']
 
 
 class CollectionAssignmentResource(resources.ModelResource):
@@ -895,9 +907,9 @@ class ShapeAdmin(TimestampedModelAdmin):
 @admin.register(Citation)
 class CitationAdmin(TimestampedModelAdmin):
     resource_class = CitationResource
-    list_display = ["reference_work", "subject_type", "subject_id", "citation_detail"]
+    list_display = ["reference_work", "subject_type", "subject_id", "catalog_number", "citation_detail"]
     list_filter = ["subject_type"]
-    search_fields = ["reference_work__title", "citation_detail"]
+    search_fields = ["reference_work__title", "catalog_number", "citation_detail"]
     ordering = ["reference_work", "subject_type", "subject_id"]
 
 

@@ -129,7 +129,8 @@ function citationText(data: Data, referenceWorks: ReferenceWorkRecord[]): string
   return submissionCitations(data, referenceWorks)
     .map((item) => {
       const name = item.referenceWork?.code || item.referenceWork?.title || `Reference ${item.id}`;
-      return item.citationDetail ? `${name} (${item.citationDetail})` : name;
+      const detail = [item.catalogNumber?.trim(), item.citationDetail.trim()].filter(Boolean).join(", ");
+      return detail ? `${name} (${detail})` : name;
     })
     .sort()
     .join("; ");

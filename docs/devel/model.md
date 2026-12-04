@@ -65,7 +65,8 @@ Links a reference work to a cover or marking.
 
 *Fields:*
 
-* citation_detail - Specific location within the reference work (e.g., page number, section, url).  
+* catalog_number - Catalog entry number within the reference work (e.g., `AB35`, `RU 1`); blank for page-only references.  
+* citation_detail - Specific location within the reference work (e.g., page number, section, url); blank when only a catalog number is recorded.  
 * reference_work_id - Related reference work.  
 * subject_id - Identifier of the cited resource.  
 * subject_type - Type of the cited resource.

@@ -48,7 +48,7 @@ NATURAL_KEYS = {
     "common.markingversion": ("marking", "version_no"),
     "common.coverversion": ("cover", "version_no"),
     "common.image": ("subject_type", "subject_id", "storage_filename"),
-    "common.citation": ("subject_type", "subject_id", "reference_work", "citation_detail"),
+    "common.citation": ("subject_type", "subject_id", "reference_work", "catalog_number", "citation_detail"),
     "common.dateseen": ("subject_type", "subject_id", "date_year", "date_month", "date_day", "granularity"),
     "common.covervaluation": ("cover", "appraisal_date", "amt"),
     "reversion.revision": ("date_created", "user", "comment"),
@@ -138,7 +138,10 @@ def matching_record(row: dict[str, Any], fields: dict[str, Any], source: str, cl
     if row["model"] == "common.submission" and fields.get("marking_id"):
         names = ("marking",)
     if names:
-        query = {model._meta.get_field(name).attname: fields[model._meta.get_field(name).attname] for name in names}
+        query = {}
+        for name in names:
+            field = model._meta.get_field(name)
+            query[field.attname] = fields.get(field.attname, field.get_default())
         matches = list(manager.filter(**query)[:2])
         if len(matches) > 1:
             raise CommandError(f"Ambiguous target match: {row['model']}:{row['source_id']}")

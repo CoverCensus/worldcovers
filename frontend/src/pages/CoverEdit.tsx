@@ -123,6 +123,7 @@ type GalleryItem =
   | { kind: "pending"; key: string; upload: PendingUpload };
 
 type ReferenceDetailFieldErrors = {
+  catalogNumber?: string;
   pageNumber?: string;
   citationUrl?: string;
 };
@@ -214,7 +215,11 @@ function scrollToFirstReferenceDetailError(
   for (const work of selectedReferenceWorks) {
     const rowErrors = errors[work.id];
     if (!rowErrors) continue;
-    const id = rowErrors.pageNumber ? `cover-reference-page-${work.id}` : `cover-reference-url-${work.id}`;
+    const id = rowErrors.catalogNumber
+      ? `cover-reference-catalog-number-${work.id}`
+      : rowErrors.pageNumber
+        ? `cover-reference-page-${work.id}`
+        : `cover-reference-url-${work.id}`;
     if (scrollAndFocusElement(document.getElementById(id))) return true;
   }
   return false;
@@ -606,7 +611,7 @@ export default function CoverEdit() {
         const rw = referenceWorks.find((w) => w.id === row.referenceWorkId);
         if (!rw) throw new Error("Could not load all selected Reference Works.");
         picked.push(rw);
-        details[rw.id] = parseCitationDetail(row.citationDetail);
+        details[rw.id] = parseCitationDetail(row.citationDetail, row.catalogNumber);
       }
       if (picked.length > 0) {
         setSelectedReferenceWorks(picked);
@@ -892,10 +897,18 @@ export default function CoverEdit() {
 
     for (const work of selectedReferenceWorks) {
       const detail = referenceDetailsById[work.id];
+      const catalogNum = detail?.catalogNumber?.trim() ?? "";
       const page = detail?.pageNumber.trim() ?? "";
       const citationUrl = detail?.citationUrl.trim() ?? "";
       const rowErrors: ReferenceDetailFieldErrors = {};
 
+      if (catalogNum) {
+        if (catalogNum.length > 100) {
+          rowErrors.catalogNumber = "Catalog number must be 100 characters or fewer";
+        } else if (!PAGE_NUMBER_RE.test(catalogNum)) {
+          rowErrors.catalogNumber = "Catalog number has invalid characters";
+        }
+      }
       if (page) {
         if (page.length > 120) {
           rowErrors.pageNumber = "Page number must be 120 characters or fewer";
@@ -918,7 +931,7 @@ export default function CoverEdit() {
         }
       }
 
-      if (rowErrors.pageNumber || rowErrors.citationUrl) {
+      if (rowErrors.catalogNumber || rowErrors.pageNumber || rowErrors.citationUrl) {
         referenceDetailErrors[work.id] = rowErrors;
       }
     }
@@ -1064,6 +1077,9 @@ export default function CoverEdit() {
       }
       const citationDetails = selectedReferenceWorks.map((work) => ({
         reference_work_id: work.id,
+        ...(referenceDetailsById[work.id]?.catalogNumber?.trim()
+          ? { catalog_number: referenceDetailsById[work.id]?.catalogNumber?.trim() }
+          : {}),
         page_number: referenceDetailsById[work.id]?.pageNumber?.trim() || undefined,
         url: referenceDetailsById[work.id]?.citationUrl?.trim() || undefined,
       }));
@@ -1676,7 +1692,39 @@ export default function CoverEdit() {
                             <div key={work.id} className="rounded-md border border-border px-3 py-2 space-y-3">
                               <p className="text-sm font-medium truncate">{formatReferenceWorkLabel(work, "Untitled")}</p>
                               <p className="text-xs text-muted-foreground truncate">{compactReferenceWorkLine(work)}</p>
-                              <div className="grid gap-3 sm:grid-cols-2">
+                              <div className="grid gap-3 sm:grid-cols-3">
+                                <div className="space-y-1">
+                                  <Label
+                                    htmlFor={`cover-reference-catalog-number-${work.id}`}
+                                    className="text-xs text-muted-foreground"
+                                  >
+                                    Catalog number
+                                  </Label>
+                                  <Input
+                                    id={`cover-reference-catalog-number-${work.id}`}
+                                    placeholder="e.g. AB35, RU 1"
+                                    value={referenceDetailsById[work.id]?.catalogNumber ?? ""}
+                                    className={referenceDetailErrorsById[work.id]?.catalogNumber ? "border-destructive" : ""}
+                                    onChange={(e) => {
+                                      const v = e.target.value;
+                                      setReferenceDetailsById((prev) => ({
+                                        ...prev,
+                                        [work.id]: {
+                                          catalogNumber: v,
+                                          pageNumber: prev[work.id]?.pageNumber ?? "",
+                                          citationUrl: prev[work.id]?.citationUrl ?? "",
+                                        },
+                                      }));
+                                      setReferenceDetailErrorsById((prev) => ({
+                                        ...prev,
+                                        [work.id]: { ...prev[work.id], catalogNumber: undefined },
+                                      }));
+                                    }}
+                                  />
+                                  {referenceDetailErrorsById[work.id]?.catalogNumber && (
+                                    <p className="text-xs text-destructive">{referenceDetailErrorsById[work.id]?.catalogNumber}</p>
+                                  )}
+                                </div>
                                 <div className="space-y-1">
                                   <Label
                                     htmlFor={`cover-reference-page-${work.id}`}
@@ -1693,6 +1741,7 @@ export default function CoverEdit() {
                                       setReferenceDetailsById((prev) => ({
                                         ...prev,
                                         [work.id]: {
+                                          catalogNumber: prev[work.id]?.catalogNumber ?? "",
                                           pageNumber: v,
                                           citationUrl: prev[work.id]?.citationUrl ?? "",
                                         },
@@ -1723,6 +1772,7 @@ export default function CoverEdit() {
                                       setReferenceDetailsById((prev) => ({
                                         ...prev,
                                         [work.id]: {
+                                          catalogNumber: prev[work.id]?.catalogNumber ?? "",
                                           pageNumber: prev[work.id]?.pageNumber ?? "",
                                           citationUrl: v,
                                         },

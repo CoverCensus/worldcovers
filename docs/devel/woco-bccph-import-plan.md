@@ -1,7 +1,7 @@
 # Plan: BCCPH2 Importer (`./woco bccph`) And BPMC Rollout In WorldCovers
 
 Target repository: `CoverCensus/worldcovers` (plus one pre-requisite 1-line fix in `CoverCensus/bodger`).
-Input bundle: natural-key BCCPH2 CSV bundle + `media/bccph/<abbrev>/*.png` produced by `bodger/tools/bccph_data_munger.py` (pilot bundle ready at `/Users/mpc/Developer/bodger/tools/wip/out/bccph_ru`).
+Input bundle: natural-key BCCPH2 CSV bundle + `media/bccph/<abbrev>/*.png` produced by `bodger/tools/bccph_wombler.py` (pilot bundle ready at `/Users/mpc/Developer/bodger/tools/wip/out/bccph_ru`).
 
 ---
 
@@ -31,11 +31,11 @@ Input bundle: natural-key BCCPH2 CSV bundle + `media/bccph/<abbrev>/*.png` produ
 
 ## 2. Generalize Shared Catalog Import Helpers For `BCCPH2`
 
-Keep ASCC and FPHC2 behavior unchanged while allowing `BCCPH2` bundles (whose `ReferenceWork.code` is `BCCPH2`, `Marking.code` prefix is `BPMC-`, and `PostOffice.code` uses `<REGION_CODE>-<N>`):
+Keep ASCC and FPHC2 behavior unchanged while allowing `BCCPH2` bundles (whose `ReferenceWork.code` is `BCCPH2`, `Marking.code` prefix is `BCCPH2-`, and `PostOffice.code` uses `<REGION_CODE>-<N>`):
 
 1. **`backend/common/catalog_source_rows.py` (`source_items`, lines 16-74):**
    - Add optional `code_prefix: str | None = None` (default `edition + "-"`).
-   - Validate non-`OFFICE` codes against `code_prefix` (`"BPMC-"` for `BCCPH2`; unchanged for `ASCC*` and `FPHC2`).
+   - Validate non-`OFFICE` codes against `code_prefix` (`"BCCPH2-"` for `BCCPH2`; unchanged for `ASCC*` and `FPHC2`).
    - Require every `BCCPH2` Marking to carry at least one `BCCPH2` row in `citations.csv` (matching the existing `FPHC2` guard on lines 59 and 68).
 2. **`backend/common/catalog_import.py` (`office_candidates` and `import_catalog`, lines 242-312):**
    - Accept and pass `code_prefix=None` to `source_items(...)`.
@@ -52,8 +52,8 @@ Subcommands:
 
 1. **`./woco bccph extract [--xlsx PATH] [--out DIR] [--section ABBREVS]`**
    - Runs `bodger/tools/bccph_extract.py` via `bodger_tools.installation()`.
-2. **`./woco bccph munge [--cache DIR] [--out DIR] [--media-out DIR] [--section ABBREVS] [--overrides PATH] [--no-images] [--audit-ts TS]`**
-   - Runs `bodger/tools/bccph_data_munger.py` via `bodger_tools.installation()`.
+2. **`./woco bccph womble [--cache DIR] [--out DIR] [--media-out DIR] [--section ABBREVS] [--overrides PATH] [--no-images] [--audit-ts TS]`**
+   - Runs `bodger/tools/bccph_wombler.py` via `bodger_tools.installation()`.
 3. **`./woco bccph import <bundle_dir> [options]`**
    - Options: `--dry-run`, `--main-catalog` (default) / `--queue` / `--direct` (mutually exclusive), `--actor INT` (default `1`), `--media-dir PATH` (default `<bundle_dir>/media`), `--review-report PATH`, `--refresh-pending` (requires `--queue`), `--allow-quarantined`, `--truncate` (requires `--direct`).
    - **`check_bccph_package(directory, manifest, media_dir, dry_run, allow_quarantined)`:**
@@ -62,8 +62,8 @@ Subcommands:
      - Verifies SHA-256 of all 11 required CSVs against `manifest["csv_sha256"]`.
      - Validates every `images.csv` `storage_filename` has strict 3-part path `bccph/<abbrev>/<original_filename>` (no `..`, matching `original_filename`), verifies SHA-256 against `<media_dir>/<storage_filename>`, and atomically stages PNGs into `settings.MEDIA_ROOT` (`0o644`, `NamedTemporaryFile` + `os.link`) when `not dry_run`.
    - **Execution modes:**
-     - Default / `--main-catalog`: calls `import_catalog(..., edition="BCCPH2", code_prefix="BPMC-", publish=True)` so `CatalogSourceItem` receipts are recorded and records publish directly to the main catalog.
-     - `--queue`: calls `import_catalog(..., edition="BCCPH2", code_prefix="BPMC-", publish=False)` to route Entries into the County Editor review queue.
+     - Default / `--main-catalog`: calls `import_catalog(..., edition="BCCPH2", code_prefix="BCCPH2-", publish=True)` so `CatalogSourceItem` receipts are recorded and records publish directly to the main catalog.
+     - `--queue`: calls `import_catalog(..., edition="BCCPH2", code_prefix="BCCPH2-", publish=False)` to route Entries into the County Editor review queue.
      - `--direct`: delegates to `CatalogBundleCommand` for maintenance loads or local `--truncate` resets without touching `import_ascc_bundle`.
 4. **`./woco bccph drop <region_code> [--dry-run]`**
    - Removes all imported contents for an exact `Region.code` (for example `GBR-RU1`) using `collection_scope` + `delete_contents` (same safe pattern as `drop_ascc_state.py`), supporting clean whole-section reloads in Phase D when overrides un-quarantine rows.
@@ -79,7 +79,7 @@ Add `backend/common/tests/test_bccph_command.py` (with `override_settings` using
 - `ISLES` tier accepted by `load_site_config` and `Region.configured_primary_tiers()`; `COUNTRY` excluded from `bpmc` primary tiers so `GBR` creates no Collection.
 - `check_bccph_package`: rejects wrong catalog, CSV checksum mismatch, quarantined rows without `--allow-quarantined`, bad/traversal `storage_filename`, missing or mismatched PNG; leaves `MEDIA_ROOT` untouched on `--dry-run`; stages PNG on live import.
 - `./woco bccph import --dry-run`: validates Rutland-shape bundle and rolls back all DB writes.
-- `./woco bccph import` (`--main-catalog`): creates `GBR` (no Collection), `GBR-RU1` + active `Rutland` Collection, `PostOffice` serials (`GBR-RU1-1`, `GBR-RU1-2`), 22 `Marking`s (`BPMC-RU-M0001`..`M0022`) including manuscript (`is_manuscript=True`), `YMDD` date format, `AUXMARK`, `RATEMARK` pence, native `Shape` names with null `code`, all-caps `Color`s, `DateSeen` with `earliest_seen`/`latest_seen` populated, `BCCPH2` `Citation`s, `is_tracing=True` `Image`, and `CatalogSourceItem` receipts; re-running is idempotent (`skip`).
+- `./woco bccph import` (`--main-catalog`): creates `GBR` (no Collection), `GBR-RU1` + active `Rutland` Collection, `PostOffice` serials (`GBR-RU1-1`, `GBR-RU1-2`), 22 `Marking`s (`BCCPH2-RU-M0001`..`M0022`) including manuscript (`is_manuscript=True`), `YMDD` date format, `AUXMARK`, `RATEMARK` pence, native `Shape` names with null `code`, all-caps `Color`s, `DateSeen` with `earliest_seen`/`latest_seen` populated, `BCCPH2` `Citation`s, `is_tracing=True` `Image`, and `CatalogSourceItem` receipts; re-running is idempotent (`skip`).
 - `./woco bccph import --queue`: routes Entries into pending `Submission`s on the `Rutland` Collection.
 - `./woco bccph drop GBR-RU1 --dry-run` and live drop: removes Rutland data cleanly while keeping `GBR` and shared lookups intact.
 - `ISLES` regions (`GBR-IW1`, `GBR-IS1`, and top-level `CI` with blank `parent_region`) import and auto-create active Collections cleanly.
@@ -105,5 +105,5 @@ Add `backend/common/tests/test_bccph_command.py` (with `override_settings` using
 
 ## 6. Phase D Expansion (Remaining 25 Sections)
 
-1. Build reviewed overrides (`tools/wip/in/bccph_overrides.csv`) for the 4 `CITY` sections (`BM`, `BS`, `LL`, `M`), munge via `./woco bccph munge --section BM,BS,LL,M`, and import via `./woco bccph import` to exercise `CITY` Collections and pence `RATEMARK` formatting (`1/2d`..`8d`).
+1. Build reviewed overrides (`tools/wip/in/bccph_overrides.csv`) for the 4 `CITY` sections (`BM`, `BS`, `LL`, `M`), womble via `./woco bccph womble --section BM,BS,LL,M`, and import via `./woco bccph import` to exercise `CITY` Collections and pence `RATEMARK` formatting (`1/2d`..`8d`).
 2. Import `IW`/`IS`/`CI` to exercise `ISLES` Collections, then roll out the remaining English counties using `./woco bccph drop <REGION_CODE>` + `./woco bccph import` whenever overrides resolve quarantined rows.

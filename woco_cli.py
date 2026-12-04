@@ -6,9 +6,10 @@ sys.path. All built-in and custom Django management commands work
 identically (same args, same exit codes). The ASCC workflow also has a
 grouped public wrapper at './woco ascc', including './woco ascc import'
 for import_ascc_bundle and './woco ascc drop' for drop_ascc_state.
-Florida (FPHC2) and British County Catalog (BCCPH2) bundles use the
-Django management commands './woco fphc' and './woco bccph' (extract,
-munge, import, and for BCCPH2 also drop). The
+Florida (FPHC2), British County Catalog (BCCPH2), and Postal Markings of
+Scotland (PMOS2) bundles use the Django management commands './woco fphc',
+'./woco bccph', and './woco pmos' (extract/munge for FPHC2, extract/womble for
+BCCPH2, womble for PMOS2, import for all three, and drop for BCCPH2/PMOS2). The
 data-deploy scripts are exposed as './woco push', './woco refresh', and
 './woco reload'.
 './woco bodger TOOL [args]' runs an optional extraction tool in bodger's

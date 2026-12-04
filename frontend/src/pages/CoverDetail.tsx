@@ -451,6 +451,7 @@ const CoverDetailPage = () => {
         const rw = refById.get(row.referenceWorkId) ?? null;
         return {
           id: row.id,
+          catalogNumber: row.catalogNumber,
           citationDetail: row.citationDetail,
           referenceWork: rw
             ? {

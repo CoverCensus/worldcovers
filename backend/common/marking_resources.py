@@ -1497,6 +1497,18 @@ class MarkingCitationResource(PolymorphicPortableResource):
         widget=ForeignKeyWidget(ReferenceWork, "code"),
     )
 
+    def before_import(self, dataset, **kwargs):
+        if dataset.headers and "catalog_number" not in dataset.headers:
+            dataset.append_col([""] * len(dataset), header="catalog_number")
+        super().before_import(dataset, **kwargs)
+
+    def before_import_row(self, row, **kwargs):
+        super().before_import_row(row, **kwargs)
+        if row.get("catalog_number") is None:
+            row["catalog_number"] = ""
+        if row.get("citation_detail") is None:
+            row["citation_detail"] = ""
+
     class Meta(PortableTimestampedResource.Meta):
         model = Citation
         fields = (
@@ -1506,6 +1518,7 @@ class MarkingCitationResource(PolymorphicPortableResource):
             "subject_code",
             "subject_type",
             "subject_id",
+            "catalog_number",
             "citation_detail",
             "created_date",
             "modified_date",
@@ -1516,6 +1529,7 @@ class MarkingCitationResource(PolymorphicPortableResource):
             "subject_type",
             "subject_id",
             "reference_work",
+            "catalog_number",
             "citation_detail",
         )
 

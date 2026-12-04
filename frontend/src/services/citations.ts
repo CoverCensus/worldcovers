@@ -14,6 +14,7 @@ export interface CitationApiResultItem {
   reference_work_id: number;
   subject_id: number;
   subject_type: CitationSubjectType;
+  catalog_number?: string;
   citation_detail: string;
   created_date: string;
   modified_date: string;
@@ -33,6 +34,7 @@ export interface CitationRecord {
   referenceWorkId: number;
   subjectId: number;
   subjectType: CitationSubjectType;
+  catalogNumber: string;
   citationDetail: string;
   createdDate: string;
   modifiedDate: string;
@@ -44,6 +46,7 @@ function mapApiResultToRecord(item: CitationApiResultItem): CitationRecord {
     referenceWorkId: item.reference_work_id,
     subjectId: item.subject_id,
     subjectType: item.subject_type,
+    catalogNumber: typeof item.catalog_number === "string" ? item.catalog_number : "",
     citationDetail: item.citation_detail,
     createdDate: item.created_date,
     modifiedDate: item.modified_date,
@@ -70,6 +73,7 @@ export interface CitationSubjectRow {
   referenceWorkId: number;
   subjectType: WritableCitationSubjectType;
   subjectId: number;
+  catalogNumber: string;
   citationDetail: string;
 }
 
@@ -86,6 +90,7 @@ function mapCitationSubjectRow(raw: unknown): CitationSubjectRow | null {
   const sid = typeof o.subject_id === "number" ? o.subject_id : Number(o.subject_id);
   const st = String(o.subject_type ?? "").toUpperCase();
   const subjectType: WritableCitationSubjectType = st === "COVER" ? "COVER" : "MARKING";
+  const catalogNumber = typeof o.catalog_number === "string" ? o.catalog_number : "";
   const citationDetail = typeof o.citation_detail === "string" ? o.citation_detail : "";
   if (!Number.isFinite(id) || !Number.isFinite(ref) || !Number.isFinite(sid)) return null;
   return {
@@ -93,6 +98,7 @@ function mapCitationSubjectRow(raw: unknown): CitationSubjectRow | null {
     referenceWorkId: ref,
     subjectType,
     subjectId: sid,
+    catalogNumber,
     citationDetail,
   };
 }
@@ -127,6 +133,7 @@ export async function createCitationSubject(params: {
   referenceWorkId: number;
   subjectType: WritableCitationSubjectType;
   subjectId: number;
+  catalogNumber?: string;
   citationDetail: string;
 }): Promise<CitationSubjectRow | null> {
   try {
@@ -135,6 +142,7 @@ export async function createCitationSubject(params: {
       reference_work: params.referenceWorkId,
       subject_type: params.subjectType,
       subject_id: params.subjectId,
+      catalog_number: params.catalogNumber ?? "",
       citation_detail: params.citationDetail,
     });
     return mapCitationSubjectRow(res.data);
@@ -146,10 +154,13 @@ export async function createCitationSubject(params: {
 export async function updateCitationSubject(
   id: number,
   citationDetail: string,
+  catalogNumber?: string,
 ): Promise<boolean> {
   try {
     await ensureCsrfToken();
-    await apiClient.patch(`/citations/${id}/`, { citation_detail: citationDetail });
+    const body: Record<string, string> = { citation_detail: citationDetail };
+    if (catalogNumber !== undefined) body.catalog_number = catalogNumber;
+    await apiClient.patch(`/citations/${id}/`, body);
     return true;
   } catch {
     return false;

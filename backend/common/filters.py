@@ -199,6 +199,7 @@ def marking_ids_cited_by_reference_work_query(value):
     ).filter(
         Q(reference_work__code__icontains=text)
         | Q(reference_work__title__icontains=text)
+        | Q(catalog_number__icontains=text)
     ).values_list("subject_id", flat=True)
 
 

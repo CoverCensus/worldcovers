@@ -14,22 +14,27 @@
  *
  * A site_code with no matching CSS block simply falls back to the APMC tokens.
  */
-import { getBootstrappedSiteInfo, getSiteInfo } from "@/services/site";
+import { getBootstrappedSiteInfo, getSiteInfo, type SiteBrand } from "@/services/site";
 
 export function applySiteTheme(siteCode: string): void {
   document.documentElement.dataset.site = siteCode;
+}
+
+export function applySiteDocument(info: Pick<SiteBrand, "siteCode" | "appName" | "appLongName">): void {
+  applySiteTheme(info.siteCode);
+  document.title = `${info.appName} - ${info.appLongName}`;
 }
 
 /** Call once from main.tsx before rendering. Never throws. */
 export function initSiteTheme(): void {
   const bootstrapped = getBootstrappedSiteInfo();
   if (bootstrapped) {
-    applySiteTheme(bootstrapped.siteCode);
+    applySiteDocument(bootstrapped);
     return;
   }
   getSiteInfo()
-    .then((info) => applySiteTheme(info.siteCode))
+    .then((info) => applySiteDocument(info))
     .catch(() => {
-      // Unknown site: keep the default (APMC) tokens.
+      // Unknown site: keep the default (APMC) tokens and title.
     });
 }

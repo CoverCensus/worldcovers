@@ -220,6 +220,24 @@ class MarkingCitationSearchTests(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertIn(inscription_match.pk, _result_ids(response))
 
+    def test_top_search_matches_citation_catalog_number(self):
+        Citation.objects.create(
+            reference_work=self.ascc,
+            subject_type="MARKING",
+            subject_id=self.ascc_marking.pk,
+            catalog_number="AB35",
+            citation_detail="p. 3",
+            created_by=self.user,
+            modified_by=self.user,
+        )
+        response = self.client.get(
+            "/api/v2/markings/",
+            {"search": "ab35", "page_size": "50"},
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(_result_ids(response), {self.ascc_marking.pk})
+
     def test_reference_work_options_excludes_uncoded_works(self):
         response = self.client.get("/api/v2/reference-works/options/")
 

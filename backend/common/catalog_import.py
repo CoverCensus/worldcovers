@@ -50,22 +50,27 @@ def queue_entry(item, collection, actor, town, references, parent_id=None, *, re
         # CatalogSourceItem.decision and in the review report CSV. Only the
         # foreign-strike and unidentified-office review queues add one below,
         # because those Submissions wait on a specific Editor decision.
-        "reference_work_ids": list(dict.fromkeys(references[code] for code, _ in citations)),
+        "reference_work_ids": list(dict.fromkeys(references[code] for code, _, _ in citations)),
         "reference_work_details": [
             {
                 "reference_work_id": references[code],
+                **({"catalog_number": catalog_number} if catalog_number else {}),
                 "page_number": detail.removeprefix("p. "),
             }
-            for code, detail in citations
+            for code, catalog_number, detail in citations
         ],
     }
     target = getattr(item, RELATIONS[item.kind])
     if target:
         cited = Citation.objects.filter(subject_type=item.kind, subject_id=target.pk)
-        for ref_id, detail in cited.values_list("reference_work_id", "citation_detail"):
+        for ref_id, cat_num, detail in cited.values_list("reference_work_id", "catalog_number", "citation_detail"):
             if ref_id not in payload["reference_work_ids"]:
                 payload["reference_work_ids"].append(ref_id)
-            locator = {"reference_work_id": ref_id, "page_number": detail.removeprefix("p. ")}
+            locator = {
+                "reference_work_id": ref_id,
+                **({"catalog_number": cat_num} if cat_num else {}),
+                "page_number": detail.removeprefix("p. "),
+            }
             if locator not in payload["reference_work_details"]:
                 payload["reference_work_details"].append(locator)
     for field in FIELDS[item.kind]:
@@ -180,7 +185,8 @@ def write_review_report(report, items, results, edition):
                     json.dumps(filled),
                     text.encode("ascii", "backslashreplace").decode(),
                     ", ".join(
-                        f"{ref} {detail}".strip() for ref, detail in source_citations(data, edition)
+                        " ".join(part for part in (ref, cat_num, detail) if part)
+                        for ref, cat_num, detail in source_citations(data, edition)
                     )
                     if kind != "OFFICE"
                     else "",
@@ -299,6 +305,7 @@ def import_catalog(
             "fphc_manifest.json",
             "run_manifest.json",
             "quarantined.csv",
+            "skipped_xrefs.csv",
             "source_marking_map.csv",
             "fphc_pipeline_warnings.csv",
             "v1_pipeline_warnings.csv",
@@ -380,7 +387,7 @@ def import_catalog(
                     verified = (
                         kind != "MARKING" or old.catalog_txt == row["catalog_txt"]
                     ) and Citation.objects.filter(
-                        reference_work__code__in=[c for c, _ in source_citations(data, edition)],
+                        reference_work__code__in=[c for c, _, _ in source_citations(data, edition)],
                         subject_type=kind,
                         subject_id=old.pk,
                     ).exists()

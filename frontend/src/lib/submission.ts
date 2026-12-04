@@ -120,7 +120,7 @@ const provenanceFields = {
 };
 
 const referenceFields = {
-  reference_work_id: field(number), page_number: field(text), url: field(text),
+  reference_work_id: field(number), catalog_number: field(text), page_number: field(text), url: field(text),
 };
 export type SubmissionReference = ReadFields<typeof referenceFields>;
 

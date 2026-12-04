@@ -14,16 +14,18 @@ function formatScalarDiffValue(value: unknown): string {
 }
 
 function formatCitationDiffValue(value: Record<string, unknown>): string | null {
-  if (!("reference_work_id" in value) && !("citation_detail" in value)) return null;
+  if (!("reference_work_id" in value) && !("citation_detail" in value) && !("catalog_number" in value)) return null;
 
   const referenceWorkId = formatScalarDiffValue(value.reference_work_id);
+  const catalogNumber = formatScalarDiffValue(value.catalog_number);
   const citationDetail = formatScalarDiffValue(value.citation_detail);
   const base =
     referenceWorkId === "(empty)"
       ? "Reference work"
       : `Reference work #${referenceWorkId}`;
 
-  return citationDetail === "(empty)" ? base : `${base}: ${citationDetail}`;
+  const parts = [catalogNumber, citationDetail].filter((part) => part !== "(empty)");
+  return parts.length === 0 ? base : `${base}: ${parts.join(", ")}`;
 }
 
 function formatObjectDiffValue(value: Record<string, unknown>): string {
