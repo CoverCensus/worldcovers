@@ -50,22 +50,27 @@ def queue_entry(item, collection, actor, town, references, parent_id=None, *, re
         # CatalogSourceItem.decision and in the review report CSV. Only the
         # foreign-strike and unidentified-office review queues add one below,
         # because those Submissions wait on a specific Editor decision.
-        "reference_work_ids": list(dict.fromkeys(references[code] for code, _ in citations)),
+        "reference_work_ids": list(dict.fromkeys(references[code] for code, _, _ in citations)),
         "reference_work_details": [
             {
                 "reference_work_id": references[code],
+                **({"catalog_number": catalog_number} if catalog_number else {}),
                 "page_number": detail.removeprefix("p. "),
             }
-            for code, detail in citations
+            for code, catalog_number, detail in citations
         ],
     }
     target = getattr(item, RELATIONS[item.kind])
     if target:
         cited = Citation.objects.filter(subject_type=item.kind, subject_id=target.pk)
-        for ref_id, detail in cited.values_list("reference_work_id", "citation_detail"):
+        for ref_id, cat_num, detail in cited.values_list("reference_work_id", "catalog_number", "citation_detail"):
             if ref_id not in payload["reference_work_ids"]:
                 payload["reference_work_ids"].append(ref_id)
-            locator = {"reference_work_id": ref_id, "page_number": detail.removeprefix("p. ")}
+            locator = {
+                "reference_work_id": ref_id,
+                **({"catalog_number": cat_num} if cat_num else {}),
+                "page_number": detail.removeprefix("p. "),
+            }
             if locator not in payload["reference_work_details"]:
                 payload["reference_work_details"].append(locator)
     for field in FIELDS[item.kind]:
@@ -180,7 +185,8 @@ def write_review_report(report, items, results, edition):
                     json.dumps(filled),
                     text.encode("ascii", "backslashreplace").decode(),
                     ", ".join(
-                        f"{ref} {detail}".strip() for ref, detail in source_citations(data, edition)
+                        " ".join(part for part in (ref, cat_num, detail) if part)
+                        for ref, cat_num, detail in source_citations(data, edition)
                     )
                     if kind != "OFFICE"
                     else "",
@@ -257,7 +263,7 @@ def office_candidates(items, edition, actor, publish=False):
             office_regions[code] = region
             office_names[region.abbrev, office_key(data["row"]["name"])] += 1
     collections = {}
-    queue_regions = {r for r in office_regions.values() if r} if not publish else set()
+    queue_regions = {r for r in office_regions.values() if r}
     if not publish and None in office_regions.values():
         queue_regions.add(by_code["USA-FL1"])
     for region in sorted(queue_regions, key=lambda r: r.pk):
@@ -278,7 +284,18 @@ def office_candidates(items, edition, actor, publish=False):
 
 
 def import_catalog(
-    directory, actor, dry_run, stdout, report, refresh=False, *, edition=None, allow_missing=False, publish=False, foreign=None
+    directory,
+    actor,
+    dry_run,
+    stdout,
+    report,
+    refresh=False,
+    *,
+    edition=None,
+    code_prefix=None,
+    allow_missing=False,
+    publish=False,
+    foreign=None,
 ):
     report = Path(report)
     protected = {directory / (stem + ".csv") for stem in RESOURCES}
@@ -286,6 +303,9 @@ def import_catalog(
         directory / name
         for name in (
             "fphc_manifest.json",
+            "run_manifest.json",
+            "quarantined.csv",
+            "skipped_xrefs.csv",
             "source_marking_map.csv",
             "fphc_pipeline_warnings.csv",
             "v1_pipeline_warnings.csv",
@@ -293,7 +313,7 @@ def import_catalog(
     )
     if report.resolve() in {path.resolve() for path in protected}:
         raise CommandError("Choose a report path outside the bundle input files.")
-    edition, items = source_items(directory, edition, allow_missing)
+    edition, items = source_items(directory, edition, allow_missing, code_prefix=code_prefix)
     foreign = foreign or {}
     if any(("MARKING", code) not in items for code in foreign):
         raise CommandError("Foreign Marking decision does not name a bundle Marking.")
@@ -367,7 +387,7 @@ def import_catalog(
                     verified = (
                         kind != "MARKING" or old.catalog_txt == row["catalog_txt"]
                     ) and Citation.objects.filter(
-                        reference_work__code__in=[c for c, _ in source_citations(data, edition)],
+                        reference_work__code__in=[c for c, _, _ in source_citations(data, edition)],
                         subject_type=kind,
                         subject_id=old.pk,
                     ).exists()

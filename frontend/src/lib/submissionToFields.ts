@@ -7,6 +7,7 @@ import type { SubmittedData } from "@/lib/submission";
 
 import type { MarkingFieldInput } from "@/lib/markingFields";
 import { formatRateValue } from "@/lib/rateDisplay";
+import type { RateUnit } from "@/services/site";
 import {
   formatPartialDateInput,
   markingBoundaryDateInputFromSubmission,
@@ -133,7 +134,7 @@ function buildCatalogText(sd: SubmittedData): string {
 export function submittedDataToFieldInput(
   sd: SubmittedData,
   lookups: SubmissionLookups,
-  opts: { submissionId: number },
+  opts: { submissionId: number; rateUnit?: RateUnit | null },
 ): MarkingFieldInput {
   const rawType = toStr(sd.type);
   const type =
@@ -160,7 +161,7 @@ export function submittedDataToFieldInput(
         .map((date, index) => ({ ...date, id: index + 1 })),
     }).datesSeen.map(formatDateSeenLike).join(", "),
     shapeName,
-    rateValFormatted: formatRateValue(toStr(sd.rate_val)),
+    rateValFormatted: formatRateValue(toStr(sd.rate_val), opts.rateUnit),
     dateFmt: resolveDateFormat(sd, lookups),
     impression: readImpression(sd),
     isIrreg: readIsIrreg(sd),

@@ -25,12 +25,16 @@ What lives in bodger, not here:
   extraction (`ascc_page_processor.py`, `ascc_page_extract.py`,
   `ascc_image_extract.py`).
 - FPHC native-PDF extraction and FPHC2 bundle building (`fphc_extract.py`).
+- BCCPH2 workbook extraction and wombler bundle building (`bccph_extract.py`,
+  `bccph_wombler.py`).
+- PMOS2 scanned-PDF extraction, image linking, and wombler bundle building
+  (`pmos_page_extract.py`, `pmos_image_extract.py`, `pmos_wombler.py`).
 - VPHC workbook extraction, cross-examination, and ledger building
   (`vphc_extract.py`, `vphc_crossexam.py`, `vphc_manuscript_ledger.py`).
 - The tests and rules for all of the above.
 
 WorldCovers keeps only thin wrappers for those tools (`./woco ascc`,
-`./woco fphc`, `./woco bodger`). A wrapper finds the bodger checkout and
+`./woco fphc`, `./woco bccph`, `./woco pmos`, `./woco bodger`). A wrapper finds the bodger checkout and
 runs the tool in bodger's own Python environment. Without bodger, a
 wrapper stops with a setup error and a non-zero exit code.
 
@@ -100,6 +104,8 @@ These shortcuts do not load Django:
 | [`./woco ascc doctor`, `munge`, `run`, `ocr`, `clean`](#ascc-bundle-building) | Build an ASCC bundle from legacy exports or scanned PDFs |
 | [`./woco bodger fphc_extract`](#fphc-source-extraction) | Dump text, tables, and images from the FPHC PDF |
 | [`./woco fphc extract`, `./woco fphc munge`](#build-and-import-the-fphc2-bundle) | Build the FPHC2 bundle |
+| [`./woco bccph extract`, `./woco bccph womble`](#build-and-import-the-bccph2-bundle) | Build a BCCPH2 wombler bundle |
+| [`./woco pmos womble`](#build-and-import-the-pmos2-bundle) | Build a PMOS2 wombler bundle |
 | [`./woco bodger vphc_extract`, `vphc_crossexam`, `vphc_manuscript_ledger`](#vphc-extraction) | Extract and compare the VPHC workbook |
 | [`./woco bodger <script>`](#running-any-bodger-script) | Run any bodger tool by name |
 
@@ -109,6 +115,8 @@ These shortcuts do not load Django:
 |---|---|
 | [`./woco ascc import`](#ascc-import) | Queue an ASCC bundle for Editor review |
 | [`./woco fphc import`](#build-and-import-the-fphc2-bundle) | Import the FPHC2 bundle |
+| [`./woco bccph import`](#build-and-import-the-bccph2-bundle) | Validate and import a BCCPH2 bundle |
+| [`./woco pmos import`](#build-and-import-the-pmos2-bundle) | Validate and import a PMOS2 wombler bundle |
 | [`import_vphc_reference`](#import_vphc_reference) | Load VPHC counties, Post Offices, and Postmaster events |
 | [`apply_vphc_ledger`](#apply_vphc_ledger) | Apply reviewed VPHC actions and queue Marking Submissions |
 | [`import_apmc_bundle`](#import_apmc_bundle) | Umbrella importer; delegates to the ASCC importer |
@@ -137,6 +145,8 @@ These shortcuts do not load Django:
 | Command | What it does |
 |---|---|
 | [`./woco ascc drop`](#ascc-drop) | Delete one Region's imported catalog data |
+| [`./woco bccph drop`](#bccph-drop) | Delete one BCCPH2 Region's imported catalog data |
+| [`./woco pmos drop`](#pmos-drop) | Delete one PMOS2 Region's imported catalog data |
 | [`wipe_user_data`, `tools/wipe_user_data.sh`](#wipe_user_data) | Clear Submissions, versions, and recycle bins |
 | [`purge_recycle_bin`](#purge_recycle_bin) | Archive, verify, then permanently delete recycle-bin rows |
 
@@ -496,6 +506,87 @@ review. A changed, already applied source item requires a separate editorial
 decision. Import runs entirely in WorldCovers.
 The same subcommands work with `python backend/manage.py fphc`.
 
+### Build and import the BCCPH2 bundle
+
+`./woco bccph extract` and `./woco bccph womble` need bodger.
+`./woco bccph import` and `./woco bccph drop` run entirely in WorldCovers.
+
+Extract the workbook and build a fresh wombler bundle directory:
+
+```sh
+./woco bccph extract --section RU
+./woco bccph womble --section RU --out /path/to/bccph_ru
+```
+
+Run `./woco bccph import` under `WOCO_SITE_DIR=sites/bpmc` against the target
+database. Preview with `--dry-run`, then run live:
+
+```sh
+WOCO_SITE_DIR=sites/bpmc ./woco bccph import /path/to/bccph_ru --dry-run
+WOCO_SITE_DIR=sites/bpmc ./woco bccph import /path/to/bccph_ru
+```
+
+Before writing to the database, `import` checks `run_manifest.json`
+(`catalog == "BCCPH2"`), `reference_works.csv`, SHA-256 checksums for all 11
+required CSVs, and `images.csv` tracing paths (`bccph/<abbrev>/<filename>`) and
+file checksums. Bundles with `quarantined_count > 0` fail closed unless
+`--allow-quarantined` is passed. On live runs, tracing PNGs are staged into
+`MEDIA_ROOT` atomically; `--dry-run` rolls back all database writes and leaves
+`MEDIA_ROOT` untouched.
+
+Modes (mutually exclusive):
+
+- `--main-catalog` (default): publishes directly through `import_catalog` with
+  `CatalogSourceItem` receipts and auto-creates active `Collection` rows for
+  primary Regions (`COUNTY`, `CITY`, `ISLES`, `OTHER`), while excluding parent
+  `COUNTRY` (`GBR`).
+- `--queue`: sends Entries to County Editor review as pending `Submission`s.
+  Supports `--refresh-pending`.
+- `--direct`: loads through `CatalogBundleCommand` for maintenance or local
+  `--truncate` resets.
+
+### Build and import the PMOS2 bundle
+
+`./woco pmos womble` needs bodger.
+`./woco pmos import` and `./woco pmos drop` run entirely in WorldCovers.
+
+Extract `PMOS.pdf` and `PMOS.xlsx` in bodger (`./woco bodger pmos_page_extract`,
+`./woco bodger pmos_image_extract`), then build a fresh wombler bundle:
+
+```sh
+./woco pmos womble --section NA --out /path/to/pmos_na
+./woco pmos womble --out /path/to/pmos_all
+```
+
+Run `./woco pmos import` under `WOCO_SITE_DIR=sites/bpmc` against the target
+database. Preview with `--dry-run`, then run live:
+
+```sh
+WOCO_SITE_DIR=sites/bpmc ./woco pmos import /path/to/pmos_all --dry-run
+WOCO_SITE_DIR=sites/bpmc ./woco pmos import /path/to/pmos_all
+```
+
+Before writing to the database, `import` checks `run_manifest.json`
+(`catalog == "PMOS2"`), `reference_works.csv`, SHA-256 checksums for all 11
+required CSVs, and `images.csv` tracing paths (`pmos/<abbrev>/<filename>`) and
+file checksums. Bundles with `quarantined_count > 0` fail closed unless
+`--allow-quarantined` is passed. On live runs, tracing `.png` and `.jpg` files
+are staged into `MEDIA_ROOT` atomically; `--dry-run` rolls back all database
+writes and leaves `MEDIA_ROOT` untouched.
+
+Modes (mutually exclusive):
+
+- `--main-catalog` (default): publishes directly through `import_catalog` with
+  `CatalogSourceItem` receipts and auto-creates active `Collection` rows for
+  primary Regions (`COUNTY`, `CITY`, `ISLES`, `OTHER`), while excluding parent
+  `COUNTRY` (`GBR`, `IRL`). On the five English Regions shared with BCCPH2
+  (`GBR-BS1`, `GBR-CO1`, `GBR-DN1`, `GBR-LL1`, `GBR-M1`), matching Post Offices
+  are reused automatically without code collisions.
+- `--queue`: sends Entries to County Editor review as pending `Submission`s.
+  Supports `--refresh-pending`.
+- `--direct`: loads through `CatalogBundleCommand` for maintenance or local
+  `--truncate` resets.
+
 ### VPHC Commands
 
 These commands consume prepared VPHC artifacts. They do not extract the source
@@ -591,24 +682,37 @@ before running one against a server.
 
 ### `tools/push_data.sh`
 
-Run from a local checkout:
+Run from a local checkout (cwd: repo root):
 
 ```sh
-WOCO_HOST=woco.dev ./tools/push_data.sh
-WOCO_HOST=woco.dev ./tools/push_data.sh --dry-run
-WOCO_HOST=woco.dev ./tools/push_data.sh --state VA
-WOCO_HOST=woco.dev ./tools/push_data.sh --import --state VA
-WOCO_HOST=woco.dev ./tools/push_data.sh --import --bundle-dir tools/wip/out/v1_va
+./tools/push_data.sh
+./tools/push_data.sh --dry-run
+./tools/push_data.sh --state VA
+./tools/push_data.sh --import --state VA
+./tools/push_data.sh --import --bundle-dir tools/wip/out/v1_va
 ```
 
 Expected exit code: `0`.
 
-Syncs local `tools/wip/` and `backend/media/` to the staging host. With
-`--import`, it runs `/srv/woco/tools/refresh_data.sh` remotely as `wocod` for
-the selected bundle. `--state VA` resolves to `tools/wip/out/v1_va`.
+Syncs local `tools/wip/` and `backend/media/` to the selected host, owned
+`<user>:<user>` (`<user>` is `WOCO_REMOTE_USER`, `<root>` is
+`WOCO_REMOTE_ROOT`; both per instance in
+[RUNBOOK.md Instances](RUNBOOK.md#instances)). With `--import`, it runs `<root>/tools/refresh_data.sh`
+remotely as `<user>` for the selected bundle. `--state VA` resolves to
+`tools/wip/out/v1_va`. With `--state`, only that state's bundle and media
+directory are uploaded.
 
-With `--state`, only that state's bundle and media directory are uploaded.
-Set `WOCO_HOST=woco.dev` for staging; the default host is `hellowoco.app`.
+The defaults target APMC production (`hellowoco.app`, user `wocod`, root
+`/srv/woco`). For a staging instance set all three env vars:
+
+```sh
+# APMC staging
+WOCO_HOST=you@woco.dev WOCO_REMOTE_USER=apmc WOCO_REMOTE_ROOT=/srv/apmc ./tools/push_data.sh --state VA
+# BPMC staging
+WOCO_HOST=you@uk.woco.dev WOCO_REMOTE_USER=bpmc WOCO_REMOTE_ROOT=/srv/bpmc ./tools/push_data.sh --state VA
+```
+
+See [RUNBOOK.md Data Refresh](RUNBOOK.md#data-refresh) for the env var table.
 
 ### `tools/refresh_data.sh`
 
@@ -810,6 +914,34 @@ an automatic authorization to delete data.
 Expected exit code: `0`. The region code is positional. The dry run reports
 delete counts and rolls back. The legacy top-level command remains available
 as `./woco drop_ascc_state`.
+
+### `bccph drop`
+
+Delete imported BCCPH2 catalog data for one exact `Region.code`, keeping the
+parent `GBR` Region, shared lookups, and media files intact. Use this before
+re-importing a section after reviewed overrides resolve quarantined rows.
+
+```sh
+WOCO_SITE_DIR=sites/bpmc ./woco bccph drop GBR-RU1 --dry-run
+WOCO_SITE_DIR=sites/bpmc ./woco bccph drop GBR-RU1
+```
+
+Expected exit code: `0`. The dry run reports delete counts and rolls back.
+
+### `pmos drop`
+
+Delete imported catalog data for one exact `Region.code`, keeping the parent
+`GBR` or `IRL` Region, shared lookups, and media files intact. Note that drop
+removes all Entries in that Region, so on the five English Regions shared with
+BCCPH2 (`GBR-BS1`, `GBR-CO1`, `GBR-DN1`, `GBR-LL1`, `GBR-M1`) it removes both
+catalogs' rows for that Region.
+
+```sh
+WOCO_SITE_DIR=sites/bpmc ./woco pmos drop GBR-NA1 --dry-run
+WOCO_SITE_DIR=sites/bpmc ./woco pmos drop GBR-NA1
+```
+
+Expected exit code: `0`. The dry run reports delete counts and rolls back.
 
 ### `wipe_user_data`
 

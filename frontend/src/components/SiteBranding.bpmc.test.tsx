@@ -33,10 +33,17 @@ const bpmcSite: SiteInfo = {
   homeSubtitle:
     "Explore historical British postal markings across county catalogs.",
   searchSubtitle: "Search and filter historical British postal markings and covers.",
-  primaryRegionTiers: ["COUNTY", "COUNTRY", "OTHER"],
-  subregionTiers: ["CITY"],
+  primaryRegionTiers: ["COUNTY", "CITY", "COUNTRY", "OTHER"],
+  subregionTiers: [],
   regionLabel: "County",
   editorLabel: "County Editor",
+  rateUnit: {
+    name: "pence",
+    singular: "penny",
+    symbol: "d",
+    position: "suffix",
+    space: false,
+  },
   orgSealUrl: null,
   heroImageUrl: null,
 };
@@ -58,6 +65,9 @@ describe("BPMC site-pack branding (T125)", () => {
       </MemoryRouter>,
     );
     expect(screen.queryByRole("img")).toBeNull();
+    const nav = screen.getByRole("navigation");
+    expect(nav.className).toContain("border-nav-border");
+    expect(nav.style.borderBottomWidth).toBe("var(--nav-border-width)");
     const homeLink = screen.getByRole("link", { name: "WorldCovers home" });
     expect(homeLink.textContent).toContain("W");
     expect(homeLink.textContent).toContain("WorldCovers");

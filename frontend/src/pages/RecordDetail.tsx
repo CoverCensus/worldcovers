@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, CheckCircle2, Copy, Crop, Info, Loader2, MessageSquare, Pencil, Plus, Recycle, Star, Trash2, Undo2 } from "lucide-react";
 import { Navigation } from "@/components/Navigation";
@@ -20,6 +20,7 @@ import { ImageOrPlaceholder } from "@/components/ImageOrPlaceholder";
 import { CropImageDialog } from "@/components/CropImageDialog";
 import { RotateImageDialog } from "@/components/RotateImageDialog";
 import { ImageCaptionDialog } from "@/components/ImageCaptionDialog";
+import { EntryCitationsCard } from "@/components/entry-detail/EntryCitationsCard";
 import { EntryRecordHistoryCard } from "@/components/entry-detail/EntryRecordHistoryCard";
 import { RestoreVersionDialog } from "@/components/entry-detail/RestoreVersionDialog";
 import {
@@ -67,8 +68,6 @@ import {
   type AssociatedCover,
   type AssociatedDateSeen,
   type MarkingChangelogEvent,
-  type MarkingCitation,
-  type MarkingCitationReferenceWork,
   type MarkingImage,
   type MarkingRecord,
   deleteImage,
@@ -225,35 +224,6 @@ function AssociatedCoverPreviewFields({ cover }: { cover: AssociatedCover }) {
     )}
     </>
   );
-}
-
-/**
- * Title text for a citation entry. The optional reference-work `code`
- * (editor-assigned identifier like "ASCC-204") is shown as a separate
- * badge in the UI, so this function returns just the human-readable
- * title and leaves the code to the caller.
- */
-function citationTitle(citation: MarkingCitation): string {
-  const rw = citation.referenceWork;
-  if (!rw) return "Reference work";
-  const title = rw.title.trim();
-  if (title) return title;
-  const code = (rw.code ?? "").trim();
-  return code || "Reference work";
-}
-
-/**
- * Build the "Author (Year)" subtitle that sits directly under the title.
- * Returns "" when neither field is populated; either alone is fine.
- */
-function citationByline(rw: MarkingCitationReferenceWork | null): string {
-  if (!rw) return "";
-  const authorship = rw.authorship.trim();
-  const year = rw.publicationYear != null ? String(rw.publicationYear) : "";
-  if (authorship && year) return `${authorship} (${year})`;
-  if (authorship) return authorship;
-  if (year) return `(${year})`;
-  return "";
 }
 
 function buildGalleryImages(record: MarkingRecord): GalleryImage[] {
@@ -840,7 +810,7 @@ const RecordDetail = () => {
       latestSeenTo,
       datesSeen: datesSeenValue,
       shapeName: record.shapeName,
-      rateValFormatted: formatRateValue(record.rateVal),
+      rateValFormatted: formatRateValue(record.rateVal, brand.rateUnit),
       dateFmt: record.dateFmt,
       impression: impressionValue,
       isIrreg: record.isIrreg,
@@ -1435,112 +1405,7 @@ const RecordDetail = () => {
               )}
 
               {record.citations.length > 0 && (
-                <Card className="shadow-archival-md">
-                  <CardHeader>
-                    <CardTitle className="font-heading text-lg">
-                      Citations ({record.citations.length})
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    {record.citations.map((citation, idx) => {
-                      const rw = citation.referenceWork;
-                      const code = (rw?.code ?? "").trim();
-                      const title = citationTitle(citation);
-                      const byline = citationByline(rw);
-                      const detail = citation.citationDetail.trim();
-                      const detailIsUrl = /^https?:\/\//i.test(detail);
-                      const rwUrl = (rw?.url ?? "").trim();
-                      const rows: { label: string; value: ReactNode }[] = [];
-                      if (detail) {
-                        rows.push({
-                          label: "Page",
-                          value: detailIsUrl ? (
-                            <a
-                              href={detail}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="underline text-primary break-all"
-                            >
-                              {detail}
-                            </a>
-                          ) : (
-                            detail
-                          ),
-                        });
-                      }
-                      if (rw?.publisher.trim()) {
-                        rows.push({ label: "Publisher", value: rw.publisher.trim() });
-                      }
-                      if (rw?.edition.trim()) {
-                        rows.push({ label: "Edition", value: rw.edition.trim() });
-                      }
-                      if (rw?.volume.trim()) {
-                        rows.push({ label: "Volume", value: rw.volume.trim() });
-                      }
-                      if (rw?.isbn.trim()) {
-                        rows.push({ label: "ISBN", value: rw.isbn.trim() });
-                      }
-                      if (rwUrl && !detailIsUrl) {
-                        rows.push({
-                          label: "Link",
-                          value: (
-                            <a
-                              href={rwUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="underline text-primary break-all"
-                            >
-                              {rwUrl}
-                            </a>
-                          ),
-                        });
-                      }
-                      return (
-                        <div
-                          key={citation.id}
-                          className={
-                            idx === 0
-                              ? ""
-                              : "border-t-2 border-primary/40 pt-6 mt-6"
-                          }
-                        >
-                          <div className="flex items-baseline gap-2 flex-wrap">
-                            {code && (
-                              <Badge variant="secondary" className="font-mono">
-                                {code}
-                              </Badge>
-                            )}
-                            <div className="font-medium text-foreground">
-                              {title}
-                            </div>
-                          </div>
-                          {byline && (
-                            <div className="mt-1 text-xs text-muted-foreground italic">
-                              {byline}
-                            </div>
-                          )}
-                          {rows.length > 0 && (
-                            <dl className="mt-3 text-sm">
-                              {rows.map((r, i) => (
-                                <div
-                                  key={r.label}
-                                  className={`flex justify-between gap-4 py-2 ${i === rows.length - 1 ? "" : "border-b border-border"}`}
-                                >
-                                  <dt className="text-muted-foreground font-medium shrink-0">
-                                    {r.label}
-                                  </dt>
-                                  <dd className="text-foreground text-right break-words min-w-0">
-                                    {r.value}
-                                  </dd>
-                                </div>
-                              ))}
-                            </dl>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </CardContent>
-                </Card>
+                <EntryCitationsCard citations={record.citations} emptyMessage="" />
               )}
             </div>
           </div>

@@ -4,12 +4,15 @@
 
 The BPMC runs on WorldCovers, free software published under the GNU General Public License, version 3 (GPL-3.0).
 
-## Catalog data and images
+## Source catalog data
 
-Licensing, attribution, and reuse terms for British county catalog records and contributed images are being finalized with source catalog rights holders.
+Initial demonstration listings and embedded marking tracings are drawn from:
+
+- *British County Catalog of Postal History*, Vols. 1 & 2, 2nd Edition, edited by R.M. Willcocks and B. Jay, published by R.M. Willcocks, 1996 (ISBN 0 9502797 8 1), abbreviated `BCCPH2`.
+
+The Royal Philatelic Society London (RPSL) is the current rights holder for the BCCPH and has granted provisional approval to use both the catalog text and embedded tracings in this public demonstration.
 
 ## Not yet confirmed
 
-- Exact open-data license wording for BPMC catalog listings derived from British county catalogs.
-- Per-source citation wording and reuse permissions for each county catalog before publication.
+- Permanent open-data license wording for published BPMC catalog listings beyond this provisional demonstration.
 - Per-image creator credit and reuse rules for contributed cover and marking scans.

@@ -52,8 +52,8 @@ class BpmcRegionTierTests(TestCase):
         self.sussex = Region.objects.create(
             name="Sussex", abbrev="SSX", region_tier="COUNTY", parent_region=self.england, **self.audit,
         )
-        self.city_subregion = Region.objects.create(
-            name="Canterbury City", abbrev="CTB", region_tier="CITY", parent_region=self.kent, **self.audit,
+        self.birmingham = Region.objects.create(
+            name="Birmingham", abbrev="BM", region_tier="CITY", parent_region=self.england, **self.audit,
         )
 
         for user, region in (
@@ -66,8 +66,9 @@ class BpmcRegionTierTests(TestCase):
 
         self.canterbury = PostOffice.objects.create(name="Canterbury", **self.audit)
         PostOfficeRegion.objects.create(post_office=self.canterbury, region=self.kent, **self.audit)
+        self.birmingham_office = PostOffice.objects.create(name="Birmingham", **self.audit)
         PostOfficeRegion.objects.create(
-            post_office=self.canterbury, region=self.city_subregion, **self.audit,
+            post_office=self.birmingham_office, region=self.birmingham, **self.audit,
         )
         self.marking = Marking.objects.create(
             post_office=self.canterbury,
@@ -103,29 +104,40 @@ class BpmcRegionTierTests(TestCase):
 
     def test_county_is_primary_region_and_never_walks_up_to_country(self):
         self.assertEqual(self.canterbury.region, self.kent)
+        self.assertEqual(self.birmingham_office.region, self.birmingham)
         self.assertEqual(Region.primary_for_state_term("Kent"), self.kent)
         self.assertEqual(Region.primary_for_state_term("KEN"), self.kent)
+        self.assertEqual(Region.primary_for_state_term("BM"), self.birmingham)
         self.assertFalse(Region.has_subregion_county())
 
-    def test_regions_and_town_options_surface_county_as_primary(self):
+    def test_regions_and_town_options_surface_county_and_city_as_primary(self):
         response = self.client.get(
             "/api/v2/regions/",
-            {"region_tier__in": "COUNTY,COUNTRY,OTHER", "page_size": 100},
+            {"region_tier__in": "COUNTY,CITY,COUNTRY,OTHER", "page_size": 100},
         )
         self.assertEqual(response.status_code, 200, response.data)
         names = {row["name"] for row in response.data["results"]}
-        self.assertEqual(names, {"England", "Kent", "Sussex"})
-        self.assertNotIn("Canterbury City", names)
+        self.assertEqual(names, {"Birmingham", "England", "Kent", "Sussex"})
 
         towns_res = self.client.get("/api/v2/post-offices/town-options/")
         self.assertEqual(towns_res.status_code, 200, towns_res.data)
-        self.assertEqual(towns_res.data, [{"town": "Canterbury", "state": "Kent"}])
+        self.assertEqual(
+            towns_res.data,
+            [
+                {"town": "Birmingham", "state": "Birmingham"},
+                {"town": "Canterbury", "state": "Kent"},
+            ],
+        )
 
-    def test_catalog_code_mints_bpmc_prefix_from_county_region(self):
+    def test_catalog_code_mints_bpmc_prefix_from_county_and_city_region(self):
         suggestion = suggest_direct_catalog_code({"subject_type": "MARKING", "state": "Kent"})
         self.assertEqual(suggestion.catalog_code, "BPMC-KEN-M0001")
         self.assertEqual(suggestion.reference_code, "BPMC")
         self.assertEqual(suggestion.region_abbrev, "KEN")
+
+        city_suggestion = suggest_direct_catalog_code({"subject_type": "MARKING", "state": "Birmingham"})
+        self.assertEqual(city_suggestion.catalog_code, "BPMC-BM-M0001")
+        self.assertEqual(city_suggestion.region_abbrev, "BM")
 
     def test_collection_scoped_editor_permissions_for_county_collection(self):
         # Kent Editor owns Marking, Cover, Image, and DateSeen at Canterbury.

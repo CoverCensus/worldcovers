@@ -1,5 +1,6 @@
 import type { MarkingRecord } from "@/services/markings";
 import { getMarkingListImageUrl, normalizeImageUrl } from "@/services/markings";
+import type { RateUnit } from "@/services/site";
 import { formatRateValue } from "@/lib/rateDisplay";
 import {
   formatDateSeenLike,
@@ -240,7 +241,10 @@ function dimensionsField(record: MarkingRecord): string {
   return "";
 }
 
-export function buildCatalogFieldValues(record: MarkingRecord): CatalogFieldValues {
+export function buildCatalogFieldValues(
+  record: MarkingRecord,
+  rateUnit?: RateUnit | null,
+): CatalogFieldValues {
   const combined = markingTextFromRecord(record);
   const markingTextLines = combined
     ? combined.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
@@ -271,7 +275,7 @@ export function buildCatalogFieldValues(record: MarkingRecord): CatalogFieldValu
     dimensions: displayCatalogField(dimensionsField(record)),
     color: displayCatalogField(record.colorName),
     colorHex: record.colorHex,
-    rateValue: displayCatalogField(formatRateValue(record.rateVal)),
+    rateValue: displayCatalogField(formatRateValue(record.rateVal, rateUnit)),
     earliestSeen: displayCatalogField(
       formatDateSeen(record.earliestSeen, record.earliestSeenGranularity),
     ),
@@ -329,8 +333,11 @@ function buildSearchTitle(record: MarkingRecord): string {
   });
 }
 
-export function buildCatalogSearchRow(record: MarkingRecord): CatalogSearchRowDisplay {
-  const fields = buildCatalogFieldValues(record);
+export function buildCatalogSearchRow(
+  record: MarkingRecord,
+  rateUnit?: RateUnit | null,
+): CatalogSearchRowDisplay {
+  const fields = buildCatalogFieldValues(record, rateUnit);
 
   return {
     ...fields,

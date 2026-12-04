@@ -300,10 +300,7 @@ duration without credentials or email addresses. SMTP has a five-second
 socket timeout; the frontend HTTP timeout is ten seconds.
 
 The script does not stop, start, or restart systemd. The caller owns service
-lifecycle.
-
-For the manual (non-CI) deploy sequence, see
-[RUNBOOK.md](RUNBOOK.md#manual-deploy).
+lifecycle; the per-instance stop/start commands are in [Deploy Flow](#deploy-flow).
 
 ## Sudoers
 

@@ -63,8 +63,9 @@ def build_marking_snapshot(marking: Marking | None) -> dict[str, Any]:
     citations = Citation.objects.filter(
         subject_type="MARKING",
         subject_id=marking.pk,
-    ).order_by("reference_work_id", "citation_detail").values(
+    ).order_by("reference_work_id", "catalog_number", "citation_detail").values(
         "reference_work_id",
+        "catalog_number",
         "citation_detail",
     )
     dates_seen = DateSeen.objects.filter(
@@ -282,8 +283,8 @@ def build_cover_snapshot(cover: Cover | None) -> dict[str, Any]:
     )
     citations = (
         Citation.objects.filter(subject_type="COVER", subject_id=cover.pk)
-        .order_by("reference_work_id", "citation_detail")
-        .values("reference_work_id", "citation_detail")
+        .order_by("reference_work_id", "catalog_number", "citation_detail")
+        .values("reference_work_id", "catalog_number", "citation_detail")
     )
     cover_markings = cover.cover_markings.values(
         "marking_id", "is_backstamp", "placement", "review_status"

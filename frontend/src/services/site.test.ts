@@ -28,10 +28,17 @@ describe("mapSiteInfo", () => {
       about_summary: "British postal markings catalog.",
       home_subtitle: "Explore British postal markings.",
       search_subtitle: "Search British postal markings.",
-      primary_region_tiers: ["COUNTY", "COUNTRY", "OTHER"],
-      subregion_tiers: ["CITY"],
+      primary_region_tiers: ["COUNTY", "CITY", "COUNTRY", "OTHER"],
+      subregion_tiers: [],
       region_label: "County",
       editor_label: "County Editor",
+      rate_unit: {
+        name: "pence",
+        singular: "penny",
+        symbol: "d",
+        position: "suffix",
+        space: false,
+      },
       org_seal_url: null,
       hero_image_url: null,
     });
@@ -44,7 +51,15 @@ describe("mapSiteInfo", () => {
     expect(info.donateUrl).toBeNull();
     expect(info.orgSealUrl).toBeNull();
     expect(info.heroImageUrl).toBeNull();
-    expect(info.primaryRegionTiers).toEqual(["COUNTY", "COUNTRY", "OTHER"]);
+    expect(info.primaryRegionTiers).toEqual(["COUNTY", "CITY", "COUNTRY", "OTHER"]);
+    expect(info.subregionTiers).toEqual([]);
+    expect(info.rateUnit).toEqual({
+      name: "pence",
+      singular: "penny",
+      symbol: "d",
+      position: "suffix",
+      space: false,
+    });
   });
 
   it("rejects an unknown site role", () => {

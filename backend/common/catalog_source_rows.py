@@ -6,6 +6,7 @@ from pathlib import Path
 
 STEMS = {"post_offices": "OFFICE", "markings": "MARKING", "covers": "COVER"}
 AUDIT = {"created_by", "modified_by", "created_date", "modified_date"}
+STRICT_CITATION_EDITIONS = ("FPHC2", "BCCPH2", "PMOS2")
 
 
 def read_rows(directory: Path, stem: str) -> list[dict]:
@@ -13,7 +14,12 @@ def read_rows(directory: Path, stem: str) -> list[dict]:
         return [{k: v for k, v in row.items() if k not in AUDIT} for row in csv.DictReader(file)]
 
 
-def source_items(directory: Path, edition: str | None, allow_missing: bool) -> tuple[str, dict]:
+def source_items(
+    directory: Path,
+    edition: str | None,
+    allow_missing: bool,
+    code_prefix: str | None = None,
+) -> tuple[str, dict]:
     """Infer the ASCC edition from Entry codes, never from the seed bibliography."""
     optional = {"covers", "cover_markings", "cover_valuations"}
 
@@ -34,8 +40,9 @@ def source_items(directory: Path, edition: str | None, allow_missing: bool) -> t
         if len(editions) != 1 or not re.fullmatch(r"ASCC[0-9]+", next(iter(editions), "")):
             raise ValueError("Expected Entry codes from one ASCC edition.")
         edition = editions.pop()
+    prefix = code_prefix if code_prefix is not None else edition + "-"
     for kind, code in items:
-        if (kind != "OFFICE" or edition == "FPHC2") and not code.startswith(edition + "-"):
+        if (kind != "OFFICE" or edition == "FPHC2") and not code.startswith(prefix):
             raise ValueError(f"Unexpected {edition} source code {code}")
     for stem in (
         "cover_valuations",
@@ -56,7 +63,7 @@ def source_items(directory: Path, edition: str | None, allow_missing: bool) -> t
                 if row["subject_type"] not in ("MARKING", "COVER"):
                     raise ValueError(f"Invalid subject type in {stem}")
                 key = (row["subject_type"], row["subject_id"])
-            if stem == "citations" and edition == "FPHC2" and row["reference_work"] != edition:
+            if stem == "citations" and edition in STRICT_CITATION_EDITIONS and row["reference_work"] != edition:
                 raise ValueError(f"Unexpected Reference Work for {key}")
             items[key].setdefault(stem, []).append(row)
     for (kind, code), data in items.items():
@@ -65,8 +72,8 @@ def source_items(directory: Path, edition: str | None, allow_missing: bool) -> t
             figure_office = edition == "FPHC2" and code.startswith("FPHC2-O-")
             if not regions and not figure_office:
                 raise ValueError(f"Missing Post Office Region for {code}")
-        elif edition == "FPHC2" and not data.get("citations"):
-            raise ValueError(f"Missing FPHC2 Citation for {code}")
+        elif edition in STRICT_CITATION_EDITIONS and not data.get("citations"):
+            raise ValueError(f"Missing {edition} Citation for {code}")
         elif kind == "COVER" and not data.get("cover_markings"):
             raise ValueError(f"Missing CoverMarking for {code}")
         elif kind == "MARKING" and ("OFFICE", data["row"]["post_office"]) not in items:
@@ -75,9 +82,16 @@ def source_items(directory: Path, edition: str | None, allow_missing: bool) -> t
 
 
 def source_citations(evidence, edition):
-    rows = [(c["reference_work"], c["citation_detail"]) for c in evidence.get("citations", [])]
+    rows = [
+        (
+            c["reference_work"],
+            (c.get("catalog_number") or "").strip(),
+            (c.get("citation_detail") or "").strip(),
+        )
+        for c in evidence.get("citations", [])
+    ]
     # The source code identifies the edition even on institutional Covers
     # for which ASCC supplies no separate page or Citation row.
-    if not any(code == edition for code, _ in rows):
-        rows.append((edition, ""))
+    if not any(code == edition for code, _, _ in rows):
+        rows.append((edition, "", ""))
     return rows

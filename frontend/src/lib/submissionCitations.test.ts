@@ -58,3 +58,28 @@ it("does not show stale details as selected after an explicit clear", () => {
   expect(submissionCitations(readSubmittedData({ reference_work_ids: [], reference_work_details: details }).data, []))
     .toEqual([]);
 });
+
+it("preserves optional catalog_number alongside page and URL", () => {
+  expect(parseCitationDetail("p. 3", "AB35")).toEqual({
+    catalogNumber: "AB35",
+    pageNumber: "3",
+    citationUrl: "",
+  });
+  const rows = [
+    { reference_work_id: 11, catalog_number: "AB35", page_number: "3" },
+    { reference_work_id: 22, catalog_number: "RU 1" },
+  ];
+  expect(referenceDetailsForForm(readSubmittedData({ reference_work_details: rows }).data.reference_work_details))
+    .toEqual({
+      11: { catalogNumber: "AB35", pageNumber: "3", citationUrl: "" },
+      22: { catalogNumber: "RU 1", pageNumber: "", citationUrl: "" },
+    });
+  const citations = submissionCitations(readSubmittedData({
+    reference_work_ids: [11, 22],
+    reference_work_details: rows,
+  }).data, []);
+  expect(citations).toEqual([
+    { id: 11, catalogNumber: "AB35", citationDetail: "p. 3", referenceWork: null },
+    { id: 22, catalogNumber: "RU 1", citationDetail: "", referenceWork: null },
+  ]);
+});

@@ -1401,8 +1401,9 @@ behavior isolated.
 [siteTheme.ts](frontend/src/lib/siteTheme.ts) from the site's `site_code`.
 Color the header and footer with the `nav-*` and `footer-*` tokens, whose
 defaults reproduce the APMC look. Model BPMC on the RPSL website: RPSL blue
-`#215387` bar and page titles, cool neutral grays, square corners, Palatino
-headings, Lato body text, and a near-black footer.
+`#215387` bar (with a 4px gold bottom divider bar via `--nav-border` /
+`--nav-border-width`) and page titles, cool neutral grays, square corners,
+Palatino headings, Lato body text, and a near-black footer.
 
 **Don't:** Branch on `siteCode` in components to pick colors, hardcode a
 site's colors or fonts in component classes, or point Tailwind theme keys at
@@ -1420,13 +1421,13 @@ sampled RPSL color), [Navigation.tsx](frontend/src/components/Navigation.tsx),
 ## Drive Primary Region Tiers And VA/WV Split From Site Config
 
 **Do:** Read `primary_region_tiers`, `subregion_tiers`, `region_label`,
-`editor_label`, and `enable_va_wv_split` from the active site pack
+`editor_label`, `rate_unit`, and `enable_va_wv_split` from the active site pack
 (`WOCO_SITE_CONFIG` on the backend; `GET /api/v2/site/` and
 `window.__WOCO_SITE__` on the frontend). Resolve primary Regions, subregion
 inheritance (`Region.including_counties`), `PostOffice.region`, catalog code
-prefixes, Editor permissions, Region selectors, and secondary County fields
-through those configured tiers. Gate the Virginia/West Virginia pre-statehood
-cross-listing rule on `enable_va_wv_split`.
+prefixes, Editor permissions, Region selectors, secondary County fields, and
+Ratemark rate display/form labels through those configured fields. Gate the
+Virginia/West Virginia pre-statehood cross-listing rule on `enable_va_wv_split`.
 
 **Don't:** Hardcode `("COUNTY", "CITY")` as subregions or
 `("STATE", "TERRITORY", "DISTRICT")` as primary tiers in live query or UI paths,

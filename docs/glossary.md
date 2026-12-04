@@ -14,7 +14,7 @@ A reference for the terminology used in APMC data, interface, and supporting doc
 
 **Backstamp.** A Marking applied to the reverse of a Cover.
 
-**Citation.** A link between a Reference Work and a Cover or Marking, with a detail field carrying page number, section, or URL.
+**Citation.** A link between a Reference Work and a Cover or Marking, with optional catalog number and detail fields carrying the entry number, page number, section, or URL.
 
 **Collection.** The curatorial grouping for a Region. In the APMC, Collections are organized as Regions: every Region has its Collection, and submitting a Marking or Cover for a Region submits it into that Collection.
 

@@ -39,10 +39,17 @@ const BPMC_SITE: SiteInfo = {
   aboutSummary: "British postal markings database.",
   homeSubtitle: "Explore historical British postal markings across county catalogs.",
   searchSubtitle: "Search and filter historical British postal markings and covers.",
-  primaryRegionTiers: ["COUNTY", "COUNTRY", "OTHER"],
-  subregionTiers: ["CITY"],
+  primaryRegionTiers: ["COUNTY", "CITY", "COUNTRY", "OTHER"],
+  subregionTiers: [],
   regionLabel: "County",
   editorLabel: "County Editor",
+  rateUnit: {
+    name: "pence",
+    singular: "penny",
+    symbol: "d",
+    position: "suffix",
+    space: false,
+  },
   orgSealUrl: null,
   heroImageUrl: null,
 };
@@ -72,18 +79,27 @@ describe("BPMC config-driven Region tiers and labels (T126)", () => {
     expect(hasSubregionCounty(BPMC_SITE)).toBe(false);
   });
 
-  it("treats COUNTY as primary in marking region display without duplicating a secondary County row", () => {
+  it("treats COUNTY and CITY as primary in marking region display without duplicating a secondary County row", () => {
     const kentRecord = {
       state: "Kent",
       regions: [
         { id: 10, name: "Kent", abbrev: "KEN", regionTier: "COUNTY" },
-        { id: 11, name: "Canterbury City", abbrev: "CTB", regionTier: "CITY" },
+      ],
+    };
+    const birminghamRecord = {
+      state: "Birmingham",
+      regions: [
+        { id: 12, name: "Birmingham", abbrev: "BM", regionTier: "CITY" },
       ],
     };
     expect(primaryRegions(kentRecord, BPMC_SITE.subregionTiers).map((r) => r.name)).toEqual([
       "Kent",
     ]);
+    expect(primaryRegions(birminghamRecord, BPMC_SITE.subregionTiers).map((r) => r.name)).toEqual([
+      "Birmingham",
+    ]);
     expect(regionsDisplay(kentRecord, BPMC_SITE.subregionTiers)).toBe("Kent");
+    expect(regionsDisplay(birminghamRecord, BPMC_SITE.subregionTiers)).toBe("Birmingham");
     expect(countyDisplay(kentRecord, BPMC_SITE.subregionTiers)).toBe("");
 
     const rows = buildMarkingFields(

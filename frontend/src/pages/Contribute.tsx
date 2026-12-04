@@ -83,7 +83,7 @@ import {
   SHAPE_HELP,
   COLOR_HELP,
   DESCRIPTION_HELP,
-  RATE_VALUE_HELP,
+  rateValueHelp,
   CATALOG_CODE_HELP,
   DIMENSIONS_HELP,
   REFERENCE_WORKS_HELP,
@@ -94,7 +94,11 @@ import { LocalCropImageDialog } from "@/components/LocalCropImageDialog";
 import { LocalRotateImageDialog } from "@/components/LocalRotateImageDialog";
 import { LowResolutionImageWarning } from "@/components/LowResolutionImageWarning";
 import { looksLikeWrongKind, measureImageFile } from "@/lib/imageShape";
-import { formatRateNumber } from "@/lib/rateDisplay";
+import {
+  formatRateNumber,
+  rateValueLabel,
+  rateValueValidationError,
+} from "@/lib/rateDisplay";
 import { PartialDateFields } from "@/components/PartialDateFields";
 import { isBelowPreferredImageDpi, measureImageDpi } from "@/lib/imageResolution";
 import { useToast } from "@/hooks/use-toast";
@@ -300,6 +304,7 @@ function scrollToFirstError(errors: Record<string, string | undefined>) {
 }
 
 type ReferenceDetailFieldErrors = {
+  catalogNumber?: string;
   pageNumber?: string;
   citationUrl?: string;
 };
@@ -311,7 +316,11 @@ function scrollToFirstReferenceDetailError(
   for (const work of selectedReferenceWorks) {
     const rowErrors = errors[work.id];
     if (!rowErrors) continue;
-    const id = rowErrors.pageNumber ? `reference-page-${work.id}` : `reference-url-${work.id}`;
+    const id = rowErrors.catalogNumber
+      ? `reference-catalog-number-${work.id}`
+      : rowErrors.pageNumber
+        ? `reference-page-${work.id}`
+        : `reference-url-${work.id}`;
     if (scrollAndFocusElement(document.getElementById(id))) return;
   }
 }
@@ -1208,7 +1217,10 @@ const Contribute = () => {
       const id = Number(citation.reference_work);
       if (!Number.isInteger(id) || id <= 0) throw new Error("Invalid Citation Reference Work");
       referenceIds.push(id);
-      referenceDetails[id] = parseCitationDetail(String(citation.citation_detail ?? ""));
+      referenceDetails[id] = parseCitationDetail(
+        String(citation.citation_detail ?? ""),
+        String(citation.catalog_number ?? ""),
+      );
     }
     setPendingReferenceWorkIds(referenceIds);
     setSelectedReferenceWorks([]);
@@ -1852,7 +1864,7 @@ const Contribute = () => {
       if (isRatemark && !rateValue.trim()) {
         errors.rateValue = "Rate Value is required for Ratemarks";
       } else if (showRateValueField && rateValueToSend && !/^\d+(?:\.\d{1,2})?$/.test(rateValueToSend)) {
-        errors.rateValue = "Rate Value must be cents, like 3 or 3.5";
+        errors.rateValue = rateValueValidationError(brand.rateUnit);
       }
 
       // At least one image must accompany every new entry. A marking edit
@@ -1911,10 +1923,18 @@ const Contribute = () => {
     for (const work of selectedReferenceWorks) {
       const detail = referenceDetailsById[work.id];
       if (!detail) continue;
+      const catalogNum = (detail.catalogNumber ?? "").trim();
       const page = detail.pageNumber.trim();
       const citationUrl = detail.citationUrl.trim();
       const rowErrors: ReferenceDetailFieldErrors = {};
 
+      if (catalogNum) {
+        if (catalogNum.length > 100) {
+          rowErrors.catalogNumber = "Catalog number must be 100 characters or fewer";
+        } else if (!PAGE_NUMBER_RE.test(catalogNum)) {
+          rowErrors.catalogNumber = "Catalog number has invalid characters";
+        }
+      }
       if (page) {
         if (page.length > 120) {
           rowErrors.pageNumber = "Page number must be 120 characters or fewer";
@@ -1937,7 +1957,7 @@ const Contribute = () => {
         }
       }
 
-      if (rowErrors.pageNumber || rowErrors.citationUrl) {
+      if (rowErrors.catalogNumber || rowErrors.pageNumber || rowErrors.citationUrl) {
         referenceDetailErrors[work.id] = rowErrors;
       }
     }
@@ -1995,6 +2015,7 @@ const Contribute = () => {
       const detail = referenceDetailsById[work.id];
       return {
         reference_work_id: work.id,
+        ...(detail?.catalogNumber?.trim() ? { catalog_number: detail.catalogNumber.trim() } : {}),
         page_number: detail?.pageNumber?.trim() || undefined,
         url: detail?.citationUrl?.trim() || undefined,
       };
@@ -3402,9 +3423,9 @@ const Contribute = () => {
                     {showRateValueField && <div className="space-y-2">
                       <div className="flex items-center gap-1">
                         <Label htmlFor="rate-value">
-                          Rate Value (cents) <span className="text-destructive" aria-hidden="true">*</span>
+                          {rateValueLabel(brand.rateUnit)} <span className="text-destructive" aria-hidden="true">*</span>
                         </Label>
-                        <FieldHelp label="Rate Value">{RATE_VALUE_HELP}</FieldHelp>
+                        <FieldHelp label="Rate Value">{rateValueHelp(brand.rateUnit)}</FieldHelp>
                       </div>
                       <Input
                         id="rate-value"
@@ -3642,7 +3663,40 @@ const Contribute = () => {
                                   Remove
                                 </Button>
                               </div>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <div className="space-y-1">
+                                  <Label htmlFor={`reference-catalog-number-${work.id}`} className="text-xs">
+                                    Catalog number
+                                  </Label>
+                                  <Input
+                                    id={`reference-catalog-number-${work.id}`}
+                                    placeholder="e.g. AB35, RU 1"
+                                    value={referenceDetailsById[work.id]?.catalogNumber ?? ""}
+                                    className={referenceDetailErrorsById[work.id]?.catalogNumber ? "border-destructive" : ""}
+                                    onChange={(e) => {
+                                      setReferenceDetailsById((prev) => ({
+                                        ...prev,
+                                        [work.id]: {
+                                          catalogNumber: e.target.value,
+                                          pageNumber: prev[work.id]?.pageNumber ?? "",
+                                          citationUrl: prev[work.id]?.citationUrl ?? "",
+                                        },
+                                      }));
+                                      setReferenceDetailErrorsById((prev) => ({
+                                        ...prev,
+                                        [work.id]: {
+                                          ...prev[work.id],
+                                          catalogNumber: undefined,
+                                        },
+                                      }));
+                                    }}
+                                  />
+                                  {referenceDetailErrorsById[work.id]?.catalogNumber && (
+                                    <p className="text-xs text-destructive">
+                                      {referenceDetailErrorsById[work.id]?.catalogNumber}
+                                    </p>
+                                  )}
+                                </div>
                                 <div className="space-y-1">
                                   <Label htmlFor={`reference-page-${work.id}`} className="text-xs">
                                     Page number
@@ -3657,6 +3711,7 @@ const Contribute = () => {
                                         setReferenceDetailsById((prev) => ({
                                           ...prev,
                                           [work.id]: {
+                                            catalogNumber: prev[work.id]?.catalogNumber ?? "",
                                             pageNumber: e.target.value,
                                             citationUrl: prev[work.id]?.citationUrl ?? "",
                                           },
@@ -3692,6 +3747,7 @@ const Contribute = () => {
                                         setReferenceDetailsById((prev) => ({
                                           ...prev,
                                           [work.id]: {
+                                            catalogNumber: prev[work.id]?.catalogNumber ?? "",
                                             pageNumber: prev[work.id]?.pageNumber ?? "",
                                             citationUrl: e.target.value,
                                           },

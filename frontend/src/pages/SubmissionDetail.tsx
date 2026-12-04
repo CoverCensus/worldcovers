@@ -27,6 +27,8 @@ import { useToast } from "@/hooks/use-toast";
 import { dashboardHref, dashboardHrefForTab } from "@/lib/dashboardParams";
 import { readReturnTo, returnToLabel } from "@/lib/returnTo";
 import { useAuth } from "@/hooks/useAuth";
+import { useSiteInfo } from "@/hooks/useSiteInfo";
+import { resolveSiteBrand } from "@/services/site";
 import { normalizeImageUrl } from "@/services/markings";
 import { Carousel, CarouselContent, CarouselItem, CarouselNext, CarouselPrevious, type CarouselApi } from "@/components/ui/carousel";
 import { getLetterings, type LetteringOption } from "@/services/letterings";
@@ -103,6 +105,7 @@ const SubmissionDetail = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const user = useAuth();
+  const brand = resolveSiteBrand(useSiteInfo());
   const { toast } = useToast();
   const { id } = useParams();
   const [submission, setSubmission] = useState<Submission | null>(null);
@@ -512,7 +515,7 @@ const SubmissionDetail = () => {
     const fieldInput = submittedDataToFieldInput(
       fieldData,
       { letteringOptions, dateFormatOptions },
-      { submissionId: submission.id },
+      { submissionId: submission.id, rateUnit: brand.rateUnit },
     );
     // T70: the county name the server resolved from the Region, never the
     // client-sent text, with the sent text only as a fallback for old rows.
@@ -541,6 +544,7 @@ const SubmissionDetail = () => {
         referenceWorks,
         submission.id,
         submission.countyIntent,
+        brand.rateUnit,
       );
     } catch (err) {
       editComparisonError = err instanceof Error ? err.message : String(err);

@@ -75,7 +75,10 @@ export const Navigation = () => {
   };
 
   return (
-    <nav className="bg-nav border-b border-border sticky top-0 z-50 shadow-archival-sm">
+    <nav
+      className="bg-nav border-b border-nav-border sticky top-0 z-50 shadow-archival-sm"
+      style={{ borderBottomWidth: "var(--nav-border-width)" }}
+    >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex justify-between items-center h-20">
           {/* Logo: sponsor seal opens the sponsor site (T99); otherwise show the W mark. */}

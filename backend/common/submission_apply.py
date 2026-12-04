@@ -1678,6 +1678,9 @@ def _sync_citations(subject_type: str, subject_id, payload: dict, actor) -> None
                 "Unknown reference work id: {}".format(rwid)
             )
         detail = detail_by_id.get(rwid, {})
+        catalog_number = str(detail.get("catalog_number") or detail.get("catalogNumber") or "").strip()
+        if len(catalog_number) > 100:
+            catalog_number = catalog_number[:100]
         page_number = str(detail.get("page_number") or "").strip()
         url = str(detail.get("url") or "").strip()
         if page_number and url:
@@ -1694,6 +1697,7 @@ def _sync_citations(subject_type: str, subject_id, payload: dict, actor) -> None
             reference_work=rw,
             subject_type=subject_type,
             subject_id=subject_id,
+            catalog_number=catalog_number,
             citation_detail=citation_detail,
             created_by=actor,
             modified_by=actor,

@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { parseCitationDetail } from "@/lib/submissionCitations";
 
 export type EntryCitationItem = {
   id: number;
+  catalogNumber?: string;
   citationDetail: string;
   referenceWork: {
     code: string | null;
@@ -58,26 +60,19 @@ export function EntryCitationsCard({
             const code = (rw?.code ?? "").trim();
             const title = citationTitle(citation);
             const byline = citationByline(rw);
-            const detail = citation.citationDetail.trim();
-            const detailIsUrl = /^https?:\/\//i.test(detail);
-            const rwUrl = (rw?.url ?? "").trim();
+            const catalogNumber = (citation.catalogNumber ?? "").trim();
+            const parsedDetail = parseCitationDetail(citation.citationDetail.trim());
+            const pageNumber = parsedDetail.pageNumber;
+            const linkUrl = parsedDetail.citationUrl || (rw?.url ?? "").trim();
             const rows: { label: string; value: ReactNode }[] = [];
-            if (detail) {
+            if (catalogNumber) {
               rows.push({
-                label: "Page",
-                value: detailIsUrl ? (
-                  <a
-                    href={detail}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="underline text-primary break-all"
-                  >
-                    {detail}
-                  </a>
-                ) : (
-                  detail
-                ),
+                label: "Catalog Number",
+                value: <span className="font-mono">{catalogNumber}</span>,
               });
+            }
+            if (pageNumber) {
+              rows.push({ label: "Page", value: pageNumber });
             }
             if (rw?.publisher.trim()) {
               rows.push({ label: "Publisher", value: rw.publisher.trim() });
@@ -91,17 +86,17 @@ export function EntryCitationsCard({
             if (rw?.isbn.trim()) {
               rows.push({ label: "ISBN", value: rw.isbn.trim() });
             }
-            if (rwUrl && !detailIsUrl) {
+            if (linkUrl) {
               rows.push({
                 label: "Link",
                 value: (
                   <a
-                    href={rwUrl}
+                    href={linkUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="underline text-primary break-all"
                   >
-                    {rwUrl}
+                    {linkUrl}
                   </a>
                 ),
               });

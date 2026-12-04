@@ -26,10 +26,11 @@ from common.models import (
 def attach_observations(item, obj, actor):
     stamp = {"created_by": actor, "modified_by": actor}
     subject = {"subject_type": item.kind, "subject_id": obj.pk}
-    for code, detail in source_citations(item.evidence, item.reference_work.code):
+    for code, catalog_number, detail in source_citations(item.evidence, item.reference_work.code):
         Citation.objects.get_or_create(
             reference_work=ReferenceWork.objects.get(code=code),
             **subject,
+            catalog_number=catalog_number,
             citation_detail=detail,
             defaults=stamp,
         )

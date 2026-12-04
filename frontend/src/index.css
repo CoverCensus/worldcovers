@@ -74,6 +74,8 @@ All colors MUST be HSL.
     --nav-active: var(--primary);
     --nav-mark: var(--primary);
     --nav-mark-foreground: var(--primary-foreground);
+    --nav-border: var(--border);
+    --nav-border-width: 1px;
     --footer: var(--card);
     --footer-foreground: var(--foreground);
     --footer-muted: var(--muted-foreground);
@@ -169,13 +171,15 @@ All colors MUST be HSL.
     --site-font-heading: 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif;
     --site-font-body: 'Lato', system-ui, sans-serif;
 
-    /* Solid RPSL-blue header bar with white text, like rpsl.org.uk. */
+    /* Solid RPSL-blue header bar with white text and gold divider bar below. */
     --nav: 211 61% 33%;
     --nav-foreground: 0 0% 100%;
     --nav-muted: 211 45% 88%;
     --nav-active: 0 0% 100%;
     --nav-mark: 0 0% 100%;
     --nav-mark-foreground: 211 61% 33%;
+    --nav-border: 43 60% 52%;
+    --nav-border-width: 4px;
 
     /* Near-black footer, like rpsl.org.uk. */
     --footer: 0 0% 13%;
@@ -229,6 +233,7 @@ All colors MUST be HSL.
   --color-nav-active: hsl(var(--nav-active));
   --color-nav-mark: hsl(var(--nav-mark));
   --color-nav-mark-foreground: hsl(var(--nav-mark-foreground));
+  --color-nav-border: hsl(var(--nav-border));
   --color-footer: hsl(var(--footer));
   --color-footer-foreground: hsl(var(--footer-foreground));
   --color-footer-muted: hsl(var(--footer-muted));

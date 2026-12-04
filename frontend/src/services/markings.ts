@@ -447,6 +447,8 @@ export interface MarkingCitationReferenceWork {
 /** One Citation row attached to a marking via (subject_type=MARKING, subject_id=id). */
 export interface MarkingCitation {
   id: number;
+  /** Optional catalog entry number within the reference work (e.g. AB35, RU 1). */
+  catalogNumber: string;
   /**
    * Page, section, or URL within the reference work. Backend column is
    * non-null with max_length=500; we still defensively trim/coerce.
@@ -723,6 +725,7 @@ function mapCitation(raw: unknown): MarkingCitation | null {
   if (id == null) return null;
   return {
     id,
+    catalogNumber: toStr(o.catalog_number),
     citationDetail: toStr(o.citation_detail),
     referenceWork: mapCitationReferenceWork(o.reference_work_details),
   };

@@ -1545,7 +1545,7 @@ class CitationViewSet(viewsets.ModelViewSet):
     permission_classes = [IsEditorOrAdminWrite]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = ["reference_work", "subject_type", "subject_id"]
-    search_fields = ["citation_detail", "reference_work__title"]
+    search_fields = ["catalog_number", "citation_detail", "reference_work__title"]
     ordering_fields = ["reference_work", "subject_type", "subject_id", "created_date"]
     ordering = ["reference_work", "subject_type", "subject_id"]
 

@@ -22,6 +22,16 @@ import {
 
 export type SiteRole = "production" | "staging";
 
+export type RateUnitPosition = "prefix" | "suffix";
+
+export interface RateUnit {
+  name: string;
+  singular: string;
+  symbol: string;
+  position: RateUnitPosition;
+  space: boolean;
+}
+
 export interface SiteBrand {
   siteCode: string;
   appName: string;
@@ -39,6 +49,7 @@ export interface SiteBrand {
   subregionTiers: string[];
   regionLabel: string;
   editorLabel: string;
+  rateUnit: RateUnit;
   orgSealUrl: string | null;
   heroImageUrl: string | null;
 }
@@ -73,6 +84,7 @@ export interface SiteApiResponse {
   subregion_tiers?: unknown;
   region_label?: unknown;
   editor_label?: unknown;
+  rate_unit?: unknown;
   org_seal_url?: unknown;
   hero_image_url?: unknown;
 }
@@ -97,6 +109,13 @@ export const DEFAULT_SITE_BRAND: SiteBrand = {
   subregionTiers: ["COUNTY", "CITY"],
   regionLabel: "State",
   editorLabel: "State Editor",
+  rateUnit: {
+    name: "cents",
+    singular: "cent",
+    symbol: "\u00a2",
+    position: "suffix",
+    space: false,
+  },
   orgSealUrl: sealImage,
   heroImageUrl: heroImage,
 };
@@ -132,6 +151,20 @@ function stringList(v: unknown, fallback: string[]): string[] {
   if (!Array.isArray(v)) return fallback;
   const items = v.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
   return items;
+}
+
+function parseRateUnit(v: unknown, fallback: RateUnit): RateUnit {
+  if (!v || typeof v !== "object") return fallback;
+  const raw = v as Record<string, unknown>;
+  const name = text(raw.name);
+  const singular = text(raw.singular);
+  const symbol = text(raw.symbol);
+  const position = raw.position === "prefix" || raw.position === "suffix" ? raw.position : null;
+  const space = typeof raw.space === "boolean" ? raw.space : null;
+  if (!name || !singular || !symbol || position === null || space === null) {
+    return fallback;
+  }
+  return { name, singular, symbol, position, space };
 }
 
 function hostOf(url: string | null): string | null {
@@ -187,6 +220,7 @@ export function mapSiteInfo(raw: SiteApiResponse): SiteInfo {
     subregionTiers: stringList(raw.subregion_tiers, DEFAULT_SITE_BRAND.subregionTiers),
     regionLabel: nonEmptyOr(raw.region_label, DEFAULT_SITE_BRAND.regionLabel),
     editorLabel: nonEmptyOr(raw.editor_label, DEFAULT_SITE_BRAND.editorLabel),
+    rateUnit: parseRateUnit(raw.rate_unit, DEFAULT_SITE_BRAND.rateUnit),
     orgSealUrl: hasSealKey ? safeAssetUrl(raw.org_seal_url) : DEFAULT_SITE_BRAND.orgSealUrl,
     heroImageUrl: hasHeroKey ? safeAssetUrl(raw.hero_image_url) : DEFAULT_SITE_BRAND.heroImageUrl,
   };
@@ -211,6 +245,7 @@ export function resolveSiteBrand(site: Partial<SiteInfo> | null | undefined): Si
     subregionTiers: site.subregionTiers ?? DEFAULT_SITE_BRAND.subregionTiers,
     regionLabel: site.regionLabel ?? DEFAULT_SITE_BRAND.regionLabel,
     editorLabel: site.editorLabel ?? DEFAULT_SITE_BRAND.editorLabel,
+    rateUnit: site.rateUnit ?? DEFAULT_SITE_BRAND.rateUnit,
     orgSealUrl: site.orgSealUrl !== undefined ? site.orgSealUrl : DEFAULT_SITE_BRAND.orgSealUrl,
     heroImageUrl:
       site.heroImageUrl !== undefined ? site.heroImageUrl : DEFAULT_SITE_BRAND.heroImageUrl,

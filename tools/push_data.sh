@@ -1,35 +1,51 @@
 #!/usr/bin/env bash
 # Push local tools/wip/ and backend/media/ to the selected host.
 #
-# Files land on the server owned wocod:wocod (via `sudo rsync` + --chown) so
-# the app runtime can read them without a manual chown dance. With --import,
-# also triggers /srv/woco/tools/refresh_data.sh as the wocod user.
+# Files land on the server owned <remote-user>:<remote-user> (via `sudo rsync`
+# + --chown) so the app runtime can read them without a manual chown dance.
+# With --import, also triggers <root>/tools/refresh_data.sh as <remote-user>.
 #
-# No username is baked into this script. Set WOCO_DEPLOY_USER in the repo-root
-# .env (gitignored; see .env.example), or export WOCO_HOST=user@host to
-# override the full target. Files on the server are always owned by wocod
-# regardless of who pushes.
+# Target selection (env vars; instance names: docs/devel/DEPLOY.md, Hosts):
+#   WOCO_HOST         SSH target, user@host. Default: ${WOCO_DEPLOY_USER}@hellowoco.app
+#   WOCO_REMOTE_USER  app runtime user on the server. Default: wocod
+#   WOCO_REMOTE_ROOT  app checkout on the server.     Default: /srv/woco
+# The defaults are the production layout. Each staging instance needs all
+# three set together (APMC: apmc + /srv/apmc, BPMC: bpmc + /srv/bpmc).
+#
+# No SSH username is baked into this script. Set WOCO_DEPLOY_USER in the
+# repo-root .env (gitignored; see .env.example), or export WOCO_HOST=user@host
+# to override the full target. Files on the server are always owned by
+# <remote-user> regardless of who pushes.
 #
 # With --import, existing catalog records are kept. The regular importer
-# skips existing natural keys. Use WOCO_HOST=woco.dev to target staging.
+# skips existing natural keys.
 #
 # Prereq on the server: your SSH user needs passwordless sudo for exactly the
-# two commands below. Use a scoped drop-in (replace <user> with your SSH user)
-# rather than blanket NOPASSWD -- blanket sudo makes the SSH key root-equivalent:
+# two commands below, per instance. Use a scoped drop-in (replace <user> with
+# your SSH user) rather than blanket NOPASSWD -- blanket sudo makes the SSH
+# key root-equivalent:
 #   # /etc/sudoers.d/<user>-rsync
 #   <user> ALL=(root) NOPASSWD: /usr/bin/rsync
-#   <user> ALL=(wocod) NOPASSWD: /srv/woco/tools/refresh_data.sh
+#   <user> ALL=(<remote-user>) NOPASSWD: <root>/tools/refresh_data.sh
+# For example:
+#   <user> ALL=(wocod) NOPASSWD: /srv/woco/tools/refresh_data.sh   # hellowoco.app
+#   <user> ALL=(apmc) NOPASSWD: /srv/apmc/tools/refresh_data.sh    # woco.dev
+#   <user> ALL=(bpmc) NOPASSWD: /srv/bpmc/tools/refresh_data.sh    # uk.woco.dev
 #
-# Usage:
-#   ./tools/push_data.sh              # push only
-#   WOCO_HOST=woco.dev ./tools/push_data.sh --state VA
-#                                     # push only the VA bundle and media
+# Usage (cwd: anywhere; the script cd's to the repo root; exit code 0 on success):
+#   ./tools/push_data.sh              # push only, production
 #   ./tools/push_data.sh --import --state VA
 #                                     # push, then import tools/wip/out/v1_va as wocod
 #   ./tools/push_data.sh --import --bundle-dir tools/wip/out/v1_va
 #                                     # push, then import an explicit bundle as wocod
 #   ./tools/push_data.sh --dry-run    # show what rsync would do
 #                                     # (refuses --import: the import is never a dry run)
+#   WOCO_HOST=me@woco.dev WOCO_REMOTE_USER=apmc WOCO_REMOTE_ROOT=/srv/apmc \
+#     ./tools/push_data.sh --state VA
+#                                     # APMC staging: push only the VA bundle and media
+#   WOCO_HOST=me@uk.woco.dev WOCO_REMOTE_USER=bpmc WOCO_REMOTE_ROOT=/srv/bpmc \
+#     ./tools/push_data.sh --state VA
+#                                     # BPMC staging: push only the VA bundle and media
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -60,7 +76,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     -h|--help)
-      sed -n '2,33p' "$0"; exit 0 ;;
+      sed -n '2,49p' "$0"; exit 0 ;;
     *) echo "Unknown flag: $1" >&2; exit 2 ;;
   esac
   shift
@@ -128,6 +144,15 @@ if [[ -z "${WOCO_HOST:-}" ]]; then
 fi
 HOST="$WOCO_HOST"
 REMOTE_ROOT="${WOCO_REMOTE_ROOT:-/srv/woco}"
+# Runtime user that owns the pushed files and runs refresh_data.sh. Must match
+# the instance at REMOTE_ROOT (see the header); the default is production.
+REMOTE_USER="${WOCO_REMOTE_USER:-wocod}"
+# It is interpolated into the remote sudo command, so accept only a plain
+# POSIX user name.
+if [[ ! "$REMOTE_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
+  echo "push_data.sh: WOCO_REMOTE_USER is not a valid user name: $REMOTE_USER" >&2
+  exit 2
+fi
 
 # -a           preserve timestamps/symlinks
 # --delete     mirror source (removes server-side files missing locally)
@@ -141,7 +166,7 @@ REMOTE_ROOT="${WOCO_REMOTE_ROOT:-/srv/woco}"
 # survive a re-push.
 RSYNC_FLAGS_COMMON=(
   -a --info=progress2
-  --chown=wocod:wocod
+  --chown="${REMOTE_USER}:${REMOTE_USER}"
   --chmod=Du=rwx,Dgo=rx,Fu=rw,Fgo=r
   --rsync-path="sudo -n rsync"
   --exclude='.DS_Store'
@@ -188,8 +213,8 @@ else
 fi
 
 if [[ $DO_IMPORT -eq 1 ]]; then
-  echo "==> running refresh_data.sh as wocod on ${HOST} for ${IMPORT_BUNDLE}"
-  ssh -t "$HOST" "sudo -u wocod ${REMOTE_ROOT}/tools/refresh_data.sh ${IMPORT_BUNDLE}"
+  echo "==> running refresh_data.sh as ${REMOTE_USER} on ${HOST} for ${IMPORT_BUNDLE}"
+  ssh -t "$HOST" "sudo -u ${REMOTE_USER} ${REMOTE_ROOT}/tools/refresh_data.sh ${IMPORT_BUNDLE}"
 fi
 
 echo "Done."

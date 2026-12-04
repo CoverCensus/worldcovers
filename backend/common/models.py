@@ -794,7 +794,7 @@ class Region(TimestampedModel):
 
     model.md domain type: Region
     """
-    REGION_TIER_CHOICES = [('COUNTRY', 'Country'), ('TERRITORY', 'Territory'), ('STATE', 'State'), ('PROVINCE', 'Province'), ('COUNTY', 'County'), ('CITY', 'City'), ('DISTRICT', 'District'), ('OTHER', 'Other')]
+    REGION_TIER_CHOICES = [('COUNTRY', 'Country'), ('TERRITORY', 'Territory'), ('STATE', 'State'), ('PROVINCE', 'Province'), ('COUNTY', 'County'), ('CITY', 'City'), ('DISTRICT', 'District'), ('ISLES', 'Isles'), ('OTHER', 'Other')]
     # Default tiers when WOCO_SITE_CONFIG is absent; live queries read the
     # active site pack through configured_primary_tiers() and
     # configured_subregion_tiers() (Trello T126).
@@ -1643,7 +1643,18 @@ class Citation(TimestampedModel):
     reference_work = models.ForeignKey(ReferenceWork, on_delete=models.PROTECT, related_name='citations')
     subject_type = models.CharField(max_length=20, choices=SUBJECT_TYPE_CHOICES)
     subject_id = models.PositiveIntegerField(help_text='PK of the referenced Cover or Marking')
-    citation_detail = models.CharField(max_length=500, help_text='Page, section, or URL within the reference work')
+    catalog_number = models.CharField(
+        max_length=100,
+        blank=True,
+        default='',
+        help_text='Catalog entry number within the reference work (e.g. AB35, RU 1)',
+    )
+    citation_detail = models.CharField(
+        max_length=500,
+        blank=True,
+        default='',
+        help_text='Page, section, or URL within the reference work',
+    )
 
     class Meta:
         verbose_name = 'Citation'
@@ -1655,7 +1666,7 @@ class Citation(TimestampedModel):
                 name='citation_subject_type_valid',
             ),
             models.UniqueConstraint(
-                fields=['reference_work', 'subject_type', 'subject_id', 'citation_detail'],
+                fields=['reference_work', 'subject_type', 'subject_id', 'catalog_number', 'citation_detail'],
                 name='citation_reference_subject_detail_unique',
             ),
         ]
