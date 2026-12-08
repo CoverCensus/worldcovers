@@ -83,6 +83,14 @@ describe("PostOfficeDetail", () => {
     expect(screen.queryByRole("button", { name: /^Edit / })).not.toBeInTheDocument();
   });
 
+  // Trello T138: the town name alone also matched New Richmond and other states' Richmonds.
+  it("links to the catalog by this office's id, not by its name", async () => {
+    mockUser = null;
+    renderPage();
+    const link = await screen.findByRole("link", { name: "Markings from this town" });
+    expect(link).toHaveAttribute("href", "/search?post_office=7");
+  });
+
   it("lets an editor add an event and correct an imported row", async () => {
     mockUser = { id: 5, role: "editor" };
     const user = userEvent.setup();

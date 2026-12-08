@@ -20,6 +20,7 @@ import { useAuth } from "@/hooks/useAuth";
 import apiClient from "@/lib/api";
 import { isEditorUser } from "@/lib/editorRole";
 import { PageTitle } from "@/components/PageTitle";
+import { postOfficeLabelFrom, postOfficeLabelKey } from "@/services/postOffices";
 import {
   PostmasterTenure,
   getTenuresForPostOffice,
@@ -76,6 +77,9 @@ const PostOfficeDetail = () => {
         };
         if (cancelled) return;
         setOffice(detail);
+        // The catalog labels its post office filter from this same record; hand it over
+        // so "Markings from this town" opens with the name already on the chip.
+        queryClient.setQueryData(postOfficeLabelKey(postOfficeId), postOfficeLabelFrom(raw));
       } catch {
         if (!cancelled) setError("That post office could not be loaded.");
       } finally {
@@ -87,7 +91,7 @@ const PostOfficeDetail = () => {
     return () => {
       cancelled = true;
     };
-  }, [postOfficeId, validId]);
+  }, [postOfficeId, validId, queryClient]);
 
   const tenuresQuery = useQuery({
     queryKey: tenuresKey(postOfficeId),
@@ -165,7 +169,7 @@ const PostOfficeDetail = () => {
                   <p>
                     <Link
                       className="underline"
-                      to={`/search?town=${encodeURIComponent(office.name)}`}
+                      to={`/search?post_office=${office.id}`}
                     >
                       Markings from this town
                     </Link>

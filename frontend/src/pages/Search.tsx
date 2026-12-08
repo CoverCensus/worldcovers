@@ -20,6 +20,7 @@ import {
   type MarkingTypeValue,
 } from "@/services/markings";
 import { getReferenceWorkOptions } from "@/services/referenceWorks";
+import { getPostOfficeLabel, parsePostOfficeId, postOfficeLabelKey } from "@/services/postOffices";
 import { buildCatalogSearchRow } from "@/lib/catalogRecordDisplay";
 import { CatalogRecordFields } from "@/components/CatalogRecordFields";
 import { AdminEditLink } from "@/components/AdminEditLink";
@@ -39,6 +40,8 @@ import { rememberCatalogQuery, rememberCatalogRow, takeCatalogRow } from "@/lib/
 
 // How long typing may pause before the catalog searches on its own. Enter skips the wait.
 const DEBOUNCE_MS = 800;
+/** An office's name and state change rarely; one lookup serves a browsing session's worth of paging. */
+const POST_OFFICE_LABEL_STALE_MS = 5 * 60 * 1000;
 
 const FILTER_PANEL_ID = "catalog-filters";
 // While a new search runs the rows on screen are the old ones. Only their pictures are dimmed:
@@ -366,6 +369,9 @@ const Search = () => {
   const [keywordSearch, setKeywordSearch] = useState(() => getSearchParam(searchParams, "q", ""));
   const [stateFilter, setStateFilter] = useState(() => getSearchParam(searchParams, "state", "all"));
   const [townFilter, setTownFilter] = useState(() => getSearchParam(searchParams, "town", ""));
+  // One exact post office, set only by a link (the post office page) and removed by its chip.
+  // Unlike Town, which matches part of a name, this lists that office and no other (Trello T138).
+  const [postOfficeId, setPostOfficeId] = useState(() => parsePostOfficeId(searchParams.get("post_office")));
   const [referenceWorkFilter, setReferenceWorkFilter] = useState(() =>
     getSearchParam(searchParams, "referenceWork", "all"),
   );
@@ -457,6 +463,7 @@ const Search = () => {
   const prevColorFilterRef = useRef(colorFilter);
   const prevStateFilterRef = useRef(stateFilter);
   const prevTownFilterRef = useRef(debouncedTownFilter);
+  const prevPostOfficeIdRef = useRef(postOfficeId);
   const prevReferenceWorkFilterRef = useRef(referenceWorkFilter);
   const prevBeginYearRef = useRef(debouncedBeginYear.trim().length === 4 ? debouncedBeginYear.trim() : "");
   const prevEndYearRef = useRef(debouncedEndYear.trim().length === 4 ? debouncedEndYear.trim() : "");
@@ -520,6 +527,7 @@ const Search = () => {
     const colorFilterJustChanged = prevColorFilterRef.current !== colorFilter;
     const stateFilterJustChanged = prevStateFilterRef.current !== stateFilter;
     const townFilterJustChanged = prevTownFilterRef.current !== debouncedTownFilter;
+    const postOfficeJustChanged = prevPostOfficeIdRef.current !== postOfficeId;
     const referenceWorkFilterJustChanged = prevReferenceWorkFilterRef.current !== referenceWorkFilter;
     const beginYearJustChanged = prevBeginYearRef.current !== currentNormalizedBegin;
     const endYearJustChanged = prevEndYearRef.current !== currentNormalizedEnd;
@@ -542,6 +550,7 @@ const Search = () => {
     if (colorFilterJustChanged) prevColorFilterRef.current = colorFilter;
     if (stateFilterJustChanged) prevStateFilterRef.current = stateFilter;
     if (townFilterJustChanged) prevTownFilterRef.current = debouncedTownFilter;
+    if (postOfficeJustChanged) prevPostOfficeIdRef.current = postOfficeId;
     if (referenceWorkFilterJustChanged) prevReferenceWorkFilterRef.current = referenceWorkFilter;
     if (beginYearJustChanged) prevBeginYearRef.current = currentNormalizedBegin;
     if (endYearJustChanged) prevEndYearRef.current = currentNormalizedEnd;
@@ -562,6 +571,7 @@ const Search = () => {
       colorFilterJustChanged ||
       stateFilterJustChanged ||
       townFilterJustChanged ||
+      postOfficeJustChanged ||
       referenceWorkFilterJustChanged ||
       beginYearJustChanged ||
       endYearJustChanged ||
@@ -578,7 +588,7 @@ const Search = () => {
     if (anyFilterChanged) {
       setCurrentPage(1);
     }
-  }, [debouncedKeywordSearch, shapeFilter, stateFilter, debouncedTownFilter, referenceWorkFilter, debouncedBeginYear, debouncedEndYear, debouncedHeightFilter, debouncedWidthFilter, imagesOnly, coversOnly, institutionalOnly, colorFilter, manuscriptFilter, reviewedFilter, typeFilter, submissionQueueSort, catalogSortKey]);
+  }, [debouncedKeywordSearch, shapeFilter, stateFilter, debouncedTownFilter, postOfficeId, referenceWorkFilter, debouncedBeginYear, debouncedEndYear, debouncedHeightFilter, debouncedWidthFilter, imagesOnly, coversOnly, institutionalOnly, colorFilter, manuscriptFilter, reviewedFilter, typeFilter, submissionQueueSort, catalogSortKey]);
 
   // Treat years as active filters only when they are valid and 4 digits.
   const normalizedBeginYear = useMemo(() => {
@@ -641,6 +651,7 @@ const Search = () => {
       color: colorFilter !== "all" ? colorFilter : undefined,
       state: stateFilter !== "all" ? stateFilter : undefined,
       town: debouncedTownFilter.trim() || undefined,
+      postOfficeId: postOfficeId ?? undefined,
       referenceWorkCode: referenceWorkFilter !== "all" ? referenceWorkFilter : undefined,
       beginYear: normalizedBeginYear || undefined,
       endYear: normalizedEndYear || undefined,
@@ -660,6 +671,7 @@ const Search = () => {
       colorFilter,
       stateFilter,
       debouncedTownFilter,
+      postOfficeId,
       referenceWorkFilter,
       normalizedBeginYear,
       normalizedEndYear,
@@ -689,6 +701,7 @@ const Search = () => {
       shapeFilter,
       stateFilter,
       debouncedTownFilter,
+      postOfficeId,
       referenceWorkFilter,
       normalizedBeginYear,
       normalizedEndYear,
@@ -753,6 +766,7 @@ const Search = () => {
     if (debouncedKeywordSearch.trim()) params.set("q", debouncedKeywordSearch.trim());
     if (stateFilter !== "all") params.set("state", stateFilter);
     if (debouncedTownFilter.trim()) params.set("town", debouncedTownFilter.trim());
+    if (postOfficeId != null) params.set("post_office", String(postOfficeId));
     if (referenceWorkFilter !== "all") params.set("referenceWork", referenceWorkFilter);
     // Only persist valid years (normalized values) to the URL
     if (normalizedBeginYear) params.set("from", normalizedBeginYear);
@@ -775,7 +789,7 @@ const Search = () => {
     if (viewMode !== "list") params.set("view", viewMode);
     if (currentPage > 1) params.set("page", String(currentPage));
     return params.toString();
-  }, [viewMode, currentPage, debouncedKeywordSearch, stateFilter, debouncedTownFilter, referenceWorkFilter, normalizedBeginYear, normalizedEndYear, normalizedHeight, normalizedWidth, shapeFilter, typeFilter, colorFilter, manuscriptFilter, imagesOnly, coversOnly, institutionalOnly, reviewedFilter, submissionQueueSort, catalogSort, catalogSortKey, itemsPerPage]);
+  }, [viewMode, currentPage, debouncedKeywordSearch, stateFilter, debouncedTownFilter, postOfficeId, referenceWorkFilter, normalizedBeginYear, normalizedEndYear, normalizedHeight, normalizedWidth, shapeFilter, typeFilter, colorFilter, manuscriptFilter, imagesOnly, coversOnly, institutionalOnly, reviewedFilter, submissionQueueSort, catalogSort, catalogSortKey, itemsPerPage]);
 
   // Persist filters to URL so they survive navigation (Back from detail page)
   useEffect(() => {
@@ -871,6 +885,7 @@ const Search = () => {
     setKeywordSearch("");
     setStateFilter("all");
     setTownFilter("");
+    setPostOfficeId(null);
     setReferenceWorkFilter("all");
     setBeginYear("");
     setEndYear("");
@@ -905,6 +920,19 @@ const Search = () => {
     filtersToggleRef.current?.focus();
   };
 
+  // The post office filter arrives as an id; its chip shows the office's name and state. While
+  // that loads the chip reads "Post office" alone, and an id with no office says so, never the id.
+  const { data: postOfficeLabel } = useQuery({
+    queryKey: postOfficeLabelKey(postOfficeId ?? 0),
+    queryFn: () => getPostOfficeLabel(postOfficeId as number),
+    enabled: postOfficeId != null,
+    staleTime: POST_OFFICE_LABEL_STALE_MS,
+  });
+  const postOfficeChipValue =
+    postOfficeLabel === null
+      ? "not found"
+      : [postOfficeLabel?.name, postOfficeLabel?.region].filter(Boolean).join(", ");
+
   // The filters as they are applied to the list on screen (the debounced, validated values),
   // each with the way to take it off again.
   const activeFilterChips: ActiveFilterChip[] = [];
@@ -918,6 +946,10 @@ const Search = () => {
   }
   if (debouncedTownFilter.trim()) {
     addChip("town", "Town", debouncedTownFilter.trim(), () => { setTownFilter(""); applyTownFilter(""); });
+  }
+  if (postOfficeId != null) {
+    // Page 1 in the same update, so no request goes out for the old page of the wider list.
+    addChip("post_office", "Post office", postOfficeChipValue, () => { setPostOfficeId(null); setCurrentPage(1); });
   }
   if (referenceWorkFilter !== "all") {
     addChip("referenceWork", "Citation", optionLabel(referenceWorkOptions, referenceWorkFilter), () => setReferenceWorkFilter("all"));
