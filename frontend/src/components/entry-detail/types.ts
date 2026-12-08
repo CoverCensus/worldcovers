@@ -9,4 +9,10 @@ export type EntryGalleryImage = {
   imageId: number | null;
   /** Caption (Image.image_description); empty or absent shows none. */
   description?: string;
+  /**
+   * Stored pixel size (Image.image_width / image_height); 0 or absent when unknown. Used to
+   * reserve the picture's space before it loads (T129).
+   */
+  width?: number;
+  height?: number;
 };

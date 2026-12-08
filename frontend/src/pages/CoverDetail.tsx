@@ -114,6 +114,8 @@ function buildCoverGalleryImages(images: MarkingImage[]): EntryGalleryImage[] {
     isTracing: img.isTracing,
     imageId: img.imageId > 0 ? img.imageId : null,
     description: img.imageDescription,
+    width: img.imageWidth,
+    height: img.imageHeight,
   }));
 }
 

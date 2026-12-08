@@ -51,6 +51,17 @@ export function submissionImageMetasFromSubmittedData(
   return single && typeof single === "object" ? [single] : [];
 }
 
+/**
+ * One stored pixel dimension from a submitted image meta. Read from the same submitted_data
+ * keys submission_apply uses when it creates the real Image row, so a draft preview and the
+ * row it becomes agree. Absent or unparseable means 0, which the shape classifier reads as
+ * indeterminate (issues.md 167) and the gallery reads as "size unknown" (T129).
+ */
+export function submissionMetaDimension(v: unknown): number {
+  const n = typeof v === "number" ? v : typeof v === "string" ? Number(v) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 /** Synthetic MarkingImage rows for draft previews (negative imageId = not persisted as Image yet). */
 export function markingImagesFromSubmissionMetas(
   metas: SubmissionImage[],
@@ -63,14 +74,6 @@ export function markingImagesFromSubmissionMetas(
     const obj = meta;
     const storageFilename = obj.storage_filename ?? "";
     const originalFilename = obj.original_filename ?? "";
-    // Read dimensions from the same submitted_data keys submission_apply
-    // uses when it creates the real Image row, so a draft preview and the row
-    // it becomes agree. Absent or unparseable means 0, which the shape
-    // classifier reads as indeterminate (issues.md 167).
-    const metaDimension = (v: unknown): number => {
-      const n = typeof v === "number" ? v : typeof v === "string" ? Number(v) : NaN;
-      return Number.isFinite(n) && n > 0 ? n : 0;
-    };
     rows.push({
       imageId: -(idx + 1),
       subjectType: "COVER",
@@ -82,8 +85,8 @@ export function markingImagesFromSubmissionMetas(
       imageDescription: typeof obj.image_description === "string" ? obj.image_description : "",
       isTracing: false,
       displayOrder: idx,
-      imageWidth: metaDimension(obj.image_width),
-      imageHeight: metaDimension(obj.image_height),
+      imageWidth: submissionMetaDimension(obj.image_width),
+      imageHeight: submissionMetaDimension(obj.image_height),
     });
   });
   return rows;

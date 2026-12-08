@@ -49,6 +49,7 @@ import {
 import {
   submissionImageMetasFromSubmittedData,
   submissionMetaImageUrl,
+  submissionMetaDimension,
 } from "@/lib/submissionImages";
 // Separate line on purpose: another open PR touches the import above (merge safety).
 import { returnToLabel } from "@/lib/returnTo";
@@ -239,6 +240,8 @@ export default function CoverSubmissionDetail({ initialSubmission = null }: Cove
           originalFilename,
           isTracing: tracingFlags[index] === true,
           description: typeof obj.image_description === "string" ? obj.image_description : "",
+          width: submissionMetaDimension(obj.image_width),
+          height: submissionMetaDimension(obj.image_height),
         };
       })
       .filter((row): row is NonNullable<typeof row> => row != null);
@@ -257,6 +260,8 @@ export default function CoverSubmissionDetail({ initialSubmission = null }: Cove
       isDefault: false,
       imageId: null,
       description: img.description,
+      width: img.width,
+      height: img.height,
     }));
     // The carried tile sits where the contributor left it (workspace
     // issues.md #181), and approval will place the row at the same slot.

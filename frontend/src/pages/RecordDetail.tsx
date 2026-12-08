@@ -45,6 +45,7 @@ import { ThumbnailImageActions } from "@/components/entry-detail/ThumbnailImageA
 import { CoverFromImagePrompt } from "@/components/entry-detail/CoverFromImagePrompt";
 import { ImageFigcaption } from "@/components/entry-detail/ImageFigcaption";
 import { ImageZoomDialog, type ZoomImage } from "@/components/entry-detail/ImageZoomDialog";
+import { PictureMat } from "@/components/entry-detail/PictureMat";
 import {
   coverLikeMarkingImages,
   isLastMarkingImage,
@@ -126,6 +127,9 @@ type GalleryImage = {
   imageId: number | null;
   /** Caption (Image.image_description); empty shows none. */
   description?: string;
+  /** Stored pixel size; 0 when unknown. Reserves the picture's space before it loads (T129). */
+  width?: number;
+  height?: number;
 };
 
 const EMPTY = "-";
@@ -241,6 +245,8 @@ function buildGalleryImages(record: MarkingRecord): GalleryImage[] {
     isTracing: img.subjectType === "MARKING" && img.isTracing,
     imageId: img.imageId > 0 ? img.imageId : null,
     description: img.imageDescription,
+    width: img.imageWidth,
+    height: img.imageHeight,
   }));
 }
 
@@ -1035,20 +1041,19 @@ const RecordDetail = () => {
                           img.imageId != null &&
                           !isPlaceholder;
                         const imageFrame = (
-                          <div className="relative flex w-full min-h-[14rem] items-center justify-center rounded bg-muted p-4 overflow-hidden">
-                            {/* The mat takes the picture's height: a large scan is fitted to at most
-                                640px tall, a small tracing is shown at its own size, never blown up. */}
-                            <img
-                              src={src}
-                              alt={alt}
-                              className="h-auto max-h-[min(70vh,640px)] w-auto max-w-full object-contain"
-                            />
+                          <PictureMat
+                            src={src}
+                            alt={alt}
+                            width={img.width}
+                            height={img.height}
+                            placeholder={isPlaceholder}
+                          >
                             <div className="absolute top-2 left-2 flex flex-wrap items-center gap-1">
                               {!isPlaceholder && img.isTracing && (
                                 <Badge variant="secondary">Tracing</Badge>
                               )}
                             </div>
-                          </div>
+                          </PictureMat>
                         );
                         return (
                           <CarouselItem key={index}>

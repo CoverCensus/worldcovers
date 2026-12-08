@@ -168,7 +168,7 @@ it("captions only the gallery images that have a description", () => {
   const image = { isDefault: false, isTracing: false, imageId: null };
   const { container } = render(<TooltipProvider><EntryImageGalleryCard
     images={[
-      { ...image, imageUrl: "/media/a.png", description: "Front" },
+      { ...image, imageUrl: "/media/a.png", description: "Front", width: 800, height: 600 },
       { ...image, imageUrl: "/media/b.png", description: "" },
     ]}
     showSubjectBadge={false}
@@ -177,4 +177,6 @@ it("captions only the gallery images that have a description", () => {
     currentIndex={0}
   /></TooltipProvider>);
   expect(Array.from(container.querySelectorAll("figcaption"), (el) => el.textContent)).toEqual(["Front"]);
+  // T129: the stored size reaches the <img>, which is what reserves its space before it loads.
+  expect(container.querySelector('img[src="/media/a.png"]')?.getAttribute("width")).toBe("800");
 });

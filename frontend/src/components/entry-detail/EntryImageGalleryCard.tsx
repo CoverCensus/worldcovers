@@ -14,6 +14,7 @@ import {
 import imageNotAvailable from "@/assets/image-not-available.svg";
 import { ImageFigcaption } from "./ImageFigcaption";
 import { ImageZoomDialog, type ZoomImage } from "./ImageZoomDialog";
+import { PictureMat } from "./PictureMat";
 import type { EntryGalleryImage } from "./types";
 
 export function EntryImageGalleryCard({
@@ -80,14 +81,13 @@ export function EntryImageGalleryCard({
                 img.imageId != null &&
                 !isPlaceholder;
               const imageFrame = (
-                <div className="relative flex w-full min-h-[14rem] items-center justify-center rounded bg-muted p-4 overflow-hidden">
-                  {/* The mat takes the picture's height: a large scan is fitted to at most 640px
-                      tall, a small one is shown at its own size, never blown up. */}
-                  <img
-                    src={src}
-                    alt={alt}
-                    className="h-auto max-h-[min(70vh,640px)] w-auto max-w-full object-contain"
-                  />
+                <PictureMat
+                  src={src}
+                  alt={alt}
+                  width={img.width}
+                  height={img.height}
+                  placeholder={isPlaceholder}
+                >
                   <div className="absolute top-2 left-2 flex flex-wrap items-center gap-1">
                     {showSubjectBadge && img.subjectLabel && (
                       <Badge variant="secondary">{img.subjectLabel}</Badge>
@@ -96,7 +96,7 @@ export function EntryImageGalleryCard({
                       <Badge variant="secondary">Tracing</Badge>
                     )}
                   </div>
-                </div>
+                </PictureMat>
               );
               return (
                 <CarouselItem key={index}>

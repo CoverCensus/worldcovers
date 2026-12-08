@@ -367,11 +367,17 @@ All colors MUST be HSL.
   }
 }
 
-/* PoC: cards sit flat on the page. Resting shadows are removed; the hover: variants keep theirs,
-   so a clickable row still lifts when pointed at. Unlayered, so it wins over the utilities. */
-.shadow-archival-md,
-.shadow-archival-lg {
-  box-shadow: none;
+/* PoC: cards sit flat on the page. Only the resting shadow is cleared, by zeroing --tw-shadow.
+   The utility's own box-shadow declaration stays, because Tailwind 4 draws focus rings
+   (ring-*, focus-visible:ring-*) through that same property: `box-shadow: none` here erased the
+   ring on every control carrying these classes (T129). Kept inside the utilities layer, after
+   the generated utilities, so it beats `.shadow-archival-md` (same specificity, later) while
+   `hover:shadow-archival-*` (one pseudo-class more specific) still lifts a clickable card. */
+@layer utilities {
+  .shadow-archival-md,
+  .shadow-archival-lg {
+    --tw-shadow: 0 0 #0000;
+  }
 }
 
 /* PoC: figures set in the heading face (home page statistics) use lining numerals. */
