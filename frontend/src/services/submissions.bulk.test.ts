@@ -1,8 +1,11 @@
-import apiClient from "@/lib/api";
+import apiClient, { ensureCsrfToken } from "@/lib/api";
 import {
   BULK_REVIEW_BATCH_SIZE,
   bulkReviewSubmissions,
+  listAllMatchingSubmissionIds,
   listSubmissionIds,
+  MATCH_SET_MAX_PAGES,
+  MATCH_SET_PAGE_SIZE,
 } from "./submissions";
 
 jest.mock("@/lib/api", () => ({
@@ -16,6 +19,8 @@ const mockClient = apiClient as unknown as {
   post: jest.Mock;
 };
 
+const mockCsrf = ensureCsrfToken as jest.Mock;
+
 // Issue #101. The batch runner is what turns a 2,443-row queue into ~98
 // requests. What matters is not that it loops, but that it never loses a row:
 // every id an editor selected has to come back either succeeded or failed with
@@ -25,6 +30,7 @@ const mockClient = apiClient as unknown as {
 beforeEach(() => {
   mockClient.get.mockReset();
   mockClient.post.mockReset();
+  mockCsrf.mockReset();
 });
 
 function okResponse(ids: number[], failed: { id: number; reason: string }[] = []) {
@@ -88,14 +94,28 @@ describe("bulkReviewSubmissions", () => {
   it("reads the response key matching the action", async () => {
     mockClient.post.mockResolvedValue({ data: { rejected: [7], failed: [] } });
 
-    const result = await bulkReviewSubmissions("reject", [7]);
+    const result = await bulkReviewSubmissions("reject", [7], { reviewNotes: "dup" });
 
+    // Card T132: a bulk reject carries the editor's comment in the body.
     expect(mockClient.post).toHaveBeenCalledWith(
       "/submissions/bulk-reject/",
-      expect.objectContaining({ ids: [7] }),
+      expect.objectContaining({ ids: [7], review_notes: "dup" }),
       expect.anything(),
     );
     expect(result.succeeded).toEqual([7]);
+  });
+
+  it("asks for the CSRF cookie once before the first slice", async () => {
+    mockClient.post.mockImplementation((_url, body) =>
+      Promise.resolve(okResponse((body as { ids: number[] }).ids)),
+    );
+
+    await bulkReviewSubmissions("approve", Array.from({ length: 60 }, (_, i) => i + 1));
+
+    expect(mockCsrf).toHaveBeenCalledTimes(1);
+    expect(mockCsrf.mock.invocationCallOrder[0]).toBeLessThan(
+      mockClient.post.mock.invocationCallOrder[0],
+    );
   });
 
   it("reports progress against the full total, not the batch", async () => {
@@ -131,6 +151,30 @@ describe("bulkReviewSubmissions", () => {
 
     expect(mockClient.post).toHaveBeenCalledTimes(1);
     expect(result.succeeded).toHaveLength(25);
+    // The 35 rows never sent are named, not silently dropped.
+    expect(result.notSent).toEqual(Array.from({ length: 35 }, (_, i) => i + 26));
+    expect(result.interrupted).toEqual([]);
+  });
+
+  it("reports a slice cut off by Stop as interrupted, never as failed", async () => {
+    // Card T132. Before this, the cut-off slice came back as 25 failures with
+    // the reason "canceled", and Retry would have resent rows the server may
+    // already have approved.
+    const controller = new AbortController();
+    mockClient.post
+      .mockResolvedValueOnce(okResponse([1, 2]))
+      .mockImplementationOnce(() => {
+        controller.abort();
+        return Promise.reject(new Error("canceled"));
+      });
+    const ids = Array.from({ length: 60 }, (_, i) => i + 1);
+
+    const result = await bulkReviewSubmissions("approve", ids, { signal: controller.signal });
+
+    expect(mockClient.post).toHaveBeenCalledTimes(2);
+    expect(result.failed).toEqual([]);
+    expect(result.interrupted).toEqual(ids.slice(25, 50));
+    expect(result.notSent).toEqual(ids.slice(50));
   });
 });
 
@@ -163,5 +207,47 @@ describe("listSubmissionIds", () => {
 
     expect(result.ids).toEqual([1, 3]);
     expect(result.count).toBe(2);
+  });
+});
+
+// Card T132 follow-up: the certain way to learn the match set, used when
+// /submissions/ids/ disagrees with the list the editor is looking at.
+describe("listAllMatchingSubmissionIds", () => {
+  const page = (first: number, size: number, count: number, last = false) => ({
+    data: {
+      count,
+      next: last ? null : "http://api/submissions/?page=next",
+      results: Array.from({ length: size }, (_, i) => ({ id: first + i })),
+    },
+  });
+
+  it("pages the list endpoint with the queue filters until every id is in", async () => {
+    mockClient.get
+      .mockResolvedValueOnce(page(1, 100, 250))
+      .mockResolvedValueOnce(page(101, 100, 250))
+      .mockResolvedValueOnce(page(201, 50, 250, true));
+
+    const { ids } = await listAllMatchingSubmissionIds({ mode: "editor", state: "VA" });
+
+    expect(ids).toEqual(Array.from({ length: 250 }, (_, i) => i + 1));
+    expect(mockClient.get).toHaveBeenCalledTimes(3);
+    expect(mockClient.get.mock.calls.map((c) => c[0])).toEqual(Array(3).fill("/submissions/"));
+    expect(mockClient.get.mock.calls.map((c) => c[1].params)).toEqual(
+      [1, 2, 3].map((n) => ({
+        mode: "editor",
+        state: "VA",
+        page: n,
+        page_size: MATCH_SET_PAGE_SIZE,
+        ordering: "-created_at,id",
+      })),
+    );
+  });
+
+  it("gives up instead of paging for ever", async () => {
+    // A server that always reports more to come.
+    mockClient.get.mockImplementation(() => Promise.resolve(page(1, 1, 1_000_000)));
+
+    await expect(listAllMatchingSubmissionIds({ mode: "editor" })).rejects.toThrow(/narrow the filters/i);
+    expect(mockClient.get).toHaveBeenCalledTimes(MATCH_SET_MAX_PAGES);
   });
 });

@@ -15,6 +15,7 @@ import { readSubmittedData, SubmissionFormData, type SubmittedData, type Submiss
  * every unsafe verb so a freshly-landed user does not 403 on the first write.
  */
 import apiClient, { ensureCsrfToken } from "@/lib/api";
+import { DEFAULT_DASHBOARD_SORT, editorOrderingParam } from "@/lib/dashboardParams";
 import type { AuthUser } from "@/lib/auth";
 import { countyIntentFromApi, type CountyIntent } from "@/lib/submissionDisplay";
 import {
@@ -288,13 +289,14 @@ function buildSubmissionQuery(
 
 export async function listSubmissions(
   params?: SubmissionListParams,
+  options?: { signal?: AbortSignal },
 ): Promise<SubmissionListResult> {
   const query = buildSubmissionQuery(params);
   if (params?.page != null) query.page = params.page;
   if (params?.pageSize != null) query.page_size = params.pageSize;
   if (params?.ordering) query.ordering = params.ordering;
 
-  const res = await apiClient.get("/submissions/", { params: query });
+  const res = await apiClient.get("/submissions/", { params: query, signal: options?.signal });
   const data = res.data;
   const rawItems: SubmissionApiItem[] = Array.isArray(data)
     ? (data as SubmissionApiItem[])
@@ -425,15 +427,56 @@ export interface DecideResult {
  */
 export async function listSubmissionIds(
   params?: SubmissionListParams,
+  options?: { signal?: AbortSignal },
 ): Promise<{ ids: number[]; count: number }> {
   const res = await apiClient.get("/submissions/ids/", {
     params: buildSubmissionQuery(params),
+    signal: options?.signal,
   });
   const data = res.data as { ids?: unknown; count?: unknown };
   const ids = Array.isArray(data.ids)
     ? data.ids.filter((v): v is number => typeof v === "number")
     : [];
   return { ids, count: typeof data.count === "number" ? data.count : ids.length };
+}
+
+/** The list endpoint's largest page. */
+export const MATCH_SET_PAGE_SIZE = 100;
+/** 20,000 rows. A match set beyond this is refused rather than paged for ever. */
+export const MATCH_SET_MAX_PAGES = 200;
+
+/**
+ * Every id the LIST endpoint returns for `params`, collected page by page.
+ *
+ * The slow, certain way to learn the match set, for when /submissions/ids/
+ * disagrees with the list on screen. It does today: the backend applies the
+ * review-queue rules (the State filter, no drafts, no archived rows) only when
+ * the action is "list", so /ids/ can return rows the queue never shows, and
+ * approving those would publish rows the editor did not see. The list is the
+ * set the editor is looking at, so the list is what this reads.
+ *
+ * Sequential and in the queue's default order with `id` as the tie-break, so
+ * pages do not overlap. Throws if the request fails, is aborted, or the set is
+ * larger than MATCH_SET_MAX_PAGES pages.
+ */
+export async function listAllMatchingSubmissionIds(
+  params?: SubmissionListParams,
+  options?: { signal?: AbortSignal },
+): Promise<{ ids: number[] }> {
+  const ordering = editorOrderingParam(DEFAULT_DASHBOARD_SORT);
+  const seen = new Set<number>();
+  for (let page = 1; page <= MATCH_SET_MAX_PAGES; page += 1) {
+    const { items, count, next } = await listSubmissions(
+      { ...params, page, pageSize: MATCH_SET_PAGE_SIZE, ordering },
+      options,
+    );
+    for (const item of items) seen.add(item.id);
+    const complete = count !== null && seen.size >= count;
+    if (items.length === 0 || next === null || complete) return { ids: [...seen] };
+  }
+  throw new Error(
+    `More than ${MATCH_SET_MAX_PAGES * MATCH_SET_PAGE_SIZE} matching rows. Narrow the filters first.`,
+  );
 }
 
 export interface BulkReviewFailure {
@@ -444,6 +487,14 @@ export interface BulkReviewFailure {
 export interface BulkReviewResult {
   succeeded: number[];
   failed: BulkReviewFailure[];
+  /**
+   * Ids in the request that was in flight when the caller stopped the run.
+   * The server may or may not have saved them, so they are neither succeeded
+   * nor failed, and must not be offered for an unasked retry.
+   */
+  interrupted: number[];
+  /** Ids never sent because the caller stopped the run. Unchanged on the server. */
+  notSent: number[];
 }
 
 /**
@@ -467,6 +518,9 @@ export const BULK_REVIEW_BATCH_SIZE = 25;
  * Failures never abort the run. Each row commits independently server-side, so
  * a bad row is reported and the rest still land (#101 AC-4); the caller gets
  * every failure at the end and can retry just those ids.
+ *
+ * Only the caller's `signal` ends a run early. Every id still comes back in
+ * exactly one of the four lists, so a stopped run can be described truthfully.
  */
 export async function bulkReviewSubmissions(
   action: "approve" | "reject",
@@ -481,10 +535,17 @@ export async function bulkReviewSubmissions(
   const key = action === "approve" ? "approved" : "rejected";
   const succeeded: number[] = [];
   const failed: BulkReviewFailure[] = [];
+  const interrupted: number[] = [];
+  let attempted = 0;
+
+  // As the single-review calls do: a page that has not written yet may have
+  // no csrftoken cookie, and without it the first slice would be refused.
+  await ensureCsrfToken();
 
   for (let i = 0; i < ids.length; i += BULK_REVIEW_BATCH_SIZE) {
     if (options?.signal?.aborted) break;
     const slice = ids.slice(i, i + BULK_REVIEW_BATCH_SIZE);
+    attempted = i + slice.length;
     try {
       const res = await apiClient.post(
         `/submissions/${path}/`,
@@ -497,6 +558,12 @@ export async function bulkReviewSubmissions(
       const bad = Array.isArray(data.failed) ? (data.failed as BulkReviewFailure[]) : [];
       failed.push(...bad);
     } catch (err) {
+      if (options?.signal?.aborted) {
+        // Stopped mid-request. This is not a failure with a reason: nobody
+        // knows whether the server finished the slice.
+        interrupted.push(...slice);
+        break;
+      }
       // A transport-level failure loses the whole slice, not the run. Report
       // every id in it so the editor can retry them rather than being told
       // "1,150 of 2,443" with no account of the missing ones.
@@ -506,10 +573,10 @@ export async function bulkReviewSubmissions(
         "Request failed.";
       for (const id of slice) failed.push({ id, reason: detail });
     }
-    options?.onProgress?.(Math.min(i + slice.length, ids.length), ids.length);
+    options?.onProgress?.(attempted, ids.length);
   }
 
-  return { succeeded, failed };
+  return { succeeded, failed, interrupted, notSent: ids.slice(attempted) };
 }
 
 /**

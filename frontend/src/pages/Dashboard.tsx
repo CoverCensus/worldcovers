@@ -2413,6 +2413,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                           }}
                           selectedIds={selectedSubmissionIds}
                           onSelectionChange={setSelectedSubmissionIds}
+                          visibleIds={editorHistoryItems.map((i) => i.id)}
                           matchCount={editorHistoryTotalCount}
                           onCompleted={() => setSubmissionsRefetchKey((k) => k + 1)}
                         />

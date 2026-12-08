@@ -1,23 +1,27 @@
 /**
  * @jest-environment jsdom
  */
-import { render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { BulkReviewBar, CONFIRM_THRESHOLD } from "./BulkReviewBar";
 import {
   bulkReviewSubmissions,
+  listAllMatchingSubmissionIds,
   listSubmissionIds,
 } from "@/services/submissions";
 
 jest.mock("@/services/submissions", () => ({
   __esModule: true,
   bulkReviewSubmissions: jest.fn(),
+  listAllMatchingSubmissionIds: jest.fn(),
   listSubmissionIds: jest.fn(),
 }));
 
 const mockBulk = bulkReviewSubmissions as jest.Mock;
 const mockIds = listSubmissionIds as jest.Mock;
+const mockPagedIds = listAllMatchingSubmissionIds as jest.Mock;
 
 // Issue #101. The two behaviours here that are easy to regress into something
 // that looks fine and is wrong:
@@ -39,14 +43,29 @@ function setup(overrides = {}) {
     onCompleted,
     ...overrides,
   };
-  render(<BulkReviewBar {...props} />);
-  return { onSelectionChange, onCompleted };
+  const view = render(<BulkReviewBar {...props} />);
+  const rerender = (next = {}) => view.rerender(<BulkReviewBar {...props} {...next} />);
+  return { onSelectionChange, onCompleted, rerender };
+}
+
+// The shape the service returns; a run that was not stopped leaves the last two empty.
+const result = (succeeded: number[], failed: { id: number; reason: string }[] = []) => ({
+  succeeded,
+  failed,
+  interrupted: [] as number[],
+  notSent: [] as number[],
+});
+
+async function confirmApprove(count: number) {
+  await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+  await userEvent.click(screen.getByRole("button", { name: `Approve ${count}` }));
 }
 
 beforeEach(() => {
   mockBulk.mockReset();
   mockIds.mockReset();
-  mockBulk.mockResolvedValue({ succeeded: [1, 2, 3], failed: [] });
+  mockPagedIds.mockReset();
+  mockBulk.mockResolvedValue(result([1, 2, 3]));
 });
 
 it("renders nothing until something is selected", () => {
@@ -82,14 +101,73 @@ it("asks the server for the ids rather than deriving them", async () => {
   );
 
   await waitFor(() => expect(mockIds).toHaveBeenCalled());
-  expect(mockIds).toHaveBeenCalledWith({ mode: "editor", source: "vphc" });
+  expect(mockIds).toHaveBeenCalledWith({ mode: "editor", source: "vphc" }, expect.anything());
   expect(onSelectionChange).toHaveBeenCalledWith(ids);
+  // The reply agrees with the list (2443 ids for a count of 2443), so the
+  // slow page-by-page read is not needed.
+  expect(mockPagedIds).not.toHaveBeenCalled();
 });
 
-it("runs a small batch straight away", async () => {
+// Card T132 follow-up. The backend's /ids/ does not apply the review-queue
+// rules, so it can name rows the queue does not show: another state's rows
+// under a State filter, or a draft. A reply that disagrees with the list on
+// screen is not used; the ids are read from the list endpoint instead.
+it.each([
+  ["has more ids than the list counts", { ids: [1, 2, 3, 99], visibleIds: [1, 2] }],
+  ["is missing a row that is on screen", { ids: [7, 8, 9], visibleIds: [1, 2] }],
+])("reads the ids from the list when the id reply %s", async (_case, { ids, visibleIds }) => {
+  mockIds.mockResolvedValue({ ids, count: ids.length });
+  mockPagedIds.mockResolvedValue({ ids: [1, 2, 3] });
+  const { onSelectionChange } = setup({ selectedIds: [1], matchCount: 3, visibleIds });
+
+  await userEvent.click(screen.getByRole("button", { name: /select all 3 matching/i }));
+
+  await waitFor(() => expect(onSelectionChange).toHaveBeenCalledWith([1, 2, 3]));
+  expect(mockPagedIds).toHaveBeenCalledWith({ mode: "editor", source: "vphc" }, expect.anything());
+  expect(onSelectionChange).not.toHaveBeenCalledWith(ids);
+});
+
+it("selects nothing when the list cannot be read either", async () => {
+  mockIds.mockResolvedValue({ ids: [1, 2, 3, 99], count: 4 });
+  mockPagedIds.mockRejectedValue(new Error("boom"));
+  const { onSelectionChange } = setup({ selectedIds: [1], matchCount: 3 });
+
+  await userEvent.click(screen.getByRole("button", { name: /select all 3 matching/i }));
+
+  expect(await screen.findByText(/nothing was changed/i)).not.toBeNull();
+  // Only the clearing call the bar makes when it mounts.
+  expect(onSelectionChange.mock.calls.every(([sent]) => sent.length === 0)).toBe(true);
+});
+
+it("does not claim the whole match set just because the counts are equal", () => {
+  setup({ selectedIds: [1, 2, 3], matchCount: 3 });
+
+  expect(screen.getByText("3 selected")).not.toBeNull();
+  expect(screen.queryByText(/all 3 matching rows selected/i)).toBeNull();
+});
+
+// Card T132, finding B1: below the threshold a single click used to run the
+// batch. Every run now asks first, with Cancel as the resting choice.
+it("asks before a small batch and sends nothing on Cancel", async () => {
   setup();
 
   await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+
+  const dialog = screen.getByRole("alertdialog", { name: "Approve 3 submissions?" });
+  expect(dialog.textContent).toMatch(/cannot be undone/i);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+  expect(mockBulk).not.toHaveBeenCalled();
+
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(mockBulk).not.toHaveBeenCalled();
+});
+
+it("runs a small batch once it is confirmed", async () => {
+  setup();
+
+  await confirmApprove(3);
 
   await waitFor(() => expect(mockBulk).toHaveBeenCalled());
   expect(mockBulk).toHaveBeenCalledWith("approve", [1, 2, 3], expect.anything());
@@ -112,34 +190,36 @@ it("requires a typed confirmation above the threshold", async () => {
   });
   expect((confirmButton as HTMLButtonElement).disabled).toBe(true);
 
-  await userEvent.type(
-    screen.getByLabelText(`Type ${CONFIRM_THRESHOLD} to confirm`),
-    String(CONFIRM_THRESHOLD),
-  );
+  const typed = screen.getByLabelText(`Type ${CONFIRM_THRESHOLD} to confirm`);
+  await userEvent.type(typed, String(CONFIRM_THRESHOLD + 1));
+  expect((confirmButton as HTMLButtonElement).disabled).toBe(true);
+
+  await userEvent.clear(typed);
+  await userEvent.type(typed, String(CONFIRM_THRESHOLD));
   expect((confirmButton as HTMLButtonElement).disabled).toBe(false);
   await userEvent.click(confirmButton);
 
   await waitFor(() => expect(mockBulk).toHaveBeenCalled());
+  expect(mockBulk).toHaveBeenCalledWith("approve", big, expect.anything());
 });
 
 it("lists failures individually and can retry only those", async () => {
-  mockBulk.mockResolvedValueOnce({
-    succeeded: [1],
-    failed: [
+  mockBulk.mockResolvedValueOnce(
+    result([1], [
       { id: 2, reason: "not pending" },
       { id: 3, reason: "no permission" },
-    ],
-  });
+    ]),
+  );
   setup();
 
-  await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+  await confirmApprove(3);
 
   await screen.findByText(/1 approved, 2 failed/i);
   // Listed, not counted: a bare "2 failed" is unactionable across 2,443 rows.
   expect(screen.getByText(/not pending/)).not.toBeNull();
   expect(screen.getByText(/no permission/)).not.toBeNull();
 
-  mockBulk.mockResolvedValueOnce({ succeeded: [2, 3], failed: [] });
+  mockBulk.mockResolvedValueOnce(result([2, 3]));
   await userEvent.click(screen.getByRole("button", { name: /retry 2 failed/i }));
 
   await waitFor(() => expect(mockBulk).toHaveBeenCalledTimes(2));
@@ -149,7 +229,7 @@ it("lists failures individually and can retry only those", async () => {
 it("reports completion so the queue can refetch", async () => {
   const { onCompleted } = setup();
 
-  await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+  await confirmApprove(3);
 
   await waitFor(() => expect(onCompleted).toHaveBeenCalled());
 });
@@ -164,4 +244,162 @@ it("surfaces a failure to load the match set without changing anything", async (
 
   expect(await screen.findByText(/nothing was changed/i)).not.toBeNull();
   expect(mockBulk).not.toHaveBeenCalled();
+});
+
+// Card T132, finding B2. The parent owns the ticked rows (as Dashboard does),
+// so an untick after "Select all matching" must reach the request.
+function Harness() {
+  // Starts empty, like the queue: the bar clears the selection when it mounts.
+  const [ids, setIds] = useState<number[]>([]);
+  return (
+    <>
+      <BulkReviewBar
+        filters={{ mode: "editor" }}
+        selectedIds={ids}
+        onSelectionChange={setIds}
+        matchCount={5}
+        onCompleted={jest.fn()}
+      />
+      <button type="button" onClick={() => setIds((prev) => [...prev, 1])}>
+        tick row 1
+      </button>
+      <button type="button" onClick={() => setIds((prev) => prev.filter((id) => id !== 2))}>
+        untick row 2
+      </button>
+    </>
+  );
+}
+
+it("leaves an unticked row out after select all matching", async () => {
+  mockIds.mockResolvedValue({ ids: [1, 2, 3, 4, 5], count: 5 });
+  render(<Harness />);
+
+  await userEvent.click(screen.getByRole("button", { name: "tick row 1" }));
+  await userEvent.click(screen.getByRole("button", { name: /select all 5 matching/i }));
+  await screen.findByText("5 selected");
+  expect(screen.getByText("All 5 matching rows selected")).not.toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "untick row 2" }));
+
+  expect(screen.getByText("4 selected")).not.toBeNull();
+  // The bar stops claiming the whole match set and offers it again.
+  expect(screen.queryByText(/all 5 matching rows selected/i)).toBeNull();
+  await confirmApprove(4);
+  await waitFor(() => expect(mockBulk).toHaveBeenCalled());
+  expect(mockBulk).toHaveBeenCalledWith("approve", [1, 3, 4, 5], expect.anything());
+});
+
+// Finding B3: the selection outlives a page change, so say what is out of sight.
+it("says how many selected rows are on other pages, in the bar and in the dialog", async () => {
+  setup({ selectedIds: [1, 2, 3], visibleIds: [1, 2] });
+
+  expect(screen.getByText("3 selected, 1 of them on another page")).not.toBeNull();
+
+  await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+
+  expect(screen.getByRole("alertdialog").textContent).toMatch(
+    /1 of these 3 rows is on another page and is not on screen/i,
+  );
+});
+
+// Finding B4: the single review screen requires a comment to reject; so does this.
+it("needs a comment before a bulk reject and sends it", async () => {
+  setup();
+
+  await userEvent.click(screen.getByRole("button", { name: "Reject" }));
+  await userEvent.click(screen.getByRole("button", { name: "Reject 3" }));
+
+  const field = screen.getByLabelText("Comment (required)");
+  expect(screen.getByText("A comment is required to reject.")).not.toBeNull();
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(field);
+  expect(mockBulk).not.toHaveBeenCalled();
+
+  await userEvent.type(field, " Duplicate of an existing entry ");
+  await userEvent.click(screen.getByRole("button", { name: "Reject 3" }));
+
+  await waitFor(() => expect(mockBulk).toHaveBeenCalled());
+  expect(mockBulk).toHaveBeenCalledWith(
+    "reject",
+    [1, 2, 3],
+    expect.objectContaining({ reviewNotes: "Duplicate of an existing entry" }),
+  );
+});
+
+it("re-sends the confirmed comment when failed rejects are retried", async () => {
+  mockBulk.mockResolvedValueOnce(result([1, 3], [{ id: 2, reason: "Gateway timeout" }]));
+  setup();
+
+  await userEvent.click(screen.getByRole("button", { name: "Reject" }));
+  await userEvent.type(screen.getByLabelText("Comment (required)"), "dup");
+  await userEvent.click(screen.getByRole("button", { name: "Reject 3" }));
+  await userEvent.click(await screen.findByRole("button", { name: /retry 1 failed/i }));
+
+  await waitFor(() => expect(mockBulk).toHaveBeenCalledTimes(2));
+  expect(mockBulk).toHaveBeenLastCalledWith(
+    "reject",
+    [2],
+    expect.objectContaining({ reviewNotes: "dup" }),
+  );
+});
+
+// Review fix: a reply that arrives after the filters changed belongs to a match
+// set that is no longer on screen. Applying it would select rows unseen.
+it("drops a select-all reply that arrives after the filters changed", async () => {
+  let reply: (value: { ids: number[]; count: number }) => void = () => {};
+  mockIds.mockReturnValue(new Promise((resolve) => (reply = resolve)));
+  const { onSelectionChange, rerender } = setup();
+
+  await userEvent.click(screen.getByRole("button", { name: /select all 2443 matching/i }));
+
+  // While the list loads the link says so and nothing can be approved.
+  expect(screen.getByRole("button", { name: /loading all 2443 matching/i })).not.toBeNull();
+  expect((screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(true);
+
+  rerender({ filters: { mode: "editor" as const, source: "vphc" as const, q: "farm" } });
+  await act(async () => reply({ ids: [7, 8, 9], count: 3 }));
+
+  expect(onSelectionChange).not.toHaveBeenCalledWith([7, 8, 9]);
+  expect((screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+// Review fix: Stop used to report the cut-off slice as failures and offer to
+// retry them, and said nothing about rows never sent.
+it("says what a stopped run left unsettled and offers no retry for it", async () => {
+  mockBulk.mockResolvedValueOnce({ succeeded: [1], failed: [], interrupted: [2], notSent: [3] });
+  setup();
+
+  await confirmApprove(3);
+
+  await screen.findByText("1 approved, 2 not confirmed");
+  expect(screen.getByText(/1 row was not sent and is unchanged/i)).not.toBeNull();
+  expect(screen.getByText(/1 row was being sent when you stopped and may or may not have been approved/i)).not.toBeNull();
+  expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+});
+
+it("sends one batch when the confirm button is pressed twice at once", async () => {
+  mockBulk.mockReturnValue(new Promise(() => {}));
+  setup();
+
+  await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+  const confirmButton = screen.getByRole("button", { name: "Approve 3" });
+  // Both clicks land before React has redrawn, as a double click can.
+  act(() => {
+    confirmButton.click();
+    confirmButton.click();
+  });
+
+  expect(mockBulk).toHaveBeenCalledTimes(1);
+});
+
+it("hands the bar back with a message if a run throws", async () => {
+  mockBulk.mockRejectedValueOnce(new Error("boom"));
+  const { onCompleted } = setup();
+
+  await confirmApprove(3);
+
+  expect(await screen.findByText(/stopped unexpectedly/i)).not.toBeNull();
+  expect(onCompleted).toHaveBeenCalled();
+  // Usable again: the next confirm starts a run.
+  await confirmApprove(3);
+  await waitFor(() => expect(mockBulk).toHaveBeenCalledTimes(2));
 });
