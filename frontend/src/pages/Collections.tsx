@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Navigation } from "@/components/Navigation";
+import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -190,7 +191,7 @@ const Collections = () => {
   return (
     <div className="min-h-screen flex flex-col">
       <Navigation />
-      <div className="flex-1 bg-background">
+      <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 bg-background focus:outline-none">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           <div className="flex items-center justify-between mb-6">
             <div>
@@ -367,7 +368,7 @@ const Collections = () => {
             </Card>
           </div>
         </div>
-      </div>
+      </main>
       <Footer />
     </div>
   );

@@ -128,6 +128,7 @@ import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
 import { PictureTileActions } from "@/components/PictureTileActions";
 import { CoverReviewBanner } from "@/components/CoverReviewBanner";
 import { MAIN_CONTENT_ID } from "@/components/SkipLink";
+import { scrollBehavior } from "@/lib/motion";
 import { SubmissionSent } from "@/pages/SubmissionSent";
 import { SENT_STATE_KEY, readSentSummary, type SubmissionSentSummary } from "@/lib/submissionSent";
 import { useSimilarMarkings } from "@/hooks/useSimilarMarkings";
@@ -325,7 +326,7 @@ function revealFoldedElement(el: HTMLElement) {
 function scrollAndFocusElement(el: HTMLElement | null): boolean {
   if (!el) return false;
   revealFoldedElement(el);
-  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  el.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
   const focusable = getFocusableTarget(el);
   if (typeof focusable.focus === "function") {
     window.setTimeout(() => focusable.focus(), 300);
@@ -2159,7 +2160,7 @@ const Contribute = () => {
       const pendingCoverTitle = document.getElementById("pending-cover-title");
       if (pendingCoverTitle) {
         revealFoldedElement(pendingCoverTitle);
-        pendingCoverTitle.scrollIntoView({ behavior: "smooth", block: "center" });
+        pendingCoverTitle.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
       }
       return;
     }

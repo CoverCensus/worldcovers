@@ -9,6 +9,7 @@
  */
 import { useEffect, useState } from "react";
 import { Navigation } from "@/components/Navigation";
+import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { EditorNavigation } from "@/components/EditorNavigation";
 import { Footer } from "@/components/Footer";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -49,7 +50,7 @@ export default function EditorRoster() {
   return (
     <div className="min-h-screen flex flex-col">
       <Navigation />
-      <div className="flex-1 bg-background">
+      <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 bg-background focus:outline-none">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           <h1 className="font-heading text-3xl md:text-4xl font-bold text-foreground mb-2">
             {editorPlural}
@@ -105,7 +106,7 @@ export default function EditorRoster() {
             </div>
           )}
         </div>
-      </div>
+      </main>
       <Footer />
     </div>
   );

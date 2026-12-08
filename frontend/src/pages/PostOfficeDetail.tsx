@@ -19,6 +19,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/hooks/useAuth";
 import apiClient from "@/lib/api";
 import { isEditorUser } from "@/lib/editorRole";
+import { PageTitle } from "@/components/PageTitle";
 import {
   PostmasterTenure,
   getTenuresForPostOffice,
@@ -127,6 +128,7 @@ const PostOfficeDetail = () => {
 
         {!loading && !error && office && (
           <>
+            <PageTitle title={`${title} - Post office`} />
             <h1 className="text-3xl font-semibold mb-6">{title}</h1>
 
             <div className="grid gap-6 md:grid-cols-2">

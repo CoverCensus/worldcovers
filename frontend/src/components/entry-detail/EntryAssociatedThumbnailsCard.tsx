@@ -1,4 +1,5 @@
 import { ArrowLeft, ArrowRight, Crop, Replace, RotateCw, Star, Trash2, Type } from "lucide-react";
+import { prefersReducedMotion } from "@/lib/motion";
 import { PictureAction } from "@/components/PictureTileActions";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import imageNotAvailable from "@/assets/image-not-available.svg";
@@ -111,9 +112,10 @@ export function EntryAssociatedThumbnailsCard({
               >
                 <button
                   type="button"
-                  onClick={() => carouselApi?.scrollTo(idx)}
+                  onClick={() => carouselApi?.scrollTo(idx, prefersReducedMotion())}
                   aria-label={`Show image ${idx + 1}`}
-                  className={`relative h-16 w-16 rounded border overflow-hidden transition-all ${idx === currentIndex ? "border-primary ring-2 ring-primary" : "border-border"}`}
+                  aria-current={idx === currentIndex ? "true" : undefined}
+                  className={`relative h-16 w-16 rounded overflow-hidden transition-all ${idx === currentIndex ? "border-[3px] border-primary" : "border border-border"}`}
                 >
                   <img
                     src={img.imageUrl || imageNotAvailable}

@@ -95,6 +95,20 @@ All colors MUST be HSL.
     --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
     --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.08);
     --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.08);
+
+    /* T133: shared interaction values, so every control answers the same way.
+       Durations by size of change, easing by direction (in fast, out faster). */
+    --dur-instant: 100ms; /* hover, press, toggle */
+    --dur-fast: 150ms;    /* colour and border changes, anything closing */
+    --dur-base: 200ms;    /* menus and dialogs opening */
+    --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+    --ease-enter: cubic-bezier(0, 0, 0, 1);
+    --ease-exit: cubic-bezier(0.3, 0, 1, 1);
+    /* The one focus ring: 2px, 2px away from the control (WCAG 2.4.13 geometry). */
+    --focus-width: 2px;
+    --focus-offset: 2px;
+    /* How far a button shrinks while it is held down. 1 under "reduce motion". */
+    --press-scale: 0.98;
   }
 
   .dark {
@@ -326,6 +340,27 @@ All colors MUST be HSL.
     text-decoration-thickness: 2px;
   }
 
+  /* T133: Tailwind 4 leaves buttons on the arrow cursor; this is the rule its upgrade guide
+     gives to bring the hand back (https://tailwindcss.com/docs/upgrade-guide). In the base
+     layer, so a utility such as cursor-grab or cursor-default still wins. */
+  button:not(:disabled, [aria-disabled="true"]),
+  [role="button"]:not([aria-disabled="true"]),
+  summary {
+    cursor: pointer;
+  }
+  button:disabled,
+  button[aria-disabled="true"],
+  [role="button"][aria-disabled="true"] {
+    cursor: not-allowed;
+  }
+
+  /* T133: every button answers a press at once, before any request starts. The shrink is
+     switched off under "reduce motion" (--press-scale becomes 1); the darkening stays. */
+  :where(button, [role="button"]):not(:disabled, [aria-disabled="true"]):active {
+    scale: var(--press-scale);
+    filter: brightness(0.94);
+  }
+
   /* Keep native checkbox checked state aligned with site theme (avoid browser blue). */
   input[type="checkbox"] {
     accent-color: hsl(var(--primary));
@@ -377,6 +412,138 @@ All colors MUST be HSL.
   .shadow-archival-md,
   .shadow-archival-lg {
     --tw-shadow: 0 0 #0000;
+  }
+}
+
+/* T133: a dialog is never taller than the window; its content scrolls instead, so the buttons
+   stay reachable at high zoom (WCAG 1.4.10). dvh follows a phone's moving toolbars; the vh line
+   is the fallback. In the components layer, so a dialog that sets its own height or scrolling
+   with utilities keeps it. */
+@layer components {
+  .dialog-fits-window {
+    max-height: calc(100vh - 1rem);
+    max-height: calc(100dvh - 1rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
+/* T133: ONE focus ring for every Tab stop: 2px in the ring colour, 2px away from the control.
+
+   It is a real outline, not a box-shadow. Tailwind 4 rings are box-shadows, and Windows High
+   Contrast (forced colours) removes every box-shadow, so a shadow ring vanishes there
+   (https://developer.mozilla.org/en-US/docs/Web/CSS/@media/forced-colors).
+
+   Deliberately unlayered. Unlayered rules beat every Tailwind layer, so this wins over the
+   `outline-none` and `ring-*` classes that 50 call sites still carry, without editing them.
+   The selector is kept at single-class weight with :where(), so a later unlayered rule can
+   still adjust one control.
+
+   Left out, because they are not Tab stops and a ring around them would be noise:
+   - an element focused from code (tabindex -1 with no role): <main> after the skip link, a
+     heading after a page change;
+   - a dialog, menu or list box as a whole (focus lands on something inside it);
+   - a menu row or list option: these show the highlighted row instead (3:1, T129). They get a
+     real outline in forced colours below, where a background highlight is not drawn. */
+:focus-visible:not(
+    :where(
+      [tabindex="-1"]:not([role]),
+      [role="dialog"],
+      [role="alertdialog"],
+      [role="menu"],
+      [role="listbox"],
+      [role^="menuitem"],
+      [role="option"]
+    )
+  ) {
+  outline: var(--focus-width) solid hsl(var(--ring));
+  outline-offset: var(--focus-offset);
+}
+
+/* The gap between control and ring is filled with the page colour, so on a dark surface (the
+   BPMC header and footer, a red error toast) there is a light line next to the ring and the
+   pair still stands out (two-colour ring, WCAG technique C40). This replaces whatever ring
+   utilities the control carries; its own resting and inset shadows are kept. An autofilled
+   field is skipped: its fill colour is itself painted with a box-shadow. */
+:focus-visible:not(
+    :where(
+      [tabindex="-1"]:not([role]),
+      [role="dialog"],
+      [role="alertdialog"],
+      [role="menu"],
+      [role="listbox"],
+      [role^="menuitem"],
+      [role="option"],
+      :-webkit-autofill
+    )
+  ) {
+  box-shadow:
+    0 0 0 var(--focus-offset) hsl(var(--background)),
+    var(--tw-inset-shadow, 0 0 #0000),
+    var(--tw-inset-ring-shadow, 0 0 #0000),
+    var(--tw-shadow, 0 0 #0000);
+}
+
+/* A card whose title link is stretched over the whole card (catalog results, covers of a
+   marking) draws its ring on that stretched ::after. Give the card the one ring and leave the
+   title text without a second one. Matched on the class the call sites already carry. */
+[class*="focus-visible:after:ring-"]:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+[class*="focus-visible:after:ring-"]:focus-visible::after {
+  outline: var(--focus-width) solid hsl(var(--ring));
+  outline-offset: var(--focus-offset);
+  box-shadow: 0 0 0 var(--focus-offset) hsl(var(--background));
+}
+
+/* The search box inside a searchable list sits flush against its popover, which clips anything
+   drawn outside it; draw the ring just inside the box instead. */
+[cmdk-input]:focus-visible {
+  outline-offset: calc(-1 * var(--focus-width));
+  box-shadow: none;
+}
+
+@media (forced-colors: active) {
+  /* Stated outright rather than left to the browser: every Tab stop gets a system-coloured
+     outline, whatever utilities it carries. */
+  :focus-visible:not(
+      :where([tabindex="-1"]:not([role]), [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"])
+    ) {
+    outline: var(--focus-width) solid Highlight;
+    outline-offset: var(--focus-offset);
+  }
+  /* Menu rows and list options: the coloured highlight is not drawn in forced colours, so the
+     current row gets an outline, inside the row so the menu does not clip it. */
+  :where([role^="menuitem"], [role="option"]):is(:focus-visible, [data-highlighted]),
+  [cmdk-item][data-selected="true"] {
+    outline: var(--focus-width) solid Highlight;
+    outline-offset: calc(-1 * var(--focus-width));
+  }
+}
+
+/* T133: "reduce motion" (Windows: Settings, Accessibility, Visual effects, Animation effects
+   off). Nothing slides, zooms or scrolls smoothly: every animation and transition ends at
+   once, so each change still happens, just without the movement
+   (https://developer.mozilla.org/en-US/docs/Web/CSS/@media/prefers-reduced-motion).
+   1ms rather than 0, so animationend / transitionend still fire for the code that waits on
+   them (Radix closes a dialog on animationend). A spinner keeps turning: it reports that work
+   is in progress, which is state, not decoration. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --press-scale: 1;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+  .animate-spin {
+    animation-duration: 1s !important;
+    animation-iteration-count: infinite !important;
   }
 }
 

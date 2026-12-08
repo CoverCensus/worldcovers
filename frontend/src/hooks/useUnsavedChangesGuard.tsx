@@ -149,7 +149,13 @@ export function useUnsavedChangesGuard({ snapshot, ready, description }: Unsaved
           // The dialog has no trigger to return focus to; without this it
           // lands on <body> and a keyboard user loses their place.
           const previous = focusBeforeDialogRef.current;
-          if (!confirmedLeaveRef.current && previous?.isConnected) {
+          if (confirmedLeaveRef.current) {
+            // The person chose to leave: the page is about to change, so nothing here should
+            // take focus. preventDefault also tells the shared dialog not to return it.
+            event.preventDefault();
+            return;
+          }
+          if (previous?.isConnected) {
             event.preventDefault();
             previous.focus();
           }

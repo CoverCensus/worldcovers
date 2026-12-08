@@ -73,6 +73,7 @@ import { LowResolutionImageWarning } from "@/components/LowResolutionImageWarnin
 import { LocalRotateImageDialog } from "@/components/LocalRotateImageDialog";
 import { CoverReviewBanner } from "@/components/CoverReviewBanner";
 import { MAIN_CONTENT_ID } from "@/components/SkipLink";
+import { scrollBehavior } from "@/lib/motion";
 import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
 import { PictureTileActions } from "@/components/PictureTileActions";
 import { SubmissionSent } from "@/pages/SubmissionSent";
@@ -241,7 +242,7 @@ function getFocusableTarget(el: HTMLElement): HTMLElement {
 
 function scrollAndFocusElement(el: HTMLElement | null): boolean {
   if (!el) return false;
-  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  el.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
   const focusable = getFocusableTarget(el);
   if (typeof focusable.focus === "function") {
     window.setTimeout(() => focusable.focus(), 300);
@@ -1425,9 +1426,9 @@ function CoverEditForm() {
     return (
       <div className="min-h-screen flex flex-col">
         <Navigation />
-        <div className="flex-1 flex items-center justify-center">
+        <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 flex items-center justify-center focus:outline-none">
           <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
+        </main>
         <Footer />
       </div>
     );
@@ -1437,7 +1438,7 @@ function CoverEditForm() {
     return (
       <div className="min-h-screen flex flex-col">
         <Navigation />
-        <div className="flex-1 bg-background">
+        <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 bg-background focus:outline-none">
           <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
             <Card className="border-destructive/50">
               <CardContent className="pt-6 space-y-4">
@@ -1454,7 +1455,7 @@ function CoverEditForm() {
               </CardContent>
             </Card>
           </div>
-        </div>
+        </main>
         <Footer />
       </div>
     );

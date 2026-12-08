@@ -37,6 +37,9 @@ export function ImageZoomDialog({
   }, [image?.src]);
 
   const zoom = ZOOM_STEPS[step];
+  // The three buttons use aria-disabled, not disabled, at the ends of the range: a button that
+  // disables itself while it has keyboard focus drops that focus to the page (T133, finding T4).
+  // Each handler clamps the step, so pressing one at its limit changes nothing.
   const canZoomIn = step < ZOOM_STEPS.length - 1;
   const canZoomOut = step > 0;
 
@@ -55,7 +58,7 @@ export function ImageZoomDialog({
               type="button"
               variant="outline"
               className="h-11"
-              disabled={!canZoomOut}
+              aria-disabled={!canZoomOut}
               onClick={() => setStep((s) => Math.max(0, s - 1))}
             >
               <Minus className="mr-2 h-4 w-4" aria-hidden="true" />
@@ -68,7 +71,7 @@ export function ImageZoomDialog({
               type="button"
               variant="outline"
               className="h-11"
-              disabled={!canZoomIn}
+              aria-disabled={!canZoomIn}
               onClick={() => setStep((s) => Math.min(ZOOM_STEPS.length - 1, s + 1))}
             >
               <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
@@ -78,7 +81,7 @@ export function ImageZoomDialog({
               type="button"
               variant="outline"
               className="h-11"
-              disabled={step === 0}
+              aria-disabled={step === 0}
               onClick={() => setStep(0)}
             >
               Fit

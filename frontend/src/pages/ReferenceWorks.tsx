@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Navigation } from "@/components/Navigation";
+import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { EditorNavigation } from "@/components/EditorNavigation";
 import { Footer } from "@/components/Footer";
 import { FieldHelp } from "@/components/FieldHelp";
@@ -231,7 +232,7 @@ const ReferenceWorks = () => {
   return (
     <div className="min-h-screen flex flex-col">
       <Navigation />
-      <div className="flex-1 bg-background">
+      <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 bg-background focus:outline-none">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between mb-6">
             <div>
@@ -341,7 +342,7 @@ const ReferenceWorks = () => {
             )}
           </Card>
         </div>
-      </div>
+      </main>
       <Footer />
     </div>
   );

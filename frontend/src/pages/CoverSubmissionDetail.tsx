@@ -17,6 +17,7 @@ import { AssociatedMarkingPreviewCard } from "@/components/entry-detail/Associat
 import { EntryAssociatedThumbnailsCard } from "@/components/entry-detail/EntryAssociatedThumbnailsCard";
 import { EntryCitationsCard } from "@/components/entry-detail/EntryCitationsCard";
 import { EntryDetailLayout } from "@/components/entry-detail/EntryDetailLayout";
+import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { EntryImageGalleryCard } from "@/components/entry-detail/EntryImageGalleryCard";
 import { CoverRecordDetailFields } from "@/components/entry-detail/CoverRecordDetailFields";
 import type { EntryGalleryImage } from "@/components/entry-detail/types";
@@ -414,9 +415,9 @@ export default function CoverSubmissionDetail({ initialSubmission = null }: Cove
   if (loading) {
     return (
       <div className="min-h-screen flex flex-col">
-        <div className="flex-1 flex items-center justify-center">
+        <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 flex items-center justify-center focus:outline-none">
           <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
+        </main>
       </div>
     );
   }

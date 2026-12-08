@@ -91,7 +91,7 @@ export function EntryTargetPicker({
                   onClick={() => onSelect(t.id)}
                   className={`flex w-full items-center gap-3 rounded border p-2 text-left transition-colors disabled:opacity-50 ${
                     isSelected
-                      ? "border-primary ring-2 ring-primary"
+                      ? "border-primary inset-ring-2 inset-ring-primary"
                       : "border-transparent hover:border-border hover:bg-muted/50"
                   }`}
                 >

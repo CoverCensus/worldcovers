@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { prefersReducedMotion } from "@/lib/motion";
 import { Star, ZoomIn } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -172,7 +173,7 @@ export function EntryImageGalleryCard({
               <button
                 key={index}
                 type="button"
-                onClick={() => carouselApi?.scrollTo(index)}
+                onClick={() => carouselApi?.scrollTo(index, prefersReducedMotion())}
                 className="flex h-6 min-w-6 items-center justify-center rounded-full"
                 aria-label={`Go to image ${index + 1}`}
                 aria-current={index === currentIndex ? "true" : undefined}

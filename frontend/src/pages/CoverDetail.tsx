@@ -4,6 +4,7 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { CheckCircle, Copy, Info, Loader2, MessageSquare, Pencil, Plus, Trash2, XCircle } from "lucide-react";
 import { Navigation } from "@/components/Navigation";
 import { MAIN_CONTENT_ID } from "@/components/SkipLink";
+import { PageTitle } from "@/components/PageTitle";
 import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
 import { Pagination, PaginationContent, PaginationItem, PaginationNext, PaginationPrevious } from "@/components/ui/pagination";
@@ -988,6 +989,7 @@ const CoverDetailPage = () => {
 
   return (
     <>
+      <PageTitle title={pageTitle} />
       <EntryDetailLayout
         onBack={handleBack}
         eyebrow={originPlace ? `Cover - #${cover.id}` : `#${cover.id}`}

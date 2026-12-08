@@ -2,6 +2,8 @@ import { SubmissionDataNotice } from "@/components/SubmissionDataNotice";
 
 import { useState, useEffect } from "react";
 import { Navigation } from "@/components/Navigation";
+import { PageTitle } from "@/components/PageTitle";
+import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -394,9 +396,9 @@ const SubmissionDetail = () => {
     return (
       <div className="min-h-screen flex flex-col">
         <Navigation />
-        <div className="flex-1 flex items-center justify-center">
+        <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 flex items-center justify-center focus:outline-none">
           <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
+        </main>
         <Footer />
       </div>
     );
@@ -406,12 +408,12 @@ const SubmissionDetail = () => {
     return (
       <div className="min-h-screen flex flex-col">
         <Navigation />
-        <div className="flex-1 flex flex-col items-center justify-center gap-4">
+        <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 flex flex-col items-center justify-center gap-4 focus:outline-none">
           <p className="text-muted-foreground">{error || "Submission not found"}</p>
           <Button variant="outline" onClick={handleBack}>
             {backLabel}
           </Button>
-        </div>
+        </main>
         <Footer />
       </div>
     );
@@ -573,7 +575,7 @@ const SubmissionDetail = () => {
   return (
     <div className="min-h-screen flex flex-col">
       <Navigation />
-      <div className="flex-1 bg-background">
+      <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 bg-background focus:outline-none">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           {/* Breadcrumb + View record when approved -- same as RecordDetail */}
           <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
@@ -624,6 +626,7 @@ const SubmissionDetail = () => {
 
           {/* The page title comes before every section heading (WCAG 1.3.1): it used to sit in
               the right column, after "Review this submission" in reading order. */}
+          <PageTitle title={displayName.startsWith("Submission") ? displayName : `${displayName} - Submission`} />
           <h1 className="font-heading text-3xl font-bold text-foreground mb-6 break-words">{displayName}</h1>
 
           {/* Main Content -- max-lg: flex + order -> image -> meta -> review -> feedback. lg: 2 columns, 1 row; left cell is a
@@ -905,7 +908,7 @@ const SubmissionDetail = () => {
           </div>
 
         </div>
-      </div>
+      </main>
 
       <AlertDialog open={deleteOpen} onOpenChange={(open) => !deleting && setDeleteOpen(open)}>
         <AlertDialogContent>

@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Menu, X, LogOut, KeyRound, ChevronDown, LayoutDashboard, Settings } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { runWhenSafeToLeave } from "@/lib/leaveGuard";
 import { useToast } from "@/hooks/use-toast";
@@ -22,6 +22,20 @@ import { resolveSiteBrand } from "@/services/site";
 
 export const Navigation = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
+  // T133: Escape closes the narrow-window menu and hands focus back to its button, as it does
+  // for every other pop-up on the site (audit finding S4).
+  useEffect(() => {
+    if (!mobileMenuOpen) return undefined;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      // defaultPrevented: Escape already closed something on top (a list, a pop-up).
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      setMobileMenuOpen(false);
+      mobileMenuButtonRef.current?.focus();
+    };
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [mobileMenuOpen]);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const user = useAuth();
   const brand = resolveSiteBrand(useSiteInfo());
@@ -237,10 +251,12 @@ export const Navigation = () => {
 
           {/* Mobile menu button */}
           <button
+            ref={mobileMenuButtonRef}
+            type="button"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
             aria-expanded={mobileMenuOpen}
-            className="md:hidden p-2 rounded-md text-nav-muted hover:text-nav-foreground hover:bg-nav-foreground/10"
+            className="md:hidden inline-flex h-11 w-11 items-center justify-center rounded-md text-nav-muted hover:text-nav-foreground hover:bg-nav-foreground/10"
           >
             {mobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
           </button>
@@ -248,8 +264,10 @@ export const Navigation = () => {
       </div>
 
       {/* Mobile Navigation */}
+      {/* T133: never taller than the window below the bar; it scrolls instead (short or zoomed
+          windows used to push the last links off screen). */}
       {mobileMenuOpen && (
-        <div className="md:hidden bg-card border-t border-border">
+        <div className="md:hidden max-h-[calc(100dvh-5rem)] overflow-y-auto overscroll-contain bg-card border-t border-border">
           <div className="px-4 py-3 space-y-1">
             <NavLink
               to="/"
@@ -326,6 +344,9 @@ export const Navigation = () => {
                 </button>
                 <button
                   onClick={() => {
+                    // This row leaves the page with the menu. Move focus to the menu button
+                    // first, so the dialog has a control to return focus to when it closes.
+                    mobileMenuButtonRef.current?.focus();
                     setChangePasswordOpen(true);
                     setMobileMenuOpen(false);
                   }}

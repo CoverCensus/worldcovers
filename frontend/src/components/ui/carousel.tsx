@@ -1,4 +1,5 @@
 import * as React from "react";
+import { prefersReducedMotion } from "@/lib/motion";
 import useEmblaCarousel, { type UseEmblaCarouselType } from "embla-carousel-react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 
@@ -60,11 +61,11 @@ const Carousel = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivEl
     }, []);
 
     const scrollPrev = React.useCallback(() => {
-      api?.scrollPrev();
+      api?.scrollPrev(prefersReducedMotion());
     }, [api]);
 
     const scrollNext = React.useCallback(() => {
-      api?.scrollNext();
+      api?.scrollNext(prefersReducedMotion());
     }, [api]);
 
     const handleKeyDown = React.useCallback(

@@ -13,7 +13,9 @@ describe("ImageZoomDialog", () => {
     expect(screen.getByRole("img", { name: "Huntsville marking" })).toBeTruthy();
     const zoomIn = screen.getByRole("button", { name: "Zoom in" }) as HTMLButtonElement;
     const zoomOut = screen.getByRole("button", { name: "Zoom out" }) as HTMLButtonElement;
-    expect(zoomOut.disabled).toBe(true);
+    // aria-disabled, not disabled: the button keeps keyboard focus at the end of the range.
+    expect(zoomOut.getAttribute("aria-disabled")).toBe("true");
+    expect(zoomOut.disabled).toBe(false);
 
     fireEvent.click(zoomIn);
     expect(screen.getByText("1.5x")).toBeTruthy();
@@ -21,10 +23,13 @@ describe("ImageZoomDialog", () => {
 
     for (let i = 0; i < 5; i += 1) fireEvent.click(zoomIn);
     expect(screen.getByText("4x")).toBeTruthy();
-    expect(zoomIn.disabled).toBe(true);
+    expect(zoomIn.getAttribute("aria-disabled")).toBe("true");
 
     fireEvent.click(screen.getByRole("button", { name: "Fit" }));
-    expect(zoomOut.disabled).toBe(true);
+    expect(zoomOut.getAttribute("aria-disabled")).toBe("true");
+    // Pressing a button at its limit changes nothing.
+    fireEvent.click(zoomOut);
+    expect(screen.getByText("Fit", { selector: "span" })).toBeTruthy();
   });
 
   it("tells the page when it is closed", () => {

@@ -3,6 +3,8 @@ import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, CheckCircle2, Copy, Crop, Info, Loader2, MessageSquare, Pencil, Plus, Recycle, Star, Trash2, Undo2, ZoomIn } from "lucide-react";
 import { Navigation } from "@/components/Navigation";
 import { MAIN_CONTENT_ID } from "@/components/SkipLink";
+import { PageTitle } from "@/components/PageTitle";
+import { prefersReducedMotion } from "@/lib/motion";
 import { AdminEditLink } from "@/components/AdminEditLink";
 import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
@@ -940,6 +942,7 @@ const RecordDetail = () => {
               <p className="mt-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 Marking{typeLabel ? ` - ${typeLabel}` : ""}
               </p>
+              <PageTitle title={`${headingPlace} - Marking`} />
               <h1 className="font-heading text-3xl font-semibold leading-tight text-foreground sm:text-[2.35rem]">
                 {headingPlace}
               </h1>
@@ -1124,7 +1127,7 @@ const RecordDetail = () => {
                         <button
                           key={index}
                           type="button"
-                          onClick={() => api?.scrollTo(index)}
+                          onClick={() => api?.scrollTo(index, prefersReducedMotion())}
                           className="flex h-6 min-w-6 items-center justify-center rounded-full"
                           aria-label={`Go to image ${index + 1}`}
                           aria-current={index === current ? "true" : undefined}
@@ -1193,9 +1196,10 @@ const RecordDetail = () => {
                           >
                             <button
                               type="button"
-                              onClick={() => api?.scrollTo(idx)}
+                              onClick={() => api?.scrollTo(idx, prefersReducedMotion())}
                               aria-label={`Show image ${idx + 1}`}
-                              className={`relative h-16 w-16 rounded border overflow-hidden transition-all ${idx === current ? "border-primary ring-2 ring-primary" : "border-border"}`}
+                              aria-current={idx === current ? "true" : undefined}
+                              className={`relative h-16 w-16 rounded overflow-hidden transition-all ${idx === current ? "border-[3px] border-primary" : "border border-border"}`}
                             >
                               <img
                                 src={img.imageUrl || imageNotAvailable}

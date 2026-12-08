@@ -4,6 +4,7 @@ import { Search } from "lucide-react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Navigation } from "@/components/Navigation";
 import { MAIN_CONTENT_ID } from "@/components/SkipLink";
+import { PageTitle } from "@/components/PageTitle";
 import { Footer } from "@/components/Footer";
 
 type HelpDoc = {
@@ -171,6 +172,7 @@ const Help = ({ singleDocSlug }: { singleDocSlug?: string }) => {
       <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 focus:outline-none">
         <section className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 md:py-16">
           <header className="mb-10">
+            <PageTitle title={!singleDocSlug && selectedDoc ? `${selectedDoc.title} - Help` : null} />
             <h1 className="font-heading text-3xl md:text-4xl font-bold text-foreground mb-3">
               {singleDocSlug ? (selectedDoc?.title ?? "Acknowledgements") : "Help"}
             </h1>
