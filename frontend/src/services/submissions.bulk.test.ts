@@ -243,9 +243,30 @@ describe("listAllMatchingSubmissionIds", () => {
     );
   });
 
+  it("keeps a row once when the queue shifts and a page repeats it", async () => {
+    mockClient.get
+      .mockResolvedValueOnce({
+        data: { count: 3, next: "http://api/submissions/?page=2", results: [{ id: 1 }, { id: 2 }] },
+      })
+      .mockResolvedValueOnce({ data: { count: 3, next: null, results: [{ id: 2 }, { id: 3 }] } });
+
+    const { ids } = await listAllMatchingSubmissionIds({ mode: "editor" });
+
+    expect(ids).toEqual([1, 2, 3]);
+  });
+
+  it("refuses a match set over the cap after the first page", async () => {
+    mockClient.get.mockResolvedValue(page(1, 100, MATCH_SET_MAX_PAGES * MATCH_SET_PAGE_SIZE + 1));
+
+    await expect(listAllMatchingSubmissionIds({ mode: "editor" })).rejects.toThrow(/narrow the filters/i);
+    expect(mockClient.get).toHaveBeenCalledTimes(1);
+  });
+
   it("gives up instead of paging for ever", async () => {
-    // A server that always reports more to come.
-    mockClient.get.mockImplementation(() => Promise.resolve(page(1, 1, 1_000_000)));
+    // A server whose count is within the cap but which never reaches it.
+    mockClient.get.mockImplementation(() =>
+      Promise.resolve(page(1, 1, MATCH_SET_MAX_PAGES * MATCH_SET_PAGE_SIZE)),
+    );
 
     await expect(listAllMatchingSubmissionIds({ mode: "editor" })).rejects.toThrow(/narrow the filters/i);
     expect(mockClient.get).toHaveBeenCalledTimes(MATCH_SET_MAX_PAGES);

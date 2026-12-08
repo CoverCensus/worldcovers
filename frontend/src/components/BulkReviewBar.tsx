@@ -20,11 +20,13 @@
  *    unticked row was still approved.
  * 4. Every run is confirmed in a dialog first, whatever its size, and the
  *    dialog says how many of the rows are not on the page being looked at.
- * 5. Point 1 is checked, not trusted. The id list is used only when it agrees
- *    with the list on screen (same count, and it holds every visible row).
- *    Otherwise the ids are read from the list endpoint itself, page by page:
- *    the backend's /ids/ skips the review-queue rules (State filter, drafts,
- *    archived rows), so on its own it can select rows the queue never shows.
+ * 5. Point 1 is checked, not trusted. The backend's /ids/ skips the
+ *    review-queue rules (State filter, drafts, archived rows), so it can add
+ *    rows the queue never shows; it never leaves one out. Its reply is
+ *    therefore used only when it has exactly as many ids as the list endpoint
+ *    counts AT THAT MOMENT (a count asked for alongside it, not the one on
+ *    screen, which may be minutes old) and holds every visible row. Otherwise
+ *    the ids are read from the list endpoint itself, page by page.
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, Check, Loader2, X } from "lucide-react";
@@ -47,6 +49,7 @@ import {
   bulkReviewSubmissions,
   listAllMatchingSubmissionIds,
   listSubmissionIds,
+  listSubmissions,
   type BulkReviewFailure,
   type SubmissionListParams,
 } from "@/services/submissions";
@@ -108,10 +111,10 @@ const sameIds = (a: number[], b: number[]) =>
 
 /**
  * Whether an id list can be the set the queue shows: as many ids as the list
- * endpoint counts, and every row on screen among them.
+ * endpoint counts right now, and every row on screen among them.
  */
-function agreesWithList(ids: number[], matchCount: number, visibleIds?: number[]): boolean {
-  if (ids.length !== matchCount) return false;
+function agreesWithList(ids: number[], listCount: number | null, visibleIds?: number[]): boolean {
+  if (ids.length !== listCount) return false;
   if (!visibleIds) return true;
   const set = new Set(ids);
   return visibleIds.every((id) => set.has(id));
@@ -216,16 +219,12 @@ export function BulkReviewBar({
     setError(null);
     setSelectingAll(true);
     try {
-      let { ids } = await listSubmissionIds(filters, { signal });
-      if (isStale()) return;
-      if (!agreesWithList(ids, matchCount, visibleIds)) {
-        ({ ids } = await listAllMatchingSubmissionIds(filters, { signal }));
-        if (isStale()) return;
-      }
+      const ids = (await quickMatchSet(signal)) ?? (await pagedMatchSet(signal, isStale));
+      if (ids === null || isStale()) return;
       if (sameIds(latestSelectedRef.current, selectedAtClick)) {
-        // If the queue changed while the pages were read the counts differ;
-        // the rows are still selected, but not called "all matching".
-        setMatchSet(ids.length === matchCount ? ids : null);
+        // "All N matching rows selected" is shown against this set, and only
+        // while the N on screen is still its size.
+        setMatchSet(ids);
         onSelectionChange(ids);
       }
     } catch {
@@ -233,6 +232,30 @@ export function BulkReviewBar({
       setError("Could not load the full match set. Nothing was changed.");
     }
     setSelectingAll(false);
+  };
+
+  /**
+   * The fast way: one id request and one count request, side by side. Null
+   * when the id reply cannot be trusted or either request failed, which sends
+   * the caller to the page-by-page read.
+   */
+  const quickMatchSet = async (signal: AbortSignal): Promise<number[] | null> => {
+    try {
+      const [{ ids }, { count }] = await Promise.all([
+        listSubmissionIds(filters, { signal }),
+        listSubmissions({ ...filters, pageSize: 1 }, { signal }),
+      ]);
+      return agreesWithList(ids, count, visibleIds) ? ids : null;
+    } catch {
+      return null;
+    }
+  };
+
+  /** The certain way. Null when the answer is no longer wanted; throws if it cannot be read. */
+  const pagedMatchSet = async (signal: AbortSignal, isStale: () => boolean) => {
+    if (isStale()) return null;
+    const { ids } = await listAllMatchingSubmissionIds(filters, { signal });
+    return ids;
   };
 
   const begin = (next: BulkAction, opener: HTMLButtonElement) => {

@@ -10,6 +10,7 @@ import {
   bulkReviewSubmissions,
   listAllMatchingSubmissionIds,
   listSubmissionIds,
+  listSubmissions,
 } from "@/services/submissions";
 
 jest.mock("@/services/submissions", () => ({
@@ -17,11 +18,22 @@ jest.mock("@/services/submissions", () => ({
   bulkReviewSubmissions: jest.fn(),
   listAllMatchingSubmissionIds: jest.fn(),
   listSubmissionIds: jest.fn(),
+  listSubmissions: jest.fn(),
 }));
 
 const mockBulk = bulkReviewSubmissions as jest.Mock;
 const mockIds = listSubmissionIds as jest.Mock;
 const mockPagedIds = listAllMatchingSubmissionIds as jest.Mock;
+const mockList = listSubmissions as jest.Mock;
+
+/**
+ * What "Select all matching" hears back: the id reply, and the count the list
+ * endpoint reports at that moment (asked for alongside it).
+ */
+function matchSetReplies(ids: number[], listCount = ids.length) {
+  mockIds.mockResolvedValue({ ids, count: ids.length });
+  mockList.mockResolvedValue({ items: [], count: listCount, next: null });
+}
 
 // Issue #101. The two behaviours here that are easy to regress into something
 // that looks fine and is wrong:
@@ -65,6 +77,7 @@ beforeEach(() => {
   mockBulk.mockReset();
   mockIds.mockReset();
   mockPagedIds.mockReset();
+  mockList.mockReset();
   mockBulk.mockResolvedValue(result([1, 2, 3]));
 });
 
@@ -93,7 +106,7 @@ it("offers the full match set, distinct from the page selection", () => {
 
 it("asks the server for the ids rather than deriving them", async () => {
   const ids = Array.from({ length: 2443 }, (_, i) => i + 1);
-  mockIds.mockResolvedValue({ ids, count: ids.length });
+  matchSetReplies(ids);
   const { onSelectionChange } = setup();
 
   await userEvent.click(
@@ -103,8 +116,12 @@ it("asks the server for the ids rather than deriving them", async () => {
   await waitFor(() => expect(mockIds).toHaveBeenCalled());
   expect(mockIds).toHaveBeenCalledWith({ mode: "editor", source: "vphc" }, expect.anything());
   expect(onSelectionChange).toHaveBeenCalledWith(ids);
-  // The reply agrees with the list (2443 ids for a count of 2443), so the
-  // slow page-by-page read is not needed.
+  // The reply agrees with the list (2443 ids, and the list counts 2443 when
+  // asked at the same moment), so the slow page-by-page read is not needed.
+  expect(mockList).toHaveBeenCalledWith(
+    { mode: "editor", source: "vphc", pageSize: 1 },
+    expect.anything(),
+  );
   expect(mockPagedIds).not.toHaveBeenCalled();
 });
 
@@ -115,20 +132,39 @@ it("asks the server for the ids rather than deriving them", async () => {
 it.each([
   ["has more ids than the list counts", { ids: [1, 2, 3, 99], visibleIds: [1, 2] }],
   ["is missing a row that is on screen", { ids: [7, 8, 9], visibleIds: [1, 2] }],
-])("reads the ids from the list when the id reply %s", async (_case, { ids, visibleIds }) => {
-  mockIds.mockResolvedValue({ ids, count: ids.length });
+  // The count on screen (3) is old: the list now holds 2 rows, and the id
+  // reply is 3 long only because it includes a row from outside the queue.
+  ["matches only the out-of-date count on screen", { ids: [1, 2, 99], listCount: 2 }],
+])(
+  "reads the ids from the list when the id reply %s",
+  async (_case, { ids, visibleIds, listCount = 3 }: { ids: number[]; visibleIds?: number[]; listCount?: number }) => {
+    matchSetReplies(ids, listCount);
+    mockPagedIds.mockResolvedValue({ ids: [1, 2] });
+    const { onSelectionChange } = setup({ selectedIds: [1], matchCount: 3, visibleIds });
+
+    await userEvent.click(screen.getByRole("button", { name: /select all 3 matching/i }));
+
+    await waitFor(() => expect(onSelectionChange).toHaveBeenCalledWith([1, 2]));
+    expect(mockPagedIds).toHaveBeenCalledWith({ mode: "editor", source: "vphc" }, expect.anything());
+    expect(onSelectionChange).not.toHaveBeenCalledWith(ids);
+  },
+);
+
+it("reads the ids from the list when the id request fails", async () => {
+  mockIds.mockRejectedValue(new Error("boom"));
+  mockList.mockResolvedValue({ items: [], count: 3, next: null });
   mockPagedIds.mockResolvedValue({ ids: [1, 2, 3] });
-  const { onSelectionChange } = setup({ selectedIds: [1], matchCount: 3, visibleIds });
+  const { onSelectionChange } = setup({ selectedIds: [1], matchCount: 3 });
 
   await userEvent.click(screen.getByRole("button", { name: /select all 3 matching/i }));
 
   await waitFor(() => expect(onSelectionChange).toHaveBeenCalledWith([1, 2, 3]));
-  expect(mockPagedIds).toHaveBeenCalledWith({ mode: "editor", source: "vphc" }, expect.anything());
-  expect(onSelectionChange).not.toHaveBeenCalledWith(ids);
+  expect(screen.queryByText(/nothing was changed/i)).toBeNull();
 });
 
-it("selects nothing when the list cannot be read either", async () => {
-  mockIds.mockResolvedValue({ ids: [1, 2, 3, 99], count: 4 });
+it("selects nothing and says so when the list cannot be read either", async () => {
+  mockIds.mockRejectedValue(new Error("boom"));
+  mockList.mockRejectedValue(new Error("boom"));
   mockPagedIds.mockRejectedValue(new Error("boom"));
   const { onSelectionChange } = setup({ selectedIds: [1], matchCount: 3 });
 
@@ -137,6 +173,7 @@ it("selects nothing when the list cannot be read either", async () => {
   expect(await screen.findByText(/nothing was changed/i)).not.toBeNull();
   // Only the clearing call the bar makes when it mounts.
   expect(onSelectionChange.mock.calls.every(([sent]) => sent.length === 0)).toBe(true);
+  expect(mockBulk).not.toHaveBeenCalled();
 });
 
 it("does not claim the whole match set just because the counts are equal", () => {
@@ -234,21 +271,9 @@ it("reports completion so the queue can refetch", async () => {
   await waitFor(() => expect(onCompleted).toHaveBeenCalled());
 });
 
-it("surfaces a failure to load the match set without changing anything", async () => {
-  mockIds.mockRejectedValue(new Error("boom"));
-  setup();
-
-  await userEvent.click(
-    screen.getByRole("button", { name: /select all 2443 matching/i }),
-  );
-
-  expect(await screen.findByText(/nothing was changed/i)).not.toBeNull();
-  expect(mockBulk).not.toHaveBeenCalled();
-});
-
 // Card T132, finding B2. The parent owns the ticked rows (as Dashboard does),
 // so an untick after "Select all matching" must reach the request.
-function Harness() {
+function Harness({ matchCount = 5 }: { matchCount?: number }) {
   // Starts empty, like the queue: the bar clears the selection when it mounts.
   const [ids, setIds] = useState<number[]>([]);
   return (
@@ -257,7 +282,7 @@ function Harness() {
         filters={{ mode: "editor" }}
         selectedIds={ids}
         onSelectionChange={setIds}
-        matchCount={5}
+        matchCount={matchCount}
         onCompleted={jest.fn()}
       />
       <button type="button" onClick={() => setIds((prev) => [...prev, 1])}>
@@ -271,7 +296,7 @@ function Harness() {
 }
 
 it("leaves an unticked row out after select all matching", async () => {
-  mockIds.mockResolvedValue({ ids: [1, 2, 3, 4, 5], count: 5 });
+  matchSetReplies([1, 2, 3, 4, 5]);
   render(<Harness />);
 
   await userEvent.click(screen.getByRole("button", { name: "tick row 1" }));
@@ -286,6 +311,20 @@ it("leaves an unticked row out after select all matching", async () => {
   await confirmApprove(4);
   await waitFor(() => expect(mockBulk).toHaveBeenCalled());
   expect(mockBulk).toHaveBeenCalledWith("approve", [1, 3, 4, 5], expect.anything());
+});
+
+// The count on screen can be out of date. The verified rows are selected and
+// the bar gives their number; it does not call them "all 5".
+it("selects the list's rows without claiming all N when the screen's count is old", async () => {
+  matchSetReplies([1, 2, 3, 4, 99], 4);
+  mockPagedIds.mockResolvedValue({ ids: [1, 2, 3, 4] });
+  render(<Harness />);
+
+  await userEvent.click(screen.getByRole("button", { name: "tick row 1" }));
+  await userEvent.click(screen.getByRole("button", { name: /select all 5 matching/i }));
+
+  await screen.findByText("4 selected");
+  expect(screen.queryByText(/matching rows selected/i)).toBeNull();
 });
 
 // Finding B3: the selection outlives a page change, so say what is out of sight.
@@ -347,6 +386,7 @@ it("re-sends the confirmed comment when failed rejects are retried", async () =>
 it("drops a select-all reply that arrives after the filters changed", async () => {
   let reply: (value: { ids: number[]; count: number }) => void = () => {};
   mockIds.mockReturnValue(new Promise((resolve) => (reply = resolve)));
+  mockList.mockResolvedValue({ items: [], count: 3, next: null });
   const { onSelectionChange, rerender } = setup();
 
   await userEvent.click(screen.getByRole("button", { name: /select all 2443 matching/i }));

@@ -464,19 +464,22 @@ export async function listAllMatchingSubmissionIds(
   options?: { signal?: AbortSignal },
 ): Promise<{ ids: number[] }> {
   const ordering = editorOrderingParam(DEFAULT_DASHBOARD_SORT);
+  const maxRows = MATCH_SET_MAX_PAGES * MATCH_SET_PAGE_SIZE;
+  const tooMany = () => new Error(`More than ${maxRows} matching rows. Narrow the filters first.`);
+  // A Set: the queue can shift between pages, and a row seen twice is one row.
   const seen = new Set<number>();
   for (let page = 1; page <= MATCH_SET_MAX_PAGES; page += 1) {
     const { items, count, next } = await listSubmissions(
       { ...params, page, pageSize: MATCH_SET_PAGE_SIZE, ordering },
       options,
     );
+    // Known from the first page: refuse now, not 200 requests later.
+    if (count !== null && count > maxRows) throw tooMany();
     for (const item of items) seen.add(item.id);
     const complete = count !== null && seen.size >= count;
     if (items.length === 0 || next === null || complete) return { ids: [...seen] };
   }
-  throw new Error(
-    `More than ${MATCH_SET_MAX_PAGES * MATCH_SET_PAGE_SIZE} matching rows. Narrow the filters first.`,
-  );
+  throw tooMany();
 }
 
 export interface BulkReviewFailure {
