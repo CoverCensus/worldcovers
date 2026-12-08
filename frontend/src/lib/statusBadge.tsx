@@ -9,7 +9,8 @@ const PILL_BASE = "rounded-full border px-3 py-1 text-xs font-semibold shadow-sm
 
 const STATUS_CLASS: Record<SubmissionStatusKey, string> = {
   draft: "border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700",
-  approved: "border-green-700 bg-green-600 text-white hover:bg-green-600",
+  // green-700, not 600: white on green-600 is 3.2:1, under the 4.5:1 WCAG 1.4.3 asks for small text.
+  approved: "border-green-800 bg-green-700 text-white hover:bg-green-700",
   rejected: "border-red-700 bg-red-600 text-white hover:bg-red-600",
   needs_revision: "border-amber-300 bg-amber-100 text-amber-900 hover:bg-amber-200 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100 dark:hover:bg-amber-900",
   pending: "border-blue-300 bg-blue-100 text-blue-900 hover:bg-blue-200 dark:border-blue-700 dark:bg-blue-950 dark:text-blue-100 dark:hover:bg-blue-900",

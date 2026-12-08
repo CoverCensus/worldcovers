@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Route, Routes } from "react-router-dom";
+import { TestRouter } from "@/test/TestRouter";
 import "@testing-library/jest-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import Contribute from "./Contribute";
@@ -66,9 +67,9 @@ beforeEach(() => {
 });
 
 function open(path: string, route: string) {
-  render(<TooltipProvider><MemoryRouter initialEntries={[path]}><Routes>
+  render(<TooltipProvider><TestRouter initialEntries={[path]}><Routes>
     <Route path={route} element={<Contribute />} />
-  </Routes></MemoryRouter></TooltipProvider>);
+  </Routes></TestRouter></TooltipProvider>);
 }
 
 it("shows similar Markings once the key fields settle, without gating Submit", async () => {

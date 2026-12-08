@@ -21,7 +21,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Link, useNavigate, useParams, useLocation } from "react-router-dom";
-import imageNotAvailable from "@/assets/image-not-available.jpg";
+import imageNotAvailable from "@/assets/image-not-available.svg";
 import { ToastAction } from "@/components/ui/toast";
 import { useToast } from "@/hooks/use-toast";
 import { dashboardHref, dashboardHrefForTab } from "@/lib/dashboardParams";
@@ -494,7 +494,7 @@ const SubmissionDetail = () => {
           : "Pending";
   const statusBadgeClassName =
     normalizedStatus === "approved"
-      ? "rounded-full border border-green-700 bg-green-600 px-3 py-1 text-xs font-semibold text-white shadow-sm hover:bg-green-600"
+      ? "rounded-full border border-green-800 bg-green-700 px-3 py-1 text-xs font-semibold text-white shadow-sm hover:bg-green-700"
       : normalizedStatus === "rejected"
         ? "rounded-full border border-red-700 bg-red-600 px-3 py-1 text-xs font-semibold text-white shadow-sm hover:bg-red-600"
         : normalizedStatus === "needs_revision"
@@ -621,6 +621,10 @@ const SubmissionDetail = () => {
               )}
             </div>
           </div>
+
+          {/* The page title comes before every section heading (WCAG 1.3.1): it used to sit in
+              the right column, after "Review this submission" in reading order. */}
+          <h1 className="font-heading text-3xl font-bold text-foreground mb-6 break-words">{displayName}</h1>
 
           {/* Main Content -- max-lg: flex + order -> image -> meta -> review -> feedback. lg: 2 columns, 1 row; left cell is a
               flex stack so Review sits directly under the image (no multi-row grid splitting the form height). */}
@@ -758,7 +762,7 @@ const SubmissionDetail = () => {
                         type="button"
                         onClick={() => submitDecision("approve")}
                         disabled={submitting || unsupportedFields.length > 0 || (sd.requires_catalog_office && !officeCode.trim())}
-                        className="bg-green-600 hover:bg-green-700"
+                        className="bg-green-700 hover:bg-green-800"
                       >
                         <CheckCircle className="mr-2 h-4 w-4" />
                         {submitting ? "Submitting..." : "Approve"}
@@ -818,10 +822,6 @@ const SubmissionDetail = () => {
             </div>
 
             <div className="order-2 min-w-0 space-y-6 lg:order-none lg:col-start-2 lg:row-start-1">
-              <div>
-                <h1 className="font-heading text-3xl font-bold text-foreground mb-2">{displayName}</h1>
-              </div>
-
               {editComparison && <EditComparisonCard entryLabel="marking" rows={editComparison} />}
               <SubmissionDataNotice fields={unsupportedFields} />
               {pendingCover && (

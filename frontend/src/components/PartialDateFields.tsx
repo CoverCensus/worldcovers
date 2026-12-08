@@ -15,6 +15,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { FieldError } from "@/components/FieldError";
+import { fieldErrorProps } from "@/lib/fieldErrorProps";
 import { MONTH_OPTIONS, type PartialDateInput } from "@/lib/partialDate";
 
 const NONE = "__none__";
@@ -36,6 +38,8 @@ export function PartialDateFields({
   showUnknown?: boolean;
 }) {
   const fieldsDisabled = disabled || value.unknown;
+  // Month, day and year share one error message, so each points at it.
+  const errorProps = fieldErrorProps(idPrefix, error);
   return (
     <div className="space-y-2">
       {showUnknown && (
@@ -51,6 +55,7 @@ export function PartialDateFields({
             }
             disabled={disabled}
             aria-label="Date unknown"
+            aria-describedby={errorProps["aria-describedby"]}
           />
           Date unknown
         </label>
@@ -65,7 +70,7 @@ export function PartialDateFields({
             onValueChange={(v) => onChange({ ...value, unknown: false, month: v === NONE ? "" : v })}
             disabled={fieldsDisabled}
           >
-            <SelectTrigger id={`${idPrefix}-month`} className={cn(error && "border-destructive")}>
+            <SelectTrigger id={`${idPrefix}-month`} className={cn(error && "border-destructive")} {...errorProps}>
               <SelectValue placeholder="Unknown" />
             </SelectTrigger>
             <SelectContent>
@@ -93,6 +98,7 @@ export function PartialDateFields({
             }
             disabled={fieldsDisabled}
             className={cn(error && "border-destructive")}
+            {...errorProps}
           />
         </div>
         <div className="space-y-1.5">
@@ -110,10 +116,11 @@ export function PartialDateFields({
             }
             disabled={fieldsDisabled}
             className={cn(error && "border-destructive")}
+            {...errorProps}
           />
         </div>
       </div>
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      <FieldError fieldId={idPrefix} message={error} />
     </div>
   );
 }

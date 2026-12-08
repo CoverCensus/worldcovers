@@ -2,7 +2,7 @@ import { useId, useMemo, useState } from "react";
 
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import imageNotAvailable from "@/assets/image-not-available.jpg";
+import imageNotAvailable from "@/assets/image-not-available.svg";
 import { filterMoveTargets, type MoveTargetDescription } from "@/lib/moveTargetDisplay";
 
 /**

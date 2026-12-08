@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, CheckCircle2, Copy, Crop, Info, Loader2, MessageSquare, Pencil, Plus, Recycle, Star, Trash2, Undo2 } from "lucide-react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { ArrowLeft, CheckCircle2, Copy, Crop, Info, Loader2, MessageSquare, Pencil, Plus, Recycle, Star, Trash2, Undo2, ZoomIn } from "lucide-react";
 import { Navigation } from "@/components/Navigation";
+import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { AdminEditLink } from "@/components/AdminEditLink";
 import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
@@ -15,7 +16,7 @@ import {
   CarouselPrevious,
   type CarouselApi,
 } from "@/components/ui/carousel";
-import imageNotAvailable from "@/assets/image-not-available.jpg";
+import imageNotAvailable from "@/assets/image-not-available.svg";
 import { ImageOrPlaceholder } from "@/components/ImageOrPlaceholder";
 import { CropImageDialog } from "@/components/CropImageDialog";
 import { RotateImageDialog } from "@/components/RotateImageDialog";
@@ -43,6 +44,7 @@ import { MarkingFieldsDisplay } from "@/components/MarkingFieldsDisplay";
 import { ThumbnailImageActions } from "@/components/entry-detail/ThumbnailImageActions";
 import { CoverFromImagePrompt } from "@/components/entry-detail/CoverFromImagePrompt";
 import { ImageFigcaption } from "@/components/entry-detail/ImageFigcaption";
+import { ImageZoomDialog, type ZoomImage } from "@/components/entry-detail/ImageZoomDialog";
 import {
   coverLikeMarkingImages,
   isLastMarkingImage,
@@ -201,24 +203,24 @@ function AssociatedCoverPreviewFields({ cover }: { cover: AssociatedCover }) {
     <>
     <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
       <div className="min-w-0">
-        <span className="text-muted-foreground">Type:</span>{" "}
-        <span className="text-foreground break-words">{typeText}</span>
+        <dt className="inline text-muted-foreground">Type:</dt>{" "}
+        <dd className="inline text-foreground break-words">{typeText}</dd>
       </div>
       {cover.isBackstamp && (
         <div className="min-w-0">
-          <span className="text-muted-foreground">Backstamp:</span>{" "}
-          <span className="text-foreground break-words">Yes</span>
+          <dt className="inline text-muted-foreground">Backstamp:</dt>{" "}
+          <dd className="inline text-foreground break-words">Yes</dd>
         </div>
       )}
       {c?.isInstitutional === true && (
         <div className="min-w-0">
-          <span className="text-muted-foreground">Institutional Ownership:</span>{" "}
-          <span className="text-foreground break-words">Yes</span>
+          <dt className="inline text-muted-foreground">Institutional Ownership:</dt>{" "}
+          <dd className="inline text-foreground break-words">Yes</dd>
         </div>
       )}
     </dl>
     {hasDate && (
-      <p className="mt-3 pt-2 border-t border-border/60 text-xs text-muted-foreground break-words">
+      <p className="mt-3 pt-2 border-t border-border/60 text-sm text-muted-foreground break-words">
         Dates seen: {dateText}
       </p>
     )}
@@ -275,6 +277,8 @@ const RecordDetail = () => {
   const { toast } = useToast();
   const { id } = useParams();
   const [api, setApi] = useState<CarouselApi>();
+  // PoC second pass: the image shown large inside the page (null when closed).
+  const [zoomImage, setZoomImage] = useState<ZoomImage | null>(null);
   const [current, setCurrent] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -587,9 +591,9 @@ const RecordDetail = () => {
     return (
       <div className="min-h-screen flex flex-col">
         <Navigation />
-        <div className="flex-1 flex items-center justify-center">
+        <main id={MAIN_CONTENT_ID} tabIndex={-1} className="focus:outline-none flex-1 flex items-center justify-center">
           <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
+        </main>
         <Footer />
       </div>
     );
@@ -599,10 +603,10 @@ const RecordDetail = () => {
     return (
       <div className="min-h-screen flex flex-col">
         <Navigation />
-        <div className="flex-1 flex flex-col items-center justify-center gap-4">
+        <main id={MAIN_CONTENT_ID} tabIndex={-1} className="focus:outline-none flex-1 flex flex-col items-center justify-center gap-4">
           <p className="text-muted-foreground">{error || "Record not found"}</p>
           <Button variant="outline" size="lg" onClick={handleBack}>{backLabel}</Button>
-        </div>
+        </main>
         <Footer />
       </div>
     );
@@ -824,6 +828,31 @@ const RecordDetail = () => {
     { isStaff, regionLabel: regionFieldLabel(brand) },
   );
 
+  // PoC second pass: the page is titled with the marking itself (place, then the wording), with
+  // one line that sums it up. Every part is a value the facts list below already shows.
+  const headingRegion =
+    primaryRegions(record, brand.subregionTiers)
+      .map((r) => r.name)
+      .join(" / ") || record.state;
+  const headingPlace =
+    [record.town, headingRegion].filter((part) => part && part.trim()).join(", ") || typeLabel;
+  const headingWording = record.inscriptionTxt.trim();
+  const summaryFacts = [
+    // Shape names carry their catalog code first ("SL - Straight Line"); the summary drops it.
+    record.isManuscript ? "Manuscript" : record.shapeName.replace(/^[A-Z]+\s+-\s+/, ""),
+    dimensionsDisplay(record),
+    record.colorName ? record.colorName.toLowerCase() : "",
+  ].filter((part) => part && part.trim());
+  const summarySeen =
+    earliestValue && latestValue && earliestValue !== latestValue
+      ? `Seen ${earliestValue} to ${latestValue}.`
+      : earliestValue
+        ? `Seen ${earliestValue}.`
+        : "";
+  const summaryLine = [summaryFacts.length ? `${summaryFacts.join(", ")}.` : "", summarySeen]
+    .filter(Boolean)
+    .join(" ");
+
   const coverCount = associatedCovers.length;
   // Approved links first, then the viewer's own drafts (T92); the count above
   // stays the public number.
@@ -873,25 +902,21 @@ const RecordDetail = () => {
 
 
 
-  const goCoverView = (cover: AssociatedCover) => {
-    if (markingId == null) return;
+  // Where an associated cover card leads: the cover page, or the draft's edit form.
+  const coverViewHref = (cover: AssociatedCover): string | null => {
+    if (markingId == null) return null;
     if (cover.submissionDraftId != null) {
-      navigate(`/record/${markingId}/cover/new?edit=${cover.submissionDraftId}`, {
-        state: { from: location.pathname + location.search },
-      });
-      return;
+      return `/record/${markingId}/cover/new?edit=${cover.submissionDraftId}`;
     }
     const coverId = cover.coverDetails?.id;
-    if (coverId == null || coverId < 0) return;
-    navigate(`/record/${markingId}/cover/${coverId}`, {
-      state: { from: location.pathname + location.search },
-    });
+    if (coverId == null || coverId < 0) return null;
+    return `/record/${markingId}/cover/${coverId}`;
   };
 
   return (
     <div className="min-h-screen flex flex-col">
       <Navigation />
-      <div className="flex-1 bg-background">
+      <main id={MAIN_CONTENT_ID} tabIndex={-1} className="focus:outline-none flex-1 bg-background">
         <div className="max-w-7xl mx-auto px-4 pb-8 pt-3 sm:px-6 lg:px-8">
           <div className="mb-6 flex items-start justify-between gap-4">
             <div className="flex flex-col items-start gap-1">
@@ -906,9 +931,19 @@ const RecordDetail = () => {
                   focus={locationState?.focus ?? null}
                 />
               </div>
-              <h1 className="font-heading text-[2.35rem] font-semibold text-foreground">
-                Marking
+              <p className="mt-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Marking{typeLabel ? ` - ${typeLabel}` : ""}
+              </p>
+              <h1 className="font-heading text-3xl font-semibold leading-tight text-foreground sm:text-[2.35rem]">
+                {headingPlace}
               </h1>
+              {headingWording && (
+                <p className="whitespace-pre-line text-xl font-semibold text-foreground">
+                  &quot;{headingWording}&quot;
+                </p>
+              )}
+              {summaryLine && <p className="text-base text-muted-foreground">{summaryLine}</p>}
+              <span aria-hidden="true" className="mt-2 block h-[3px] w-12 bg-[hsl(var(--brand-gold))]" />
             </div>
             {!record.isRemoved && (
               <AdminEditLink user={user} kind="marking" recordId={record.id} />
@@ -972,10 +1007,11 @@ const RecordDetail = () => {
             </div>
           )}
 
-          <div className="grid items-start lg:grid-cols-2 gap-8">
-            <div className="space-y-6">
-              <Card className="shadow-archival-lg">
-                <CardContent className="p-6">
+          <div className="grid items-start gap-8 md:grid-cols-12 lg:gap-10">
+            <div className="min-w-0 space-y-6 md:col-span-6 lg:col-span-7">
+              {/* PoC second pass: the picture sits on one mat, with no card around it. */}
+              <Card className="border-0 bg-transparent">
+                <CardContent className="p-0">
                   <Carousel setApi={setApi} className="w-full">
                     <CarouselContent>
                       {(galleryImages.length
@@ -999,8 +1035,14 @@ const RecordDetail = () => {
                           img.imageId != null &&
                           !isPlaceholder;
                         const imageFrame = (
-                          <div className="relative flex w-full aspect-[4/3] items-center justify-center rounded border border-border bg-muted overflow-hidden">
-                            <img src={src} alt={alt} className="w-full h-full object-contain" />
+                          <div className="relative flex w-full min-h-[14rem] items-center justify-center rounded bg-muted p-4 overflow-hidden">
+                            {/* The mat takes the picture's height: a large scan is fitted to at most
+                                640px tall, a small tracing is shown at its own size, never blown up. */}
+                            <img
+                              src={src}
+                              alt={alt}
+                              className="h-auto max-h-[min(70vh,640px)] w-auto max-w-full object-contain"
+                            />
                             <div className="absolute top-2 left-2 flex flex-wrap items-center gap-1">
                               {!isPlaceholder && img.isTracing && (
                                 <Badge variant="secondary">Tracing</Badge>
@@ -1025,33 +1067,41 @@ const RecordDetail = () => {
                                 ) : (
                                   imageFrame
                                 )}
-                                {canSetDefaultImage && (
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
+                                {(img.imageUrl || canSetDefaultImage) && (
+                                  // Under the mat, not over it, so they never cover the marking.
+                                  // Card C17: named in text, 44 px tall; same as EntryImageGalleryCard.
+                                  <div className="mt-2 flex flex-wrap justify-end gap-2">
+                                    {canSetDefaultImage && (
                                       <Button
                                         type="button"
                                         variant="outline"
-                                        size="icon"
                                         className={
                                           img.isDefault
-                                            ? "absolute right-2 top-2 h-8 w-8 border-amber-400 bg-amber-100 text-amber-700 hover:bg-amber-100 hover:text-amber-700 disabled:opacity-100"
-                                            : "absolute right-2 top-2 h-8 w-8 bg-background/90"
-                                        }
-                                        aria-label={
-                                          img.isDefault
-                                            ? "Default catalog image"
-                                            : "Set as default catalog image"
+                                            ? "h-auto min-h-11 whitespace-normal border-amber-400 bg-amber-100 text-amber-900 disabled:opacity-100"
+                                            : "h-auto min-h-11 whitespace-normal"
                                         }
                                         disabled={reorderingImages || img.isDefault}
                                         onClick={() => setImageAsDefault(index)}
                                       >
-                                        <Star className={`h-4 w-4 ${img.isDefault ? "fill-amber-500 text-amber-500" : ""}`} />
+                                        <Star
+                                          aria-hidden="true"
+                                          className={`mr-2 h-4 w-4 ${img.isDefault ? "fill-[hsl(var(--brand-gold-ink))] text-[hsl(var(--brand-gold-ink))]" : ""}`}
+                                        />
+                                        {img.isDefault ? "Main picture" : "Use as main picture"}
                                       </Button>
-                                    </TooltipTrigger>
-                                    <TooltipContent>
-                                      {img.isDefault ? "Default catalog image" : "Set as default catalog image"}
-                                    </TooltipContent>
-                                  </Tooltip>
+                                    )}
+                                    {img.imageUrl && (
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        className="h-11"
+                                        onClick={() => setZoomImage({ src: img.imageUrl as string, alt })}
+                                      >
+                                        <ZoomIn className="mr-2 h-4 w-4" aria-hidden="true" />
+                                        Enlarge
+                                      </Button>
+                                    )}
+                                  </div>
                                 )}
                               </div>
                               <ImageFigcaption text={img.description} />
@@ -1063,14 +1113,22 @@ const RecordDetail = () => {
                     {galleryImages.length > 1 && (<><CarouselPrevious className="left-2" /><CarouselNext className="right-2" /></>)}
                   </Carousel>
                   {galleryImages.length > 1 && (
-                    <div className="flex justify-center gap-2 mt-4">
+                    <div className="flex justify-center gap-1 mt-4">
                       {galleryImages.map((_, index) => (
+                        // The dot stays small; the button around it is the 24 px target WCAG 2.5.8 asks for.
                         <button
                           key={index}
+                          type="button"
                           onClick={() => api?.scrollTo(index)}
-                          className={`h-2 rounded-full transition-all ${index === current ? "w-6 bg-primary" : "w-2 bg-muted-foreground/30"}`}
+                          className="flex h-6 min-w-6 items-center justify-center rounded-full"
                           aria-label={`Go to image ${index + 1}`}
-                        />
+                          aria-current={index === current ? "true" : undefined}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`h-2 rounded-full transition-all ${index === current ? "w-6 bg-primary" : "w-2 bg-muted-foreground/60"}`}
+                          />
+                        </button>
                       ))}
                     </div>
                   )}
@@ -1104,7 +1162,9 @@ const RecordDetail = () => {
                   {galleryImages.length === 0 ? (
                     <p className="text-sm text-muted-foreground">No approved images linked to this marking.</p>
                   ) : (
-                    <div className="flex gap-3 overflow-x-auto pb-1">
+                    // Wraps onto more rows rather than scrolling sideways, so no
+                    // thumbnail's buttons are cut off at the card's edge.
+                    <div className="flex flex-wrap gap-3 pb-1">
                       {galleryImages.map((img, idx) => {
                         // issues.md 166: permission and image state are separate
                         // questions. A removed marking is read-only for everyone
@@ -1120,7 +1180,11 @@ const RecordDetail = () => {
                         return (
                           <div
                             key={`${img.imageId ?? img.originalFilename ?? "img"}-${idx}`}
-                            className="flex flex-col items-center gap-1 shrink-0"
+                            // With editor buttons under it, a thumbnail takes up to 18rem
+                            // but never more than the card has; without, just its own size.
+                            className={`flex flex-col items-center gap-1 ${
+                              actionState.showControls ? "w-full min-w-0 max-w-72" : "shrink-0"
+                            }`}
                           >
                             <button
                               type="button"
@@ -1164,6 +1228,7 @@ const RecordDetail = () => {
                                 if (rawImg) openCreateCoverFromImage(rawImg);
                               }}
                               onDelete={() => handleDeleteImage(idx)}
+                              suffix={`picture ${idx + 1}`}
                             />
                           </div>
                         );
@@ -1185,7 +1250,7 @@ const RecordDetail = () => {
               )}
             </div>
 
-            <div className="space-y-6">
+            <div className="min-w-0 space-y-6 md:col-span-6 lg:col-span-5">
               {record.isRemoved && (
                 <div className="flex items-center gap-2 rounded-md border border-muted bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
                   <Info className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -1194,25 +1259,33 @@ const RecordDetail = () => {
               )}
               <Card className="shadow-archival-md">
                 <CardHeader>
-                  <div className="flex items-center justify-between gap-3">
-                    <CardTitle className="font-heading text-lg">Marking Details</CardTitle>
-                    {/* A removed marking is read-only: no edits until it is restored. */}
-                    {!record.isRemoved && (
-                      <div className="flex flex-wrap justify-end gap-2">
-                        <Button variant="outline" size="sm" onClick={goCreateSimilar}>
-                          <Copy className="mr-2 h-4 w-4" />
-                          {SUBMISSION_LABELS.action.createSimilarMarking}
-                        </Button>
-                        <Button variant="outline" size="sm" onClick={goEdit}>
-                          <Pencil className="mr-2 h-4 w-4" />
-                          {SUBMISSION_LABELS.action.submitEditToMarking}
-                        </Button>
-                      </div>
-                    )}
-                  </div>
+                  <CardTitle className="font-heading text-lg">Marking Details</CardTitle>
                 </CardHeader>
                 <CardContent>
                   <MarkingFieldsDisplay rows={detailRows} mode="record" />
+                  {/* A removed marking is read-only: no edits until it is restored.
+                      PoC second pass: the facts come first; these two secondary actions follow
+                      them and wrap, which also stops the page scrolling sideways on a phone. */}
+                  {!record.isRemoved && (
+                    <div className="mt-5 flex flex-wrap gap-2 border-t border-border pt-5">
+                      <Button
+                        variant="outline"
+                        className="h-auto min-h-11 whitespace-normal text-left"
+                        onClick={goCreateSimilar}
+                      >
+                        <Copy className="mr-2 h-4 w-4 shrink-0" />
+                        {SUBMISSION_LABELS.action.createSimilarMarking}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        className="h-auto min-h-11 whitespace-normal text-left"
+                        onClick={goEdit}
+                      >
+                        <Pencil className="mr-2 h-4 w-4 shrink-0" />
+                        {SUBMISSION_LABELS.action.submitEditToMarking}
+                      </Button>
+                    </div>
+                  )}
                 </CardContent>
               </Card>
 
@@ -1220,25 +1293,26 @@ const RecordDetail = () => {
                 <Card className="shadow-archival-md">
                   <CardHeader><CardTitle className="font-heading text-lg">Description</CardTitle></CardHeader>
                   <CardContent>
-                    <p className="text-sm text-muted-foreground leading-relaxed whitespace-pre-line">{record.desc}</p>
+                    <p className="text-base text-foreground leading-relaxed whitespace-pre-line">{record.desc}</p>
                   </CardContent>
                 </Card>
               )}
+            </div>
+          </div>
 
+          {/* PoC second pass: covers, postmasters, notes and citations run the full width under
+              the picture and the facts, so the left column no longer ends in empty space. */}
+          <div className="mt-10 space-y-6">
               <Card className="shadow-archival-md">
                 <CardHeader>
-                  <div className="flex items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <CardTitle className="font-heading text-lg">
                       Associated Covers ({coverCount})
                     </CardTitle>
                     {/* No new covers can be attached to a removed marking. */}
                     {!record.isRemoved && (
                       <div className="flex gap-2">
-                        <Button
-                          size="sm"
-                          onClick={openNewCoverDialog}
-                          className="bg-green-800 hover:bg-green-900 text-white"
-                        >
+                        <Button onClick={openNewCoverDialog} className="h-11">
                           <Plus className="mr-2 h-4 w-4" />
                           {SUBMISSION_LABELS.action.submitNewCover}
                         </Button>
@@ -1273,32 +1347,19 @@ const RecordDetail = () => {
                             markingId != null &&
                             (cover.submissionDraftId != null ||
                               (c?.id != null && c.id > 0));
+                          const coverHref = canOpenCover ? coverViewHref(cover) : null;
                           return (
                             <Card
                               // Draft ids (Submission) and link ids (CoverMarking) are
                               // independent sequences, so prefix them (T92).
                               key={cover.submissionDraftId != null ? `draft-${cover.submissionDraftId}` : `link-${cover.id}`}
+                              // The whole card opens the cover through the title link's stretched
+                              // ::after (below). The card was a role="button" whose name "Open cover
+                              // ..." did not match its visible text (WCAG 2.5.3) and that wrapped the
+                              // admin edit link (a control inside a control).
                               className={`relative shadow-archival-md hover:shadow-archival-lg transition-shadow ${
-                                canOpenCover ? "cursor-pointer" : ""
+                                coverHref ? "cursor-pointer" : ""
                               }`}
-                              onClick={
-                                canOpenCover
-                                  ? () => goCoverView(cover)
-                                  : undefined
-                              }
-                              onKeyDown={
-                                canOpenCover
-                                  ? (e) => {
-                                      if (e.key === "Enter" || e.key === " ") {
-                                        e.preventDefault();
-                                        goCoverView(cover);
-                                      }
-                                    }
-                                  : undefined
-                              }
-                              role={canOpenCover ? "button" : undefined}
-                              tabIndex={canOpenCover ? 0 : undefined}
-                              aria-label={canOpenCover ? `Open cover ${codeLabel}` : undefined}
                             >
                               {cover.submissionDraftId == null && (
                                 <AdminEditLink
@@ -1327,8 +1388,18 @@ const RecordDetail = () => {
                                   </div>
                                   <div className="flex-1 min-w-0">
                                     <div className="flex items-start justify-between gap-3 mb-2 flex-wrap">
-                                      <h3 className="font-heading text-xl font-semibold text-foreground">
-                                        {codeLabel}
+                                      <h3 className="font-heading text-xl font-semibold text-foreground min-w-0 break-words">
+                                        {coverHref ? (
+                                          <Link
+                                            to={coverHref}
+                                            state={{ from: location.pathname + location.search }}
+                                            className="hover:underline focus-visible:outline-none after:absolute after:inset-0 after:rounded-lg after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-offset-2"
+                                          >
+                                            {codeLabel}
+                                          </Link>
+                                        ) : (
+                                          codeLabel
+                                        )}
                                       </h3>
                                       {associatedCoverShowsStatusBadge(cover) && (
                                         <Badge
@@ -1407,7 +1478,6 @@ const RecordDetail = () => {
               {record.citations.length > 0 && (
                 <EntryCitationsCard citations={record.citations} emptyMessage="" />
               )}
-            </div>
           </div>
 
           {isStaff && record.canRemove && (
@@ -1427,7 +1497,7 @@ const RecordDetail = () => {
           )}
 
         </div>
-      </div>
+      </main>
 
       <Dialog open={removeOpen} onOpenChange={(open) => !removing && setRemoveOpen(open)}>
         <DialogContent>
@@ -1486,6 +1556,7 @@ const RecordDetail = () => {
         </AlertDialogContent>
       </AlertDialog>
 
+      <ImageZoomDialog image={zoomImage} onClose={() => setZoomImage(null)} />
       <RestoreVersionDialog
         open={restoreVersionNo != null}
         onOpenChange={(open) => {

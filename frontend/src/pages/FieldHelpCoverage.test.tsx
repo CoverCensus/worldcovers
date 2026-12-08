@@ -1,7 +1,8 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Route, Routes } from "react-router-dom";
+import { TestRouter } from "@/test/TestRouter";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import Contribute from "./Contribute";
 import CoverEdit from "./CoverEdit";
@@ -49,9 +50,9 @@ beforeAll(() => {
 beforeEach(() => jest.clearAllMocks());
 
 function open(path: string, route: string, page: React.ReactElement) {
-  render(<TooltipProvider delayDuration={0}><MemoryRouter initialEntries={[path]}><Routes>
+  render(<TooltipProvider delayDuration={0}><TestRouter initialEntries={[path]}><Routes>
     <Route path={route} element={page} />
-  </Routes></MemoryRouter></TooltipProvider>);
+  </Routes></TestRouter></TooltipProvider>);
 }
 
 const help = (label: string) => screen.getByRole("button", { name: `Help for ${label}` });

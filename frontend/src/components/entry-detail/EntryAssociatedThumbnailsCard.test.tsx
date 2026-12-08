@@ -41,18 +41,17 @@ describe("EntryAssociatedThumbnailsCard", () => {
       />,
     );
 
-    const left = screen.getAllByRole("button", { name: "Move thumbnail left" })[0];
-    const setDefault = screen.getAllByRole("button", {
-      name: "Set as default catalog thumbnail",
-    })[0];
-    const move = screen.getAllByRole("button", {
-      name: "Move image to another record",
-    })[0];
-    const remove = screen.getAllByRole("button", { name: "Delete image" })[0];
+    const left = screen.getAllByRole("button", { name: "Move left, picture 1" })[0];
+    const setDefault = screen.getAllByRole("button", { name: "Main picture, picture 1" })[0];
+    const move = screen.getAllByRole("button", { name: "Move to another record, picture 1" })[0];
+    const remove = screen.getAllByRole("button", { name: "Delete, picture 1" })[0];
 
     expect(left.parentElement).toBe(setDefault.parentElement);
     expect(move.parentElement).toBe(remove.parentElement);
     expect(left.parentElement).not.toBe(move.parentElement);
+    // Visible names, and each thumbnail's buttons tell the pictures apart.
+    expect(screen.getByRole("button", { name: "Use as main picture, picture 2" })).toBeTruthy();
+    expect(screen.getAllByText("Delete")).toHaveLength(2);
   });
 
   it("shows record actions without an empty reorder row for one image", () => {
@@ -68,9 +67,9 @@ describe("EntryAssociatedThumbnailsCard", () => {
       />,
     );
 
-    expect(screen.queryByRole("button", { name: "Move thumbnail left" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Move image to another record" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Delete image" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Move left, picture 1" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Move to another record, picture 1" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Delete, picture 1" })).toBeTruthy();
   });
 
   // Workspace issues.md #180 / Trello T37: the cover screen used to hide
@@ -91,11 +90,11 @@ describe("EntryAssociatedThumbnailsCard", () => {
       />,
     );
 
-    const move = screen.getByRole("button", { name: "Move to marking" });
+    const move = screen.getByRole("button", { name: "Move to marking, picture 1" });
     expect(move.hasAttribute("disabled")).toBe(true);
     expect(screen.getByText(/no associated Marking/)).toBeTruthy();
     // Delete is unaffected by a missing move destination.
-    expect(screen.getByRole("button", { name: "Delete image" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.getByRole("button", { name: "Delete, picture 1" }).hasAttribute("disabled")).toBe(false);
   });
 
   it("shows move and delete disabled for an unsaved image instead of hiding them", () => {
@@ -112,8 +111,8 @@ describe("EntryAssociatedThumbnailsCard", () => {
       />,
     );
 
-    expect(screen.getByRole("button", { name: "Move to marking" }).hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("button", { name: "Delete image" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Move to marking, picture 1" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Delete, picture 1" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByText(/not been saved/)).toBeTruthy();
   });
 });

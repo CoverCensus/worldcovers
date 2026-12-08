@@ -1,6 +1,6 @@
-import { ArrowDown, ArrowUp, Crop, ImagePlus, RotateCw, Star, Trash2, Type } from "lucide-react";
+import { ArrowLeft, ArrowRight, Crop, ImagePlus, RotateCw, Star, Trash2, Type } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
+import { PictureAction } from "@/components/PictureTileActions";
 import type { ImageActionState } from "@/lib/imageActionState";
 
 /**
@@ -43,6 +43,7 @@ export function ThumbnailImageActions({
   onEditCaption,
   onCreateCoverFromImage,
   onDelete,
+  suffix,
 }: {
   state: ImageActionState;
   canReorder: boolean;
@@ -59,6 +60,11 @@ export function ThumbnailImageActions({
   onEditCaption?: () => void;
   onCreateCoverFromImage: () => void;
   onDelete: () => void;
+  /**
+   * Said after each button's name by screen readers ("Crop, picture 2"), so the
+   * buttons under different thumbnails have different names.
+   */
+  suffix?: string;
 }) {
   // A visitor without editor rights sees nothing at all. A disabled control
   // still advertises a capability, which is misleading rather than helpful.
@@ -69,119 +75,70 @@ export function ThumbnailImageActions({
   // has nothing to persist.
   const blocked = state.disabledReason != null;
 
+  // Card C17: every action has its name on screen and a 44 px target. Two
+  // columns keep the cluster under its thumbnail instead of one long row.
+  // Up to 18rem wide, but never wider than the space it has (320 px screens,
+  // zoom), so the buttons wrap their text instead of running off the card.
   return (
-    <div className="flex flex-col items-center gap-0.5">
-      {canReorder && (
-        <div className="flex items-center justify-center gap-0.5">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6"
-            aria-label="Move thumbnail left"
-            disabled={reordering || blocked || isFirst}
-            onClick={() => onMoveBy(-1)}
-          >
-            <ArrowUp className="h-3 w-3 -rotate-90" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6"
-            aria-label="Move thumbnail right"
-            disabled={reordering || blocked || isLast}
-            onClick={() => onMoveBy(1)}
-          >
-            <ArrowDown className="h-3 w-3 -rotate-90" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className={
-              isDefault
-                ? "h-6 w-6 text-amber-600 hover:text-amber-600 disabled:opacity-100"
-                : "h-6 w-6"
-            }
-            aria-label="Set as default catalog thumbnail"
-            title={isDefault ? "Default catalog thumbnail" : "Set as default catalog thumbnail"}
-            disabled={reordering || blocked || isDefault}
-            onClick={onSetDefault}
-          >
-            <Star className={`h-3 w-3 ${isDefault ? "fill-amber-500 text-amber-500" : ""}`} />
-          </Button>
-        </div>
-      )}
-      <div className="flex items-center justify-center gap-0.5">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="h-6 w-6"
-          aria-label="Crop the marking out of this image"
-          title="Crop marking"
-          disabled={reordering || blocked}
-          onClick={onCrop}
-        >
-          <Crop className="h-3 w-3" />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="h-6 w-6"
-          aria-label="Rotate this image"
-          title="Rotate image"
-          disabled={reordering || blocked}
-          onClick={onRotate}
-        >
-          <RotateCw className="h-3 w-3" />
-        </Button>
+    <div className="flex w-full min-w-0 max-w-72 flex-col items-stretch gap-1">
+      <div className="grid grid-cols-2 gap-1">
+        {canReorder && (
+          <>
+            <PictureAction
+              suffix={suffix}
+              label="Move left"
+              icon={<ArrowLeft />}
+              disabled={reordering || blocked || isFirst}
+              onClick={() => onMoveBy(-1)}
+            />
+            <PictureAction
+              suffix={suffix}
+              label="Move right"
+              icon={<ArrowRight />}
+              disabled={reordering || blocked || isLast}
+              onClick={() => onMoveBy(1)}
+            />
+            <PictureAction
+              suffix={suffix}
+              label={isDefault ? "Main picture" : "Use as main picture"}
+              icon={<Star className={isDefault ? "fill-amber-500 text-amber-600" : undefined} />}
+              disabled={reordering || blocked || isDefault}
+              onClick={onSetDefault}
+            />
+          </>
+        )}
+        <PictureAction suffix={suffix} label="Crop" icon={<Crop />} disabled={reordering || blocked} onClick={onCrop} />
+        <PictureAction suffix={suffix} label="Turn" icon={<RotateCw />} disabled={reordering || blocked} onClick={onRotate} />
         {onEditCaption && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6"
-            aria-label="Edit this image's caption"
-            title="Edit caption"
+          <PictureAction
+              suffix={suffix}
+            label="Edit caption"
+            icon={<Type />}
             disabled={reordering || blocked}
             onClick={onEditCaption}
-          >
-            <Type className="h-3 w-3" />
-          </Button>
+          />
         )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="h-6 w-6"
-          aria-label="Create a cover from this image"
-          title="Create cover from this image"
+        <PictureAction
+              suffix={suffix}
+          label="Create cover"
+          icon={<ImagePlus />}
           disabled={reordering || blocked}
           onClick={onCreateCoverFromImage}
-        >
-          <ImagePlus className="h-3 w-3" />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="h-6 w-6 text-destructive hover:text-destructive"
-          aria-label="Delete image"
-          title="Delete image"
+        />
+        <PictureAction
+              suffix={suffix}
+          label="Delete"
+          icon={<Trash2 />}
+          destructive
           disabled={reordering || blocked || deleting}
           onClick={onDelete}
-        >
-          <Trash2 className="h-3 w-3" />
-        </Button>
+        />
       </div>
       {state.disabledReason && (
         // Rendered as text, not only as a `title` tooltip. A tooltip on a
         // disabled button is unreliable to reach and invisible to anyone not
         // hovering -- which is the failure mode issues.md 166 is about.
-        <p className="max-w-[10rem] text-center text-[10px] leading-tight text-muted-foreground">
+        <p className="text-center text-sm leading-snug text-muted-foreground">
           {state.disabledReason}
         </p>
       )}

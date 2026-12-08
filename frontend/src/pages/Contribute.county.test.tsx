@@ -2,7 +2,8 @@
 // Trello T70 -- a county on the Marking form: picked under the state, carried
 // through draft resume and edit prefill, sent beside state and town.
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Route, Routes } from "react-router-dom";
+import { TestRouter } from "@/test/TestRouter";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import Contribute from "./Contribute";
 import { createSubmission, getSubmission } from "@/services/submissions";
@@ -59,10 +60,10 @@ beforeEach(() => {
 });
 
 function open(path: string, route: string) {
-  return render(<TooltipProvider><MemoryRouter initialEntries={[path]}><Routes>
+  return render(<TooltipProvider><TestRouter initialEntries={[path]}><Routes>
     <Route path={route} element={<Contribute />} />
     <Route path="/dashboard" element={<div>Saved</div>} />
-  </Routes></MemoryRouter></TooltipProvider>);
+  </Routes></TestRouter></TooltipProvider>);
 }
 
 it("resumes a draft's county by the state's id and sends id and name with the draft", async () => {

@@ -8,7 +8,7 @@
  */
 import { AlertTriangle } from "lucide-react";
 
-import imageNotAvailable from "@/assets/image-not-available.jpg";
+import imageNotAvailable from "@/assets/image-not-available.svg";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 

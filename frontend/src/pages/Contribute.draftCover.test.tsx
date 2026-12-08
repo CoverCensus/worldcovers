@@ -2,7 +2,8 @@
 // Trello T92 -- on a Marking edit, a whole-cover upload becomes a Cover draft
 // for the published Marking and leaves the edit.
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Route, Routes } from "react-router-dom";
+import { TestRouter } from "@/test/TestRouter";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import Contribute from "./Contribute";
 import { createSubmission } from "@/services/submissions";
@@ -67,10 +68,10 @@ beforeEach(() => {
 });
 
 function open(path: string, route: string) {
-  return render(<TooltipProvider><MemoryRouter initialEntries={[path]}><Routes>
+  return render(<TooltipProvider><TestRouter initialEntries={[path]}><Routes>
     <Route path={route} element={<Contribute />} />
     <Route path="/record/:id/cover/new" element={<div>Cover editor</div>} />
-  </Routes></MemoryRouter></TooltipProvider>);
+  </Routes></TestRouter></TooltipProvider>);
 }
 
 const offer = /Make this a Cover for this Marking/;

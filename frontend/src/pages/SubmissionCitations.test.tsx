@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Route, Routes } from "react-router-dom";
+import { TestRouter } from "@/test/TestRouter";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import Contribute from "./Contribute";
 import CoverEdit from "./CoverEdit";
@@ -56,11 +57,11 @@ beforeEach(() => {
 });
 
 function open(path: string, route: string, page: React.ReactNode) {
-  return render(<TooltipProvider><MemoryRouter initialEntries={[path]}><Routes>
+  return render(<TooltipProvider><TestRouter initialEntries={[path]}><Routes>
     <Route path={route} element={page} />
     <Route path="/dashboard" element={<div>Saved</div>} />
     <Route path="/record/:id" element={<div>Saved</div>} />
-  </Routes></MemoryRouter></TooltipProvider>);
+  </Routes></TestRouter></TooltipProvider>);
 }
 
 it.each(["Marking", "Cover"])("resumes and saves both %s Citation selections and details", async (kind) => {

@@ -1,7 +1,7 @@
-import { ArrowDown, ArrowUp, Crop, Replace, RotateCw, Star, Trash2, Type } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { ArrowLeft, ArrowRight, Crop, Replace, RotateCw, Star, Trash2, Type } from "lucide-react";
+import { PictureAction } from "@/components/PictureTileActions";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import imageNotAvailable from "@/assets/image-not-available.jpg";
+import imageNotAvailable from "@/assets/image-not-available.svg";
 import type { CarouselApi } from "@/components/ui/carousel";
 import type { EntryGalleryImage } from "./types";
 import { UNSAVED_IMAGE_REASON } from "@/lib/coverImageActionState";
@@ -78,7 +78,9 @@ export function EntryAssociatedThumbnailsCard({
         {images.length === 0 ? (
           <p className="text-sm text-muted-foreground">{emptyMessage}</p>
         ) : (
-          <div className="flex gap-3 overflow-x-auto pb-1">
+          // Wraps onto more rows rather than scrolling sideways, so no
+          // thumbnail's buttons are cut off at the card's edge.
+          <div className="flex flex-wrap gap-3 pb-1">
             {images.map((img, idx) => {
               // Unsaved rows (draft previews, uploads not yet saved) cannot be
               // moved or deleted; that reason wins over a missing destination.
@@ -93,10 +95,19 @@ export function EntryAssociatedThumbnailsCard({
                 onDeleteImage && !onMoveImage && !onCropImage ? deleteReason : null,
                 (onEditCaption || onRotateImage) && unsaved ? UNSAVED_IMAGE_REASON : null,
               ].filter((r, i, all): r is string => r != null && all.indexOf(r) === i);
+              const showReorder = Boolean(canReorder && onMoveBy && onSetDefault);
+              const showRecordActions = Boolean(
+                onMoveImage || onCropImage || onRotateImage || onDeleteImage || onEditCaption,
+              );
+              const hasActions = Boolean(canReorder || onDeleteImage || onMoveImage || onRotateImage);
+              // Screen readers hear "Crop, picture 2", so each thumbnail's buttons differ.
+              const suffix = `picture ${idx + 1}`;
               return (
               <div
                 key={`${img.imageId ?? img.originalFilename ?? "img"}-${idx}`}
-                className="flex flex-col items-center gap-1 shrink-0"
+                // With buttons under it, a thumbnail takes up to 18rem but never
+                // more than the card has; without, just its own size.
+                className={`flex flex-col items-center gap-1 ${hasActions ? "w-full min-w-0 max-w-72" : "shrink-0"}`}
               >
                 <button
                   type="button"
@@ -110,122 +121,84 @@ export function EntryAssociatedThumbnailsCard({
                     className="h-full w-full object-contain bg-muted"
                   />
                 </button>
-                {(canReorder || onDeleteImage || onMoveImage || onRotateImage) && (
-                  <div className="flex flex-col items-center gap-0.5">
-                    {canReorder && onMoveBy && onSetDefault && (
-                      <div className="flex items-center justify-center gap-0.5">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="h-6 w-6"
-                          aria-label="Move thumbnail left"
+                {hasActions && (
+                  // Card C17: every action has its name on screen and a 44 px
+                  // target, as on the marking screen (ThumbnailImageActions).
+                  <div className="flex w-full flex-col items-stretch gap-1">
+                    {showReorder && onMoveBy && onSetDefault && (
+                      <div className="grid grid-cols-2 gap-1">
+                        <PictureAction
+                          label="Move left"
+                          icon={<ArrowLeft />}
+                          suffix={suffix}
                           disabled={reorderingImages || idx === 0}
                           onClick={() => onMoveBy(idx, -1)}
-                        >
-                          <ArrowUp className="h-3 w-3 -rotate-90" />
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="h-6 w-6"
-                          aria-label="Move thumbnail right"
+                        />
+                        <PictureAction
+                          label="Move right"
+                          icon={<ArrowRight />}
+                          suffix={suffix}
                           disabled={reorderingImages || idx === images.length - 1}
                           onClick={() => onMoveBy(idx, 1)}
-                        >
-                          <ArrowDown className="h-3 w-3 -rotate-90" />
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className={
-                            img.isDefault
-                              ? "h-6 w-6 text-amber-600 hover:text-amber-600 disabled:opacity-100"
-                              : "h-6 w-6"
-                          }
-                          aria-label="Set as default catalog thumbnail"
+                        />
+                        <PictureAction
+                          label={img.isDefault ? "Main picture" : "Use as main picture"}
+                          icon={<Star className={img.isDefault ? "fill-amber-500 text-amber-600" : undefined} />}
+                          suffix={suffix}
                           disabled={reorderingImages || img.isDefault}
                           onClick={() => onSetDefault(idx)}
-                        >
-                          <Star className={`h-3 w-3 ${img.isDefault ? "fill-amber-500 text-amber-500" : ""}`} />
-                        </Button>
+                        />
                       </div>
                     )}
-                    {(onMoveImage || onCropImage || onRotateImage || onDeleteImage || onEditCaption) && (
-                      <div className="flex items-center justify-center gap-0.5">
+                    {showRecordActions && (
+                      <div className="grid grid-cols-2 gap-1">
                         {onEditCaption && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="h-6 w-6"
-                            aria-label="Edit this image's caption"
-                            title="Edit caption"
+                          <PictureAction
+                            label="Edit caption"
+                            icon={<Type />}
+                            suffix={suffix}
                             disabled={reorderingImages || unsaved}
                             onClick={() => onEditCaption(idx)}
-                          >
-                            <Type className="h-3 w-3" />
-                          </Button>
+                          />
                         )}
                         {onCropImage && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="h-6 w-6"
-                            aria-label={cropImageLabel ?? "Crop into another record"}
-                            title={cropImageLabel ?? "Crop"}
+                          <PictureAction
+                            label={cropImageLabel ?? "Crop into another record"}
+                            icon={<Crop />}
+                            suffix={suffix}
                             disabled={reorderingImages || cropReason != null}
                             onClick={() => onCropImage(idx)}
-                          >
-                            <Crop className="h-3 w-3" />
-                          </Button>
+                          />
                         )}
                         {onRotateImage && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="h-6 w-6"
-                            aria-label="Rotate this image"
-                            title="Rotate"
+                          <PictureAction
+                            label="Turn"
+                            icon={<RotateCw />}
+                            suffix={suffix}
                             disabled={reorderingImages || unsaved}
                             onClick={() => onRotateImage(idx)}
-                          >
-                            <RotateCw className="h-3 w-3" />
-                          </Button>
+                          />
                         )}
                         {onMoveImage && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="h-6 w-6"
-                            aria-label={moveImageLabel ?? "Move image to another record"}
-                            title={moveImageLabel ?? "Move image"}
+                          <PictureAction
+                            label={moveImageLabel ?? "Move to another record"}
+                            icon={<Replace />}
+                            suffix={suffix}
                             disabled={reorderingImages || moveReason != null}
                             onClick={() => onMoveImage(idx)}
-                          >
-                            <Replace className="h-3 w-3" />
-                          </Button>
+                          />
                         )}
                         {onDeleteImage && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="h-6 w-6 text-destructive hover:text-destructive"
-                            aria-label="Delete image"
-                            title="Delete image"
+                          <PictureAction
+                            label="Delete"
+                            icon={<Trash2 />}
+                            suffix={suffix}
+                            destructive
                             disabled={
                               reorderingImages || unsaved || deletingImageId === img.imageId
                             }
                             onClick={() => onDeleteImage(idx)}
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </Button>
+                          />
                         )}
                       </div>
                     )}
@@ -233,7 +206,7 @@ export function EntryAssociatedThumbnailsCard({
                       // Text, not only a tooltip (issues.md 166 / #180).
                       <p
                         key={reason}
-                        className="max-w-[10rem] text-center text-[10px] leading-tight text-muted-foreground"
+                        className="text-center text-sm leading-snug text-muted-foreground"
                       >
                         {reason}
                       </p>

@@ -42,7 +42,7 @@ const renderActions = (
     />,
   );
 
-const crop = () => screen.getByRole("button", { name: "Crop the marking out of this image" });
+const crop = () => screen.getByRole("button", { name: "Crop" });
 
 describe("ThumbnailImageActions", () => {
   it("keeps crop and move on screen, disabled, when the image is not saved yet", () => {
@@ -52,7 +52,7 @@ describe("ThumbnailImageActions", () => {
     expect(crop().hasAttribute("disabled")).toBe(true);
     expect(
       screen
-        .getByRole("button", { name: "Create a cover from this image" })
+        .getByRole("button", { name: "Create cover" })
         .hasAttribute("disabled"),
     ).toBe(true);
   });
@@ -75,12 +75,12 @@ describe("ThumbnailImageActions", () => {
   it("offers Rotate beside Crop, under the same saved-image rule (Trello T66)", () => {
     const onRotate = jest.fn();
     renderActions(imageActionState({ imageId: 5869, isStaff: true, isRemoved: false }), { onRotate });
-    screen.getByRole("button", { name: "Rotate this image" }).click();
+    screen.getByRole("button", { name: "Turn" }).click();
     expect(onRotate).toHaveBeenCalledTimes(1);
 
     renderActions(imageActionState({ imageId: null, isStaff: true, isRemoved: false }));
     expect(
-      screen.getAllByRole("button", { name: "Rotate this image" })[1].hasAttribute("disabled"),
+      screen.getAllByRole("button", { name: "Turn" })[1].hasAttribute("disabled"),
     ).toBe(true);
   });
 
@@ -91,6 +91,20 @@ describe("ThumbnailImageActions", () => {
     renderActions(imageActionState({ imageId: 5869, isStaff: true, isRemoved: false }));
 
     expect(screen.queryByRole("button", { name: /another marking/i })).toBeNull();
+  });
+
+  it("names every action in visible text on a 44 px target (card C17)", () => {
+    renderActions(imageActionState({ imageId: 5869, isStaff: true, isRemoved: false }), { onEditCaption: noop });
+
+    const buttons = screen.getAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "Move left", "Move right", "Use as main picture", "Crop", "Turn", "Edit caption", "Create cover", "Delete",
+    ]);
+    for (const button of buttons) {
+      // The name comes from the text itself, so it always matches what is shown (WCAG 2.5.3).
+      expect(button.hasAttribute("aria-label")).toBe(false);
+      expect(button.className).toContain("min-h-11");
+    }
   });
 
   it("renders nothing at all for a visitor without editor rights", () => {
@@ -109,7 +123,7 @@ describe("ThumbnailImageActions", () => {
     renderActions(imageActionState({ imageId: 5869, isStaff: true, isRemoved: false }));
 
     expect(
-      screen.getByRole("button", { name: "Create a cover from this image" }).hasAttribute("disabled"),
+      screen.getByRole("button", { name: "Create cover" }).hasAttribute("disabled"),
     ).toBe(false);
     expect(screen.queryByRole("button", { name: /move image to a cover/i })).toBeNull();
   });

@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Route, Routes } from "react-router-dom";
+import { TestRouter } from "@/test/TestRouter";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import Contribute from "./Contribute";
 import { createSubmission, getSubmission } from "@/services/submissions";
@@ -59,11 +60,11 @@ beforeEach(() => {
 });
 
 function openForm(path: string) {
-  render(<TooltipProvider><MemoryRouter initialEntries={[path]}><Routes>
+  render(<TooltipProvider><TestRouter initialEntries={[path]}><Routes>
     <Route path="/contribute" element={<Contribute />} />
     <Route path="/edit/:id" element={<Contribute />} />
     <Route path="/dashboard" element={null} />
-  </Routes></MemoryRouter></TooltipProvider>);
+  </Routes></TestRouter></TooltipProvider>);
 }
 
 it("shows a marking's current images read-only on Submit Edit", async () => {

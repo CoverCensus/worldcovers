@@ -446,7 +446,7 @@ export default function CoverSubmissionDetail({ initialSubmission = null }: Cove
             : "Pending";
   const statusBadgeClassName =
     normalizedStatus === "approved"
-      ? "rounded-full border border-green-700 bg-green-600 px-3 py-1 text-xs font-semibold text-white shadow-sm hover:bg-green-600"
+      ? "rounded-full border border-green-800 bg-green-700 px-3 py-1 text-xs font-semibold text-white shadow-sm hover:bg-green-700"
       : normalizedStatus === "rejected"
         ? "rounded-full border border-red-700 bg-red-600 px-3 py-1 text-xs font-semibold text-white shadow-sm hover:bg-red-600"
         : normalizedStatus === "needs_revision"
@@ -597,7 +597,7 @@ export default function CoverSubmissionDetail({ initialSubmission = null }: Cove
                     type="button"
                     onClick={() => void submitDecision("approve")}
                     disabled={submitting || unsupportedFields.length > 0 || (sd.requires_catalog_marking && !markingCode.trim())}
-                    className="bg-green-600 hover:bg-green-700"
+                    className="bg-green-700 hover:bg-green-800"
                   >
                     <CheckCircle className="mr-2 h-4 w-4" />
                     {submitting ? "Submitting..." : "Approve"}

@@ -2,9 +2,18 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Navigate, Routes, Route, useLocation, useParams } from "react-router-dom";
+import {
+  createBrowserRouter,
+  Navigate,
+  Route,
+  RouterProvider,
+  Routes,
+  useLocation,
+  useParams,
+} from "react-router-dom";
 import { lazy, Suspense } from "react";
 import { ScrollToTop } from "@/components/ScrollToTop";
+import { SkipLink } from "@/components/SkipLink";
 import { RequireAuth } from "@/components/RequireAuth";
 import { Spinner } from "@/components/ui/spinner";
 import Index from "./pages/Index";
@@ -42,12 +51,10 @@ function LegacySubmissionRedirect() {
   return <Navigate to={`/submission/${id}${location.search}${location.hash}`} replace />;
 }
 
-const App = () => (
-  <QueryClientProvider client={queryClient}>
-    <TooltipProvider>
-      <Toaster />
-      <Sonner />
-      <BrowserRouter>
+// The skip link comes first so it is the first Tab stop on every page (WCAG 2.4.1).
+const AppRoutes = () => (
+      <>
+        <SkipLink />
         <ScrollToTop>
           <Suspense fallback={<Spinner fullScreen />}>
           <Routes>
@@ -143,7 +150,22 @@ const App = () => (
           </Routes>
           </Suspense>
         </ScrollToTop>
-      </BrowserRouter>
+      </>
+);
+
+// The pages stay one <Routes> tree, mounted under a single splat route of a
+// data router. Only a data router supports useBlocker, which the Contribute
+// form uses to warn before unsaved input is lost. This is React Router's
+// documented incremental step from <BrowserRouter>:
+// https://reactrouter.com/6.30.1/upgrading/v6-data
+const router = createBrowserRouter([{ path: "*", element: <AppRoutes /> }]);
+
+const App = () => (
+  <QueryClientProvider client={queryClient}>
+    <TooltipProvider>
+      <Toaster />
+      <Sonner />
+      <RouterProvider router={router} />
     </TooltipProvider>
   </QueryClientProvider>
 );

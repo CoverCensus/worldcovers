@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Navigation } from "@/components/Navigation";
+import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { Footer } from "@/components/Footer";
 import { SupportApmc } from "@/components/SupportApmc";
 import { Search, BookOpen, Users, Database } from "lucide-react";
@@ -171,7 +172,8 @@ const Index = () => {
   return (
     <div className="min-h-screen flex flex-col">
       <Navigation />
-      
+
+      <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 focus:outline-none">
       {/* Hero Section */}
       <section className="relative bg-gradient-to-br from-background to-secondary overflow-hidden">
         {brand.heroImageUrl && (
@@ -359,6 +361,7 @@ const Index = () => {
           </div>
         </section>
       )}
+      </main>
 
       <Footer />
     </div>

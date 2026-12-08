@@ -16,17 +16,10 @@ import {
   isCoverTypeCode,
   normalizeCoverType,
 } from "@/lib/coverTypes";
-import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import {
-  ArrowLeft,
-  ArrowRight,
-  ChevronDown,
-  Loader2,
-  RotateCw,
-  Star,
-  Trash2,
-  Upload,
-} from "lucide-react";
+import { FieldError } from "@/components/FieldError";
+import { fieldErrorProps } from "@/lib/fieldErrorProps";
+import { useLocation, useNavigate, useParams, useSearchParams, type NavigateOptions, type To } from "react-router-dom";
+import { ArrowLeft, ChevronDown, Loader2, Upload } from "lucide-react";
 import { OpenFullSizeLink } from "@/components/OpenFullSizeLink";
 import axios from "axios";
 import {
@@ -39,7 +32,7 @@ import { getCoverById } from "@/services/covers";
 
 import { Navigation } from "@/components/Navigation";
 import { Footer } from "@/components/Footer";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -63,6 +56,11 @@ import { WrongImageKindWarning } from "@/components/WrongImageKindWarning";
 import { LowResolutionImageWarning } from "@/components/LowResolutionImageWarning";
 import { LocalRotateImageDialog } from "@/components/LocalRotateImageDialog";
 import { CoverReviewBanner } from "@/components/CoverReviewBanner";
+import { MAIN_CONTENT_ID } from "@/components/SkipLink";
+import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
+import { PictureTileActions } from "@/components/PictureTileActions";
+import { SubmissionSent } from "@/pages/SubmissionSent";
+import { SENT_STATE_KEY, readSentSummary, type SubmissionSentSummary } from "@/lib/submissionSent";
 import { looksLikeWrongKind, measureImageFile } from "@/lib/imageShape";
 import { isBelowPreferredImageDpi, measureImageDpi } from "@/lib/imageResolution";
 import {
@@ -243,7 +241,17 @@ function scrollToFirstFieldError(
   }
 }
 
+/**
+ * The Cover form's route element. After a Submit the form replaces its own
+ * history entry with one that carries what was sent, and this shows the "Sent"
+ * confirmation (card C6) in its place.
+ */
 export default function CoverEdit() {
+  const sent = readSentSummary(useLocation().state);
+  return sent ? <SubmissionSent summary={sent} /> : <CoverEditForm />;
+}
+
+function CoverEditForm() {
   const { toast } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -252,8 +260,9 @@ export default function CoverEdit() {
   const user = useAuth();
   // Editor-only "Submit & Approve" next to "Submit for Review".
   // Same roles canReviewSubmission accepts; see approveSubmittedEntry.
-  const showSubmitAndApprove =
+  const isStateEditor =
     user?.role === "editor" || user?.role === "administrator" || user?.is_superuser === true;
+  const showSubmitAndApprove = isStateEditor;
 
   const markingId = params.id ? parseInt(String(params.id).replace(/^api-/, ""), 10) : NaN;
   const routeCoverId = params.coverId ? parseInt(String(params.coverId).replace(/^api-/, ""), 10) : null;
@@ -363,9 +372,13 @@ export default function CoverEdit() {
   const [referenceDetailsById, setReferenceDetailsById] = useState<Record<number, ReferenceDetailInput>>({});
 
   const citationsLoadedRef = useRef(false);
+  // The same fact as citationsLoadedRef, as state, so the leave-page guard
+  // knows when the page has finished filling the form by itself.
+  const [citationsLoaded, setCitationsLoaded] = useState(false);
 
   useEffect(() => {
     citationsLoadedRef.current = false;
+    setCitationsLoaded(false);
   }, [routeCoverId, mode, editSubmissionId]);
 
   // Resume an existing cover draft from My Submissions (?edit=submissionId).
@@ -618,6 +631,7 @@ export default function CoverEdit() {
         setReferenceDetailsById((prev) => ({ ...details, ...prev }));
       }
       citationsLoadedRef.current = true;
+      setCitationsLoaded(true);
     }).catch(() => {
       if (!cancelled) setReferenceWorksError("Could not load Citations. Reload before saving.");
     });
@@ -949,6 +963,43 @@ export default function CoverEdit() {
     return true;
   };
 
+  // Everything the person can enter, as one comparable string, so leaving the
+  // page with unsaved input can be caught (see useUnsavedChangesGuard).
+  const enteredValuesSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        type, isInstitutional, isBackstamp, displaySubmitterName, description, coverDate,
+        noCoverImage, contributorComment, removedExistingImageKeys, savedCaptionEdits,
+        referenceDetailsById,
+        referenceWorkIds: selectedReferenceWorks.map((work) => work.id),
+        gallery: gallery.map((item) =>
+          item.kind === "pending"
+            ? [item.key, item.upload.tracing, item.upload.description]
+            : [item.key, item.img.isTracing === true],
+        ),
+      }),
+    [
+      type, isInstitutional, isBackstamp, displaySubmitterName, description, coverDate,
+      noCoverImage, contributorComment, removedExistingImageKeys, savedCaptionEdits,
+      referenceDetailsById, selectedReferenceWorks, gallery,
+    ],
+  );
+  const unsavedGuard = useUnsavedChangesGuard({
+    snapshot: enteredValuesSnapshot,
+    // Not ready while the page is still filling the form by itself: the cover
+    // being edited, a resumed draft, a cover being copied, and their citations
+    // and pictures.
+    ready:
+      !loading &&
+      draftLoadDone &&
+      !imagesLoading &&
+      (citationSourceCoverId == null || citationsLoaded || referenceWorksError != null) &&
+      (copySourceCoverId == null || copySource != null || copySourceError != null),
+    description:
+      "What you have entered on this form has not been saved and will be lost. " +
+      "To keep it, stay on this page and choose Save as Draft.",
+  });
+
   // Save a cover draft (asDraft=true) or submit it for editor review (asDraft=false).
   // Both create a Submission via createSubmission; only the save_as_draft flag and
   // the post-success toast/navigation differ. A submitted cover goes through the same
@@ -1148,6 +1199,13 @@ export default function CoverEdit() {
       }
 
       const writeResult = await createSubmission(form);
+      // Saved on the server: each navigation below must not ask about unsaved
+      // input. Leaving is allowed right before navigating (not here), so the
+      // catch below can protect the input again if a later step throws.
+      const leaveTo = (to: To, options?: NavigateOptions) => {
+        unsavedGuard.allowLeaving();
+        navigate(to, options);
+      };
 
       if (approve && !asDraft) {
         const submittedId = writeResult.submissionId ?? editSubmissionId;
@@ -1161,7 +1219,7 @@ export default function CoverEdit() {
           });
           // Same cover path the review screen's "View cover" toast uses.
           const coverId = outcome.result.coverId;
-          navigate(coverId != null ? `/record/${markingId}/cover/${coverId}` : returnPath());
+          leaveTo(coverId != null ? `/record/${markingId}/cover/${coverId}` : returnPath());
         } else {
           // The submission exists and is pending; send the editor where a
           // plain submit would, with the reason approval failed.
@@ -1170,7 +1228,7 @@ export default function CoverEdit() {
             description: `It is waiting in the review queue. ${outcome.error}`,
             variant: "destructive",
           });
-          navigate("/dashboard", { state: { tab: "submissions" } });
+          leaveTo("/dashboard", { state: { tab: "submissions" } });
         }
       } else if (asDraft) {
         toast({
@@ -1180,8 +1238,10 @@ export default function CoverEdit() {
         // Return to wherever the editor opened this form from (dashboard, record,
         // or submission detail); returnPath honors location.state.from and
         // falls back to the parent marking record.
-        navigate(returnPath());
-      } else {
+        leaveTo(returnPath());
+      } else if (isStateEditor) {
+        // The Sent page (card C6) is for contributors; editors and admins keep
+        // the toast and the trip to their submissions they had before it.
         toast({
           title: mode === "edit" ? "Cover edit submitted for review" : "Cover submitted",
           description:
@@ -1189,9 +1249,36 @@ export default function CoverEdit() {
               ? "Your changes have been submitted for approval. The published cover updates after an editor approves them."
               : "Your cover has been submitted for approval. It will appear on this marking after an editor approves it.",
         });
-        navigate("/dashboard", { state: { tab: "submissions" } });
+        leaveTo("/dashboard", { state: { tab: "submissions" } });
+      } else {
+        // The published cover an edit changes (a fresh edit or a resumed edit draft).
+        const editedCoverId = mode === "edit" ? routeCoverId : resumedEditCoverId;
+        // Card C6: the "Sent" confirmation replaces this form's history entry,
+        // so Back leads to where the person came from.
+        const markingPlace = [markingRecord?.town, markingRecord?.state].filter(Boolean).join(", ");
+        const sent: SubmissionSentSummary = {
+          subject: "cover",
+          change:
+            mode === "edit" || resumedEditCoverId != null
+              ? "edit"
+              : reviewStatus === "needs_revision" || reviewStatus === "rejected"
+                ? "resubmit"
+                : "new",
+          what: markingPlace ? `for the ${markingPlace} marking` : "",
+          regionName: markingRecord?.state ?? "",
+          // An edit keeps the published cover's pictures; count only what it adds.
+          pictureCount: mode === "edit" ? gallery.filter((item) => item.kind === "pending").length : gallery.length,
+          withCover: false,
+          submissionId: writeResult.submissionId ?? editSubmissionId,
+          ...(editedCoverId != null
+            ? { nextHref: `/record/${markingId}/cover/${editedCoverId}`, nextLabel: "Back to this Cover" }
+            : { nextHref: `/record/${markingId}/cover/new`, nextLabel: "Submit another Cover" }),
+        };
+        leaveTo(location.pathname, { replace: true, state: { [SENT_STATE_KEY]: sent } });
       }
     } catch (err) {
+      // Nothing navigated: protect the input again.
+      unsavedGuard.blockLeaving();
       toast({
         title: asDraft ? "Could not save draft" : "Could not submit cover",
         description: formatAxiosError(err),
@@ -1243,10 +1330,28 @@ export default function CoverEdit() {
     );
   }
 
+  // The page title names the task. The card under it says which Marking the
+  // Cover belongs to, so the two headings do not repeat each other.
+  const pageTitle =
+    mode === "create"
+      ? editSubmissionId != null
+        ? reviewStatus === "needs_revision"
+          ? "Revise cover submission"
+          : "Continue cover draft"
+        : "Submit new cover"
+      : "Edit cover";
+  const markingName = [markingRecord?.town, markingRecord?.state].filter(Boolean).join(", ");
+
   return (
     <div className="min-h-screen flex flex-col">
       <Navigation />
-      <div className="flex-1 bg-background">
+      {unsavedGuard.dialog}
+      <main
+        id={MAIN_CONTENT_ID}
+        tabIndex={-1}
+        className="flex-1 bg-background focus:outline-none"
+        {...unsavedGuard.interactionProps}
+      >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           <div className="mb-6 flex flex-wrap items-center gap-3">
             <Button variant="ghost" onClick={handleBack} className="-ml-4">
@@ -1257,28 +1362,23 @@ export default function CoverEdit() {
 
           <div className="mb-8">
             <h1 className="font-heading text-3xl md:text-4xl font-bold text-foreground mb-2">
-              Contributor Dashboard
+              {pageTitle}
             </h1>
             <p className="text-muted-foreground">
               Submit new cover entries or corrections. All fields match what reviewers see on Submission Detail page.
             </p>
           </div>
 
-          <div className="grid lg:grid-cols-3 gap-8">
-            <div className="lg:col-span-2 space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            <div className="min-w-0 lg:col-span-2 space-y-6">
               <Card className="shadow-archival-lg">
-                <CardHeader>
-                  <CardTitle className="font-heading text-xl">
-                    {mode === "create"
-                      ? editSubmissionId != null
-                        ? reviewStatus === "needs_revision"
-                          ? "Revise Cover Submission"
-                          : "Continue Cover Draft"
-                        : "Submit New Cover"
-                      : "Edit Cover"}
-                  </CardTitle>
+                <CardHeader className="p-4 sm:p-6">
+                  {/* h2, not CardTitle (an h3): the level under the page's h1. */}
+                  <h2 className="font-heading text-xl font-semibold leading-snug">
+                    {markingName ? `Cover for the ${markingName} marking` : "Cover details"}
+                  </h2>
                 </CardHeader>
-                <CardContent className="space-y-6">
+                <CardContent className="space-y-6 p-4 pt-0 sm:p-6 sm:pt-0">
                   <CoverReviewBanner status={reviewStatus} notes={reviewNotes} />
                   {copySourceCoverId != null && (
                     copySourceError ? (
@@ -1309,7 +1409,11 @@ export default function CoverEdit() {
                           setFieldErrors((prev) => ({ ...prev, type: undefined }));
                         }}
                       >
-                        <SelectTrigger id="cover-type" className={cn(fieldErrors.type && "border-destructive")}>
+                        <SelectTrigger
+                          id="cover-type"
+                          className={cn(fieldErrors.type && "border-destructive")}
+                          {...fieldErrorProps("cover-type", fieldErrors.type)}
+                        >
                           <SelectValue placeholder="Select cover type..." />
                         </SelectTrigger>
                         <SelectContent>
@@ -1320,7 +1424,7 @@ export default function CoverEdit() {
                           ))}
                         </SelectContent>
                       </Select>
-                      {fieldErrors.type && <p className="text-sm text-destructive">{fieldErrors.type}</p>}
+                      <FieldError fieldId="cover-type" message={fieldErrors.type} />
                     </div>
 
                     <div className="space-y-3" id="cover-date">
@@ -1369,7 +1473,11 @@ export default function CoverEdit() {
                       <div
                         role="presentation"
                         tabIndex={0}
+                        {...fieldErrorProps("cover-images", fieldErrors.images)}
                         onKeyDown={(ev) => {
+                          // Only the zone's own key presses: a space typed in a
+                          // caption box inside it must not open the file picker.
+                          if (ev.target !== ev.currentTarget) return;
                           if (ev.key === "Enter" || ev.key === " ") {
                             ev.preventDefault();
                             inputRef.current?.click();
@@ -1394,7 +1502,7 @@ export default function CoverEdit() {
                           mergePickedFiles(e.dataTransfer.files);
                         }}
                         className={cn(
-                          "rounded-lg border-2 border-dashed border-border bg-muted/20 px-4 py-6 cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          "rounded-lg border-2 border-dashed border-border bg-muted/20 px-3 py-6 sm:px-4 cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                           dropActive && "border-primary bg-muted/40",
                           fieldErrors.images && "border-destructive",
                         )}
@@ -1436,8 +1544,8 @@ export default function CoverEdit() {
                                         <span className="text-xs text-muted-foreground text-center px-2">No preview</span>
                                       )}
                                       {isDefault && (
-                                        <span className="absolute top-1 left-1 rounded bg-primary px-1.5 py-0.5 text-[10px] font-semibold uppercase text-primary-foreground">
-                                          Default
+                                        <span className="absolute top-1 left-1 rounded bg-primary px-1.5 py-0.5 text-xs font-semibold uppercase text-primary-foreground">
+                                          Main picture
                                         </span>
                                       )}
                                     </div>
@@ -1449,67 +1557,17 @@ export default function CoverEdit() {
                                           {CARRIED_OVER_LABEL}
                                         </span>
                                       )}
-                                    <div className="flex items-center justify-center gap-1">
-                                      <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon"
-                                        className="h-8 w-8"
-                                        aria-label="Move left"
-                                        disabled={idx === 0 || submitting}
-                                        onClick={() => moveGalleryBy(idx, -1)}
-                                      >
-                                        <ArrowLeft className="h-4 w-4" />
-                                      </Button>
-                                      <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon"
-                                        className="h-8 w-8"
-                                        aria-label="Move right"
-                                        disabled={idx === gallery.length - 1 || submitting}
-                                        onClick={() => moveGalleryBy(idx, 1)}
-                                      >
-                                        <ArrowRight className="h-4 w-4" />
-                                      </Button>
-                                      <Button
-                                        type="button"
-                                        variant={isDefault ? "secondary" : "ghost"}
-                                        size="icon"
-                                        className="h-8 w-8"
-                                        aria-label="Set as default"
-                                        title="Set as default catalog thumbnail"
-                                        disabled={isDefault || submitting}
-                                        onClick={() => setGalleryDefault(idx)}
-                                      >
-                                        <Star className={cn("h-4 w-4", isDefault && "fill-current")} />
-                                      </Button>
-                                      {item.kind === "pending" && (
-                                        <Button
-                                          type="button"
-                                          variant="ghost"
-                                          size="icon"
-                                          className="h-8 w-8"
-                                          aria-label="Rotate image"
-                                          title="Rotate this image"
-                                          disabled={submitting}
-                                          onClick={() => setRotateTargetKey(item.key)}
-                                        >
-                                          <RotateCw className="h-4 w-4" />
-                                        </Button>
-                                      )}
-                                      <Button
-                                        type="button"
-                                        variant="destructive"
-                                        size="icon"
-                                        className="h-8 w-8"
-                                        aria-label="Remove"
-                                        disabled={submitting}
-                                        onClick={() => removeGalleryAt(idx)}
-                                      >
-                                        <Trash2 className="h-4 w-4" />
-                                      </Button>
-                                    </div>
+                                    <PictureTileActions
+                                      position={idx + 1}
+                                      isFirst={idx === 0}
+                                      isLast={idx === gallery.length - 1}
+                                      isMain={isDefault}
+                                      disabled={submitting}
+                                      onMove={(offset) => moveGalleryBy(idx, offset)}
+                                      onSetMain={() => setGalleryDefault(idx)}
+                                      onTurn={item.kind === "pending" ? () => setRotateTargetKey(item.key) : undefined}
+                                      onRemove={() => removeGalleryAt(idx)}
+                                    />
                                     <label className="flex items-center gap-2 text-sm">
                                       <Checkbox
                                         checked={tracing}
@@ -1548,9 +1606,10 @@ export default function CoverEdit() {
                         )}
                       </div>
                       {gallery.length > 0 && (
-                        <p className="text-xs text-muted-foreground">
-                          The first image becomes the Catalog Search thumbnail. Use the arrows to reorder or
-                          the star to set the default; check Tracing on hand-traced or computer-traced diagrams.
+                        <p className="text-sm text-muted-foreground">
+                          The first picture is the main picture, shown in Catalog Search. Use Move left, Move
+                          right or Use as main picture to change the order; check Tracing on hand-traced or
+                          computer-traced diagrams.
                         </p>
                       )}
                       <div className="flex items-center gap-1">
@@ -1559,12 +1618,13 @@ export default function CoverEdit() {
                             checked={noCoverImage}
                             onCheckedChange={(v) => setNoCoverImageChecked(v === true)}
                             disabled={submitting}
+                            aria-describedby={fieldErrorProps("cover-images", fieldErrors.images)["aria-describedby"]}
                           />
                           No image is available to upload
                         </label>
                         <FieldHelp label="No image available">{NO_COVER_IMAGE_HELP}</FieldHelp>
                       </div>
-                      {fieldErrors.images && <p className="text-sm text-destructive">{fieldErrors.images}</p>}
+                      <FieldError fieldId="cover-images" message={fieldErrors.images} />
                       <WrongImageKindWarning
                         expected="COVER"
                         count={markingLikeImageCount}
@@ -1626,7 +1686,13 @@ export default function CoverEdit() {
                         </div>
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <Button type="button" variant="outline" className="w-full justify-between" disabled={referenceWorksLoading}>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              className="h-auto min-h-10 w-full justify-between whitespace-normal text-left"
+                              disabled={referenceWorksLoading}
+                              {...fieldErrorProps("cover-reference-works", fieldErrors.referenceWorks)}
+                            >
                               <span>
                                 {referenceWorksLoading
                                   ? "Loading reference works..."
@@ -1705,6 +1771,7 @@ export default function CoverEdit() {
                                     placeholder="e.g. AB35, RU 1"
                                     value={referenceDetailsById[work.id]?.catalogNumber ?? ""}
                                     className={referenceDetailErrorsById[work.id]?.catalogNumber ? "border-destructive" : ""}
+                                    {...fieldErrorProps(`cover-reference-catalog-number-${work.id}`, referenceDetailErrorsById[work.id]?.catalogNumber)}
                                     onChange={(e) => {
                                       const v = e.target.value;
                                       setReferenceDetailsById((prev) => ({
@@ -1721,9 +1788,10 @@ export default function CoverEdit() {
                                       }));
                                     }}
                                   />
-                                  {referenceDetailErrorsById[work.id]?.catalogNumber && (
-                                    <p className="text-xs text-destructive">{referenceDetailErrorsById[work.id]?.catalogNumber}</p>
-                                  )}
+                                  <FieldError
+                                    fieldId={`cover-reference-catalog-number-${work.id}`}
+                                    message={referenceDetailErrorsById[work.id]?.catalogNumber}
+                                  />
                                 </div>
                                 <div className="space-y-1">
                                   <Label
@@ -1736,6 +1804,7 @@ export default function CoverEdit() {
                                     id={`cover-reference-page-${work.id}`}
                                     value={referenceDetailsById[work.id]?.pageNumber ?? ""}
                                     className={referenceDetailErrorsById[work.id]?.pageNumber ? "border-destructive" : ""}
+                                    {...fieldErrorProps(`cover-reference-page-${work.id}`, referenceDetailErrorsById[work.id]?.pageNumber)}
                                     onChange={(e) => {
                                       const v = e.target.value;
                                       setReferenceDetailsById((prev) => ({
@@ -1752,9 +1821,10 @@ export default function CoverEdit() {
                                       }));
                                     }}
                                   />
-                                  {referenceDetailErrorsById[work.id]?.pageNumber && (
-                                    <p className="text-xs text-destructive">{referenceDetailErrorsById[work.id]?.pageNumber}</p>
-                                  )}
+                                  <FieldError
+                                    fieldId={`cover-reference-page-${work.id}`}
+                                    message={referenceDetailErrorsById[work.id]?.pageNumber}
+                                  />
                                 </div>
                                 <div className="space-y-1">
                                   <Label
@@ -1767,6 +1837,7 @@ export default function CoverEdit() {
                                     id={`cover-reference-url-${work.id}`}
                                     value={referenceDetailsById[work.id]?.citationUrl ?? ""}
                                     className={referenceDetailErrorsById[work.id]?.citationUrl ? "border-destructive" : ""}
+                                    {...fieldErrorProps(`cover-reference-url-${work.id}`, referenceDetailErrorsById[work.id]?.citationUrl)}
                                     onChange={(e) => {
                                       const v = e.target.value;
                                       setReferenceDetailsById((prev) => ({
@@ -1783,18 +1854,17 @@ export default function CoverEdit() {
                                       }));
                                     }}
                                   />
-                                  {referenceDetailErrorsById[work.id]?.citationUrl && (
-                                    <p className="text-xs text-destructive">{referenceDetailErrorsById[work.id]?.citationUrl}</p>
-                                  )}
+                                  <FieldError
+                                    fieldId={`cover-reference-url-${work.id}`}
+                                    message={referenceDetailErrorsById[work.id]?.citationUrl}
+                                  />
                                 </div>
                               </div>
                             </div>
                           ))}
                         </div>
                       )}
-                      {fieldErrors.referenceWorks && (
-                        <p className="text-sm text-destructive">{fieldErrors.referenceWorks}</p>
-                      )}
+                      <FieldError fieldId="cover-reference-works" message={fieldErrors.referenceWorks} />
                     </div>
 
                     <div className="space-y-2">
@@ -1806,10 +1876,9 @@ export default function CoverEdit() {
                         value={contributorComment}
                         onChange={(e) => setContributorComment(e.target.value)}
                         disabled={submitting}
+                        {...fieldErrorProps("contributor-comment", fieldErrors.contributorComment)}
                       />
-                      {fieldErrors.contributorComment && (
-                        <p className="text-sm text-destructive">{fieldErrors.contributorComment}</p>
-                      )}
+                      <FieldError fieldId="contributor-comment" message={fieldErrors.contributorComment} />
                     </div>
 
                     <div className="flex flex-col sm:flex-row gap-3 pt-2">
@@ -1865,10 +1934,10 @@ export default function CoverEdit() {
               </Card>
             </div>
 
-            <div className="space-y-6">
+            <div className="min-w-0 space-y-6">
               <Card className="shadow-archival-md">
                 <CardHeader>
-                  <CardTitle className="font-heading text-lg">Submission Guidelines</CardTitle>
+                  <h2 className="font-heading text-lg font-semibold leading-snug">Submission Guidelines</h2>
                 </CardHeader>
                 <CardContent className="space-y-3 text-sm text-muted-foreground">
                   {COVER_SUBMISSION_GUIDELINES.map((g) => (
@@ -1881,7 +1950,7 @@ export default function CoverEdit() {
             </div>
           </div>
         </div>
-      </div>
+      </main>
       <LocalRotateImageDialog
         open={rotateTarget != null}
         onOpenChange={(open) => {

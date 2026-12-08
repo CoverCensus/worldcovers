@@ -42,7 +42,7 @@ export function AssociatedMarkingPreviewCard({
             />
           </button>
           <div className="flex-1 min-w-0">
-            <h3 className="font-heading text-xl font-semibold text-foreground mb-2">{row.title}</h3>
+            <h3 className="font-heading text-xl font-semibold text-foreground mb-2 break-words">{row.title}</h3>
             <CatalogRecordFields row={row} record={marking} variant="detail" />
           </div>
         </div>

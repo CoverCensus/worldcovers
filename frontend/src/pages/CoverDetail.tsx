@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { CheckCircle, Copy, Info, Loader2, MessageSquare, Pencil, Plus, Trash2, XCircle } from "lucide-react";
 import { Navigation } from "@/components/Navigation";
+import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
 import { Pagination, PaginationContent, PaginationItem, PaginationNext, PaginationPrevious } from "@/components/ui/pagination";
@@ -787,9 +788,9 @@ const CoverDetailPage = () => {
     return (
       <div className="min-h-screen flex flex-col">
         <Navigation />
-        <div className="flex-1 flex items-center justify-center">
+        <main id={MAIN_CONTENT_ID} tabIndex={-1} className="focus:outline-none flex-1 flex items-center justify-center">
           <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
+        </main>
         <Footer />
       </div>
     );
@@ -799,14 +800,14 @@ const CoverDetailPage = () => {
     return (
       <div className="min-h-screen flex flex-col">
         <Navigation />
-        <div className="flex-1 flex flex-col items-center justify-center gap-4 px-4">
+        <main id={MAIN_CONTENT_ID} tabIndex={-1} className="focus:outline-none flex-1 flex flex-col items-center justify-center gap-4 px-4">
           <p className="text-muted-foreground text-center">
             {error || "Cover not found"}
           </p>
           <Button variant="outline" onClick={handleBack}>
             Back
           </Button>
-        </div>
+        </main>
         <Footer />
       </div>
     );
@@ -832,6 +833,25 @@ const CoverDetailPage = () => {
         : EMPTY;
 
   const backstampText = coverMarkingLink?.isBackstamp ? "Yes" : "No";
+
+  // PoC: the page is titled with where the cover is from, taken from its town postmark when one
+  // is linked (otherwise its first linked marking), with one line that sums it up.
+  const originMarking =
+    (
+      associatedMarkings.find((row) => String(row.marking.type).toUpperCase() === "TOWNMARK") ??
+      associatedMarkings[0]
+    )?.marking ?? null;
+  const originPlace = originMarking
+    ? [originMarking.town, originMarking.state].filter((part) => part && part.trim()).join(", ")
+    : "";
+  const pageTitle = originPlace ? `Cover from ${originPlace}` : "Cover";
+  const coverTypeText = coverTypeLabel(cover.type);
+  const pageSummary = [
+    coverTypeText && coverTypeText !== EMPTY ? `${coverTypeText}.` : "",
+    datesText !== EMPTY ? `Dated ${datesText.split("\n").join(", ")}.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   // Count every associated marking, not just ratemarks: the header is labeled
   // "Associated Markings" and the list below renders all of them.
@@ -883,167 +903,12 @@ const CoverDetailPage = () => {
     }
   };
 
-  return (
-    <>
-      <EntryDetailLayout
-        onBack={handleBack}
-        title="Cover"
-        headerAction={
-          !cover.isRemoved ? <AdminEditLink user={user} kind="cover" recordId={cover.id} /> : undefined
-        }
-        beforeColumns={canReviewCover && (
-          <Card className="shadow-archival-lg border-primary/20">
-            <CardHeader>
-              <CardTitle className="font-heading text-lg">Review this cover</CardTitle>
-              <p className="text-sm text-muted-foreground">
-                Choose Approve, Reject, or Return.
-              </p>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="cover-detail-review-notes">Comment</Label>
-                <Textarea
-                  id="cover-detail-review-notes"
-                  placeholder="Optional for approvals, required for rejection/revision."
-                  rows={4}
-                  value={coverReviewNotes}
-                  onChange={(e) => {
-                    setCoverReviewNotes(e.target.value);
-                    if (coverReviewError && e.target.value.trim()) setCoverReviewError(null);
-                  }}
-                  disabled={coverReviewBusy}
-                  className={`resize-none ${coverReviewError ? "border-destructive" : ""}`}
-                />
-                {coverReviewError ? (
-                  <p className="text-sm text-destructive">{coverReviewError}</p>
-                ) : null}
-              </div>
-              <div className="flex flex-wrap gap-2 pt-2">
-                <Button
-                  type="button"
-                  onClick={() => void submitCoverReview("approve")}
-                  disabled={coverReviewBusy}
-                  className="bg-green-600 hover:bg-green-700"
-                >
-                  <CheckCircle className="mr-2 h-4 w-4" />
-                  {coverReviewBusy ? "Submitting..." : "Approve"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="destructive"
-                  onClick={() => void submitCoverReview("reject")}
-                  disabled={coverReviewBusy}
-                >
-                  <XCircle className="mr-2 h-4 w-4" />
-                  Reject
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => void submitCoverReview("request-revision")}
-                  disabled={coverReviewBusy}
-                >
-                  <MessageSquare className="mr-2 h-4 w-4" />
-                  Return
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        )}
-        leftColumn={
-          <>
-            <EntryImageGalleryCard
-              images={galleryImages}
-              showSubjectBadge={false}
-              carouselApi={api}
-              setCarouselApi={setApi}
-              currentIndex={current}
-              canSetDefaultImage={canManageImages}
-              settingDefaultImage={reorderingImages}
-              onSetDefaultImage={setImageAsDefault}
-            />
-            <EntryAssociatedThumbnailsCard
-              images={galleryImages}
-              carouselApi={api}
-              currentIndex={current}
-              // Issue #138: must not read the same as the marking screen's card.
-              title={ENTRY_LABELS.associatedThumbnails.cover}
-              emptyMessage="No images linked to this cover yet."
-              canReorder={canManageImages && galleryImages.length > 1}
-              reorderingImages={reorderingImages}
-              deletingImageId={deletingImageId}
-              onMoveBy={moveImageBy}
-              onSetDefault={setImageAsDefault}
-              onDeleteImage={canManageImages ? handleDeleteImage : undefined}
-              onMoveImage={
-                canManageImages
-                  ? (index) => {
-                      // The button is disabled while a reason stands; this
-                      // guard only covers a stale click during a reload.
-                      if (moveToMarkingReason != null) return;
-                      setMoveImageIndex(index);
-                      setMoveImageTargetMarkingId(
-                        associatedMarkings[0]?.marking.id ?? null,
-                      );
-                      setMoveImageView("FULL");
-                      setMoveImageError(null);
-                    }
-                  : undefined
-              }
-              moveImageLabel="Move to marking"
-              moveImageDisabledReason={moveToMarkingReason}
-              onCropImage={canManageImages ? beginCropIntoMarking : undefined}
-              cropImageLabel="Crop into marking"
-              cropImageDisabledReason={cropIntoMarkingReason}
-              onRotateImage={
-                canManageImages ? (index) => setRotateImageTarget(images[index] ?? null) : undefined
-              }
-              onEditCaption={
-                canManageImages ? (index) => setCaptionImageTarget(images[index] ?? null) : undefined
-              }
-            />
-            {canViewHistory && (
-              <EntryRecordHistoryCard
-                loading={historyLoading}
-                error={historyError}
-                events={historyEvents}
-                expanded={historyExpanded}
-                onToggleExpanded={() => setHistoryExpanded((v) => !v)}
-                unavailableMessage={
-                  markingId == null
-                    ? "Open this cover from a marking record to view audit history."
-                    : undefined
-                }
-                onRestoreVersion={isStaff && !cover.isRemoved ? setRestoreVersionNo : undefined}
-              />
-            )}
-          </>
-        }
-        rightColumn={
-          <>
-            {cover.isRemoved && (
-              <div className="flex items-center gap-2 rounded-md border border-muted bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
-                <Info className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>This cover has been marked for removal.</span>
-              </div>
-            )}
+  // PoC: the cover's facts, built once here and placed in the left column below the picture.
+  // The facts come first; the two secondary actions follow them and may wrap.
+  const coverDetailsCard = (
             <Card className="shadow-archival-md">
               <CardHeader>
-                <div className="flex items-center justify-between gap-3">
-                  <CardTitle className="font-heading text-lg">Cover Details</CardTitle>
-                  {canSubmitEdit && (
-                    <div className="flex flex-wrap justify-end gap-2">
-                      <Button variant="outline" size="sm" onClick={openCreateSimilarCover}>
-                        <Copy className="mr-2 h-4 w-4" />
-                        {SUBMISSION_LABELS.action.createSimilarCover}
-                      </Button>
-                      <Button variant="outline" size="sm" onClick={openEditCover}>
-                        <Pencil className="mr-2 h-4 w-4" />
-                        {SUBMISSION_LABELS.action.submitEditToCover}
-                      </Button>
-                    </div>
-                  )}
-                </div>
+                <CardTitle className="font-heading text-lg">Cover Details</CardTitle>
               </CardHeader>
               <CardContent>
                 {coverMarkingLink && coverMarkingLink.reviewStatus !== "approved" && (
@@ -1095,19 +960,196 @@ const CoverDetailPage = () => {
                     )}
                   </div>
                 )}
+                {canSubmitEdit && (
+                  <div className="mt-5 flex flex-wrap gap-2 border-t border-border pt-5">
+                    <Button
+                      variant="outline"
+                      className="h-auto min-h-11 whitespace-normal text-left"
+                      onClick={openCreateSimilarCover}
+                    >
+                      <Copy className="mr-2 h-4 w-4 shrink-0" />
+                      {SUBMISSION_LABELS.action.createSimilarCover}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      className="h-auto min-h-11 whitespace-normal text-left"
+                      onClick={openEditCover}
+                    >
+                      <Pencil className="mr-2 h-4 w-4 shrink-0" />
+                      {SUBMISSION_LABELS.action.submitEditToCover}
+                    </Button>
+                  </div>
+                )}
               </CardContent>
             </Card>
+  );
 
+  return (
+    <>
+      <EntryDetailLayout
+        onBack={handleBack}
+        eyebrow={originPlace ? `Cover - #${cover.id}` : `#${cover.id}`}
+        title={pageTitle}
+        summary={pageSummary || undefined}
+        headerAction={
+          !cover.isRemoved ? <AdminEditLink user={user} kind="cover" recordId={cover.id} /> : undefined
+        }
+        beforeColumns={canReviewCover && (
+          <Card className="shadow-archival-lg border-primary/20">
+            <CardHeader>
+              <CardTitle className="font-heading text-lg">Review this cover</CardTitle>
+              <p className="text-sm text-muted-foreground">
+                Choose Approve, Reject, or Return.
+              </p>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="cover-detail-review-notes">Comment</Label>
+                <Textarea
+                  id="cover-detail-review-notes"
+                  placeholder="Optional for approvals, required for rejection/revision."
+                  rows={4}
+                  value={coverReviewNotes}
+                  onChange={(e) => {
+                    setCoverReviewNotes(e.target.value);
+                    if (coverReviewError && e.target.value.trim()) setCoverReviewError(null);
+                  }}
+                  disabled={coverReviewBusy}
+                  className={`resize-none ${coverReviewError ? "border-destructive" : ""}`}
+                />
+                {coverReviewError ? (
+                  <p className="text-sm text-destructive">{coverReviewError}</p>
+                ) : null}
+              </div>
+              <div className="flex flex-wrap gap-2 pt-2">
+                <Button
+                  type="button"
+                  onClick={() => void submitCoverReview("approve")}
+                  disabled={coverReviewBusy}
+                  className="bg-green-700 hover:bg-green-800"
+                >
+                  <CheckCircle className="mr-2 h-4 w-4" />
+                  {coverReviewBusy ? "Submitting..." : "Approve"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  onClick={() => void submitCoverReview("reject")}
+                  disabled={coverReviewBusy}
+                >
+                  <XCircle className="mr-2 h-4 w-4" />
+                  Reject
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => void submitCoverReview("request-revision")}
+                  disabled={coverReviewBusy}
+                >
+                  <MessageSquare className="mr-2 h-4 w-4" />
+                  Return
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+        hero={
+          <>
+            <EntryImageGalleryCard
+              images={galleryImages}
+              showSubjectBadge={false}
+              carouselApi={api}
+              setCarouselApi={setApi}
+              currentIndex={current}
+              canSetDefaultImage={canManageImages}
+              settingDefaultImage={reorderingImages}
+              onSetDefaultImage={setImageAsDefault}
+            />
+            {/* PoC: with no picture there is nothing to list, so this card is left out; the slim
+                panel above already says there is no image yet. */}
+            {galleryImages.length > 0 && (
+            <EntryAssociatedThumbnailsCard
+              images={galleryImages}
+              carouselApi={api}
+              currentIndex={current}
+              // Issue #138: must not read the same as the marking screen's card.
+              title={ENTRY_LABELS.associatedThumbnails.cover}
+              emptyMessage="No images linked to this cover yet."
+              canReorder={canManageImages && galleryImages.length > 1}
+              reorderingImages={reorderingImages}
+              deletingImageId={deletingImageId}
+              onMoveBy={moveImageBy}
+              onSetDefault={setImageAsDefault}
+              onDeleteImage={canManageImages ? handleDeleteImage : undefined}
+              onMoveImage={
+                canManageImages
+                  ? (index) => {
+                      // The button is disabled while a reason stands; this
+                      // guard only covers a stale click during a reload.
+                      if (moveToMarkingReason != null) return;
+                      setMoveImageIndex(index);
+                      setMoveImageTargetMarkingId(
+                        associatedMarkings[0]?.marking.id ?? null,
+                      );
+                      setMoveImageView("FULL");
+                      setMoveImageError(null);
+                    }
+                  : undefined
+              }
+              moveImageLabel="Move to marking"
+              moveImageDisabledReason={moveToMarkingReason}
+              onCropImage={canManageImages ? beginCropIntoMarking : undefined}
+              cropImageLabel="Crop into marking"
+              cropImageDisabledReason={cropIntoMarkingReason}
+              onRotateImage={
+                canManageImages ? (index) => setRotateImageTarget(images[index] ?? null) : undefined
+              }
+              onEditCaption={
+                canManageImages ? (index) => setCaptionImageTarget(images[index] ?? null) : undefined
+              }
+            />
+            )}
+          </>
+        }
+        leftColumn={
+          <>
+            {cover.isRemoved && (
+              <div className="flex items-center gap-2 rounded-md border border-muted bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
+                <Info className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>This cover has been marked for removal.</span>
+              </div>
+            )}
+            {coverDetailsCard}
+            {canViewHistory && (
+              <EntryRecordHistoryCard
+                loading={historyLoading}
+                error={historyError}
+                events={historyEvents}
+                expanded={historyExpanded}
+                onToggleExpanded={() => setHistoryExpanded((v) => !v)}
+                unavailableMessage={
+                  markingId == null
+                    ? "Open this cover from a marking record to view audit history."
+                    : undefined
+                }
+                onRestoreVersion={isStaff && !cover.isRemoved ? setRestoreVersionNo : undefined}
+              />
+            )}
+          </>
+        }
+        rightColumn={
+          <>
             <Card className="shadow-archival-md">
               <CardHeader>
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <CardTitle className="font-heading text-lg">
                     Associated Markings ({associatedMarkingCount})
                   </CardTitle>
                   {isStaff && !cover.isRemoved && (
                     <Button
-                      size="sm"
                       variant="outline"
+                      // Wraps rather than widening the page at 320 px with text spacing (WCAG 1.4.12).
+                      className="h-auto min-h-11 whitespace-normal"
                       onClick={() => {
                         setLinkMarkingQuery("");
                         setLinkMarkingPage(1);
@@ -1156,6 +1198,7 @@ const CoverDetailPage = () => {
           </>
         }
       />
+
 
       <Dialog
         open={moveImageIndex != null}
@@ -1352,16 +1395,14 @@ const CoverDetailPage = () => {
                 <PaginationContent>
                   <PaginationItem>
                     <PaginationPrevious
-                      aria-disabled={linkMarkingPage === 1}
-                      className={linkMarkingPage === 1 ? "pointer-events-none opacity-50" : "cursor-pointer"}
+                      disabled={linkMarkingPage === 1}
                       onClick={() => { setLinkMarkingPage((page) => Math.max(1, page - 1)); setLinkMarkingSelectedId(null); }}
                     />
                   </PaginationItem>
                   <PaginationItem className="text-sm">Page {linkMarkingPage} of {Math.ceil(linkSearch.data.count / 10)}</PaginationItem>
                   <PaginationItem>
                     <PaginationNext
-                      aria-disabled={!linkSearch.data.next}
-                      className={!linkSearch.data.next ? "pointer-events-none opacity-50" : "cursor-pointer"}
+                      disabled={!linkSearch.data.next}
                       onClick={() => { if (linkSearch.data?.next) { setLinkMarkingPage((page) => page + 1); setLinkMarkingSelectedId(null); } }}
                     />
                   </PaginationItem>

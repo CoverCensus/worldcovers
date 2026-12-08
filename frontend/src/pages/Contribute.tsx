@@ -6,7 +6,7 @@ import {
 } from "@/lib/submissionCitations";
 import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ImageCaptionInput } from "@/components/ImageCaptionInput";
@@ -23,11 +23,13 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Upload, Loader2, ChevronDown, ArrowLeft, ArrowRight, Star, Trash2, Crop, RotateCw } from "lucide-react";
+import { Upload, Loader2, ChevronDown, ArrowLeft, Trash2, Crop } from "lucide-react";
 import { OpenFullSizeLink } from "@/components/OpenFullSizeLink";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import type { FormEvent, MouseEvent } from "react";
-import { Link, useNavigate, useLocation, useSearchParams, useParams } from "react-router-dom";
+import { FieldError } from "@/components/FieldError";
+import { fieldErrorId, fieldErrorProps } from "@/lib/fieldErrorProps";
+import { Link, useNavigate, useLocation, useSearchParams, useParams, type NavigateOptions, type To } from "react-router-dom";
 import { getColors, type ColorOption } from "@/services/colors";
 import { getShapes, type ShapeOption } from "@/services/shapes";
 import { getPostOffices, type PostOfficeOption } from "@/services/postOffices";
@@ -112,6 +114,22 @@ import {
   submittedDataToWidthHeightStrings,
 } from "@/lib/dimensionsMm";
 import { isTrueCircleShapeName, shapeCodeFromName } from "@/lib/shapeDisplay";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
+import { PictureTileActions } from "@/components/PictureTileActions";
+import { CoverReviewBanner } from "@/components/CoverReviewBanner";
+import { MAIN_CONTENT_ID } from "@/components/SkipLink";
+import { SubmissionSent } from "@/pages/SubmissionSent";
+import { SENT_STATE_KEY, readSentSummary, type SubmissionSentSummary } from "@/lib/submissionSent";
 import { useSimilarMarkings } from "@/hooks/useSimilarMarkings";
 import { SimilarEntriesPanel } from "@/components/SimilarEntriesPanel";
 import { describeSimilarMarking } from "@/lib/similarEntries";
@@ -208,11 +226,16 @@ const LETTERING_SEED_NAMES = new Set([
 
 type ContributeMode = "new" | "edit-submission" | "edit-marking";
 
+/** The Color list's "Not specified" item (Radix Select items cannot use ""). */
+const NO_COLOR_VALUE = "__not_specified__";
+
 const MODE_COPY: Record<ContributeMode, {
   h1: string;
   intro: string;
   card: string;
   button: string;
+  // Editors (and admins) still get a toast and the pre-C6 navigation after a submit;
+  // the Sent page (card C6) is for contributors. See the submit handler.
   toastTitle: string;
   toastBody: string;
 }> = {
@@ -285,8 +308,20 @@ function getFocusableTarget(el: HTMLElement): HTMLElement {
   return el.querySelector<HTMLElement>("button:not([disabled]), [tabindex]:not([tabindex='-1'])") ?? el;
 }
 
+/**
+ * Opens every closed <details> around `el`, so a field folded under "Add more
+ * detail" can be shown and focused. The section's onToggle keeps React's copy
+ * of "open" in step.
+ */
+function revealFoldedElement(el: HTMLElement) {
+  for (let details = el.closest("details"); details; details = details.parentElement?.closest("details") ?? null) {
+    if (!details.open) details.open = true;
+  }
+}
+
 function scrollAndFocusElement(el: HTMLElement | null): boolean {
   if (!el) return false;
+  revealFoldedElement(el);
   el.scrollIntoView({ behavior: "smooth", block: "center" });
   const focusable = getFocusableTarget(el);
   if (typeof focusable.focus === "function") {
@@ -295,12 +330,15 @@ function scrollAndFocusElement(el: HTMLElement | null): boolean {
   return true;
 }
 
+/** Scrolls to and focuses the first field with an error, in page order. */
 function scrollToFirstError(errors: Record<string, string | undefined>) {
-  for (const [key, id] of FIELD_ERROR_SCROLL_TARGETS) {
-    if (!errors[key]) continue;
-    const el = document.getElementById(id);
-    if (scrollAndFocusElement(el)) return;
-  }
+  // Page order, not list order: contributors see the picture first, editors last.
+  const withErrors = FIELD_ERROR_SCROLL_TARGETS
+    .filter(([key]) => errors[key])
+    .map(([, id]) => document.getElementById(id))
+    .filter((el): el is HTMLElement => el != null)
+    .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+  scrollAndFocusElement(withErrors[0] ?? null);
 }
 
 type ReferenceDetailFieldErrors = {
@@ -397,6 +435,8 @@ const Contribute = () => {
   // "edit-submission"; drives the header copy so a draft does not display
   // "use the editor feedback" wording.
   const [loadedSubmissionStatus, setLoadedSubmissionStatus] = useState<string | null>(null);
+  // The editor's note on a returned submission (card C7), shown above the form.
+  const [loadedReviewNotes, setLoadedReviewNotes] = useState<string | null>(null);
   // When resuming an edit-submission draft that targets an existing
   // marking, this holds that marking's id. Drives both the staleness
   // banner and the page copy ("Submit edit to Marking" vs "Submit new
@@ -475,7 +515,6 @@ const Contribute = () => {
   const [shapeOptionsError, setShapeOptionsError] = useState<string | null>(null);
   const [loadingTowns, setLoadingTowns] = useState(false);
   const [townOptionsError, setTownOptionsError] = useState<string | null>(null);
-  const [townFocused, setTownFocused] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   // Form state - all fields shown on Submission Detail
@@ -491,6 +530,9 @@ const Contribute = () => {
   );
   const [contributorComment, setContributorComment] = useState("");
   const [noMarkingImage, setNoMarkingImage] = useState(false);
+  const [confirmRemoveImagesOpen, setConfirmRemoveImagesOpen] = useState(false);
+  // The tick-box that opened the dialog, so focus returns to it afterwards.
+  const focusBeforeRemoveImagesRef = useRef<HTMLElement | null>(null);
   // One entry in the combined image gallery: "existing" wraps an already-saved
   // image (edit-marking or draft-resume); "new" wraps a freshly-picked file.
   // `description` is the caption (T43), editable on new uploads and (T87) on
@@ -574,6 +616,15 @@ const Contribute = () => {
   const [widthMm, setWidthMm] = useState("");
   const [heightMm, setHeightMm] = useState("");
   const [isManuscript, setIsManuscript] = useState(false);
+  // What ticking Manuscript cleared, so unticking it can put the values back.
+  const clearedByManuscriptRef = useRef<{
+    shape: string;
+    letteringId: string;
+    impression: string;
+    isIrregular: boolean;
+    widthMm: string;
+    heightMm: string;
+  } | null>(null);
   const [isIrregular, setIsIrregular] = useState(false);
   const [impression, setImpression] = useState("Normal");
   const [inscriptionText, setInscriptionText] = useState("");
@@ -642,11 +693,15 @@ const Contribute = () => {
       .catch(() => setColorOptions([{ id: 0, name: "Black", value: "" }]));
   }, []);
 
+  // Editors get Black filled in for an empty colour, as before. Contributors
+  // do not (card C8): their Color field is folded under "Add more detail", so a
+  // filled-in Black would be sent without them ever seeing it. The backend
+  // accepts a Marking with no colour (Marking.color is nullable).
   useEffect(() => {
-    if (color.trim()) return;
+    if (!isStateEditor || color.trim()) return;
     const black = colorOptions.find((c) => c.name.trim().toLowerCase() === "black");
     if (black) setColor(black.name);
-  }, [colorOptions, color]);
+  }, [colorOptions, color, isStateEditor]);
 
   useEffect(() => {
     setLoadingTowns(true);
@@ -928,6 +983,7 @@ const Contribute = () => {
       .then((submission) => {
         if (cancelled) return;
         setLoadedSubmissionStatus(String(submission.status ?? "").toLowerCase() || null);
+        setLoadedReviewNotes(submission.reviewNotes ?? null);
         const sd = submission.submittedData;
         if (!sd || typeof sd !== "object") {
           setEditLoadDone(true);
@@ -1390,6 +1446,76 @@ const Contribute = () => {
 
   const noAssignedStates = false;
 
+  // Everything the person can enter, as one comparable string, so leaving the
+  // page with unsaved input can be caught (see useUnsavedChangesGuard).
+  const enteredValuesSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        state, countyId, countyLabel, countyProposed, town, markingType, rateValue,
+        description, displaySubmitterName, contributorComment, noMarkingImage,
+        shape, widthMm, heightMm, isManuscript, isIrregular, impression,
+        inscriptionText, catalogCode, letteringId, dateFormatIds, erd, lrd,
+        newMarkingDates, referenceDetailsById, removedExistingImageKeys,
+        // For editors the page fills an empty colour with Black by itself once
+        // the colour list loads, so the two count as the same value here.
+        color: isStateEditor && color.trim().toLowerCase() === "black" ? "" : color,
+        referenceWorkIds: selectedReferenceWorks.map((work) => work.id),
+        gallery: gallery.map((item) => [item.key, item.tracing, item.description ?? ""]),
+        pendingCoverOn, pendingCoverFields, pendingCoverRemovedKeys,
+        pendingCoverFiles: pendingCoverFiles.map((file) => [
+          file.name, file.size, pendingCoverFileCaptions.get(file) ?? "",
+        ]),
+      }),
+    [
+      state, countyId, countyLabel, countyProposed, town, markingType, rateValue,
+      description, displaySubmitterName, contributorComment, noMarkingImage,
+      shape, color, isStateEditor, widthMm, heightMm, isManuscript, isIrregular, impression,
+      inscriptionText, catalogCode, letteringId, dateFormatIds, erd, lrd,
+      newMarkingDates, referenceDetailsById, removedExistingImageKeys,
+      selectedReferenceWorks, gallery, pendingCoverOn, pendingCoverFields,
+      pendingCoverRemovedKeys, pendingCoverFiles, pendingCoverFileCaptions,
+    ],
+  );
+  // False only while the page is still filling the form by itself: a resumed
+  // draft, a Marking being edited, or a Marking being copied. Option lists
+  // still loading on a blank form do not count, or input typed during that
+  // wait would go unprotected.
+  const prefillDone =
+    editLoadDone &&
+    !loadingRecord &&
+    (copySourceId == null || copySourceLabel != null || copySourceError != null);
+  const unsavedGuard = useUnsavedChangesGuard({
+    snapshot: enteredValuesSnapshot,
+    ready: prefillDone,
+    description: isPendingEditSubmission
+      ? "What you have entered on this form has not been saved and will be lost."
+      : "What you have entered on this form has not been saved and will be lost. " +
+        "To keep it, stay on this page and choose Save as Draft.",
+  });
+
+  // Card C8: the contributor's "Add more detail" section. It starts closed on a
+  // blank form, and opens by itself when the page fills it (a resumed draft or
+  // a copied Marking with optional values) or when the Cover section is turned
+  // on from the picture warning, so nothing the person entered is out of sight.
+  const [moreDetailOpen, setMoreDetailOpen] = useState(false);
+  const foldedFieldsHaveValues =
+    countyId !== "" || countyProposed.trim() !== "" ||
+    (color.trim() !== "" && color.trim().toLowerCase() !== "black") ||
+    description.trim() !== "" || dateFormatIds.length > 0 ||
+    widthMm !== "" || heightMm !== "" ||
+    selectedReferenceWorks.length > 0 || pendingReferenceWorkIds.length > 0 ||
+    letteringId !== "" || (impression !== "" && impression !== "Normal") || isIrregular ||
+    pendingCoverOn || displaySubmitterName || contributorComment.trim() !== "";
+  const openedForPrefillRef = useRef(false);
+  useEffect(() => {
+    if (!prefillDone || openedForPrefillRef.current || !foldedFieldsHaveValues) return;
+    openedForPrefillRef.current = true;
+    setMoreDetailOpen(true);
+  }, [prefillDone, foldedFieldsHaveValues]);
+  useEffect(() => {
+    if (pendingCoverOn) setMoreDetailOpen(true);
+  }, [pendingCoverOn]);
+
   const handleCancelEditing = () => {
     const navState = (location.state || {}) as Record<string, unknown>;
     const fromPath = typeof navState.from === "string" ? navState.from : "";
@@ -1730,7 +1856,19 @@ const Contribute = () => {
     if (markingFileInputRef.current) markingFileInputRef.current.value = "";
   };
 
+  // Ticking "No image is available" removes every picture on the form, so it
+  // asks first when there are pictures to lose.
   const setNoMarkingImageChecked = (checked: boolean) => {
+    if (checked && gallery.length > 0) {
+      focusBeforeRemoveImagesRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setConfirmRemoveImagesOpen(true);
+      return;
+    }
+    applyNoMarkingImage(checked);
+  };
+
+  const applyNoMarkingImage = (checked: boolean) => {
     setNoMarkingImage(checked);
     setFieldErrors((prev) => ({ ...prev, images: undefined }));
     if (!checked) return;
@@ -1995,7 +2133,11 @@ const Contribute = () => {
         description: "The Cover submitted with this marking needs a type, a date and an image.",
         variant: "destructive",
       });
-      document.getElementById("pending-cover-title")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      const pendingCoverTitle = document.getElementById("pending-cover-title");
+      if (pendingCoverTitle) {
+        revealFoldedElement(pendingCoverTitle);
+        pendingCoverTitle.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
       return;
     }
 
@@ -2326,6 +2468,13 @@ const Contribute = () => {
       }
 
       const result = await createSubmission(body);
+      // Saved on the server: each navigation below must not ask about unsaved
+      // input. Leaving is allowed right before navigating (not here), so the
+      // catch below can protect the input again if a later step throws.
+      const leaveTo = (to: To, options?: NavigateOptions) => {
+        unsavedGuard.allowLeaving();
+        navigate(to, options);
+      };
 
       if (approve && !saveAsDraft) {
         // Collapse-on-create may return a different id than the one edited.
@@ -2356,7 +2505,7 @@ const Contribute = () => {
           // Land on the published record. Without a marking id, fall through
           // to the same navigation "Submit for Review" uses.
           if (markingId != null) {
-            navigate(`/record/${markingId}`);
+            leaveTo(`/record/${markingId}`);
             return;
           }
         } else {
@@ -2368,24 +2517,52 @@ const Contribute = () => {
             variant: "destructive",
           });
         }
-      } else {
+      } else if (saveAsDraft || isStateEditor) {
+        // Editors and admins keep the toast and the navigation below (issues.md
+        // #175: an edit started from the catalog returns there after review).
         toast({
           title: saveAsDraft ? "Draft saved" : copy.toastTitle,
           description: saveAsDraft
             ? "Your draft has been saved. You can find it under My Submissions on your dashboard."
             : copy.toastBody,
         });
+      } else {
+        // Card C6 (contributors only): a page that says what was sent, what
+        // happens next and where to follow it, in place of a toast and a trip
+        // back to the start page. Replace, so Back leads to where the person
+        // came from, not to the emptied form.
+        const typeLabel = MARKING_TYPE_OPTIONS.find((opt) => opt.value === typeVal)?.label ?? "Marking";
+        const regionName =
+          stateOptions.find((opt) => opt.value === stateVal || opt.abbrev === stateVal)?.label ?? stateVal;
+        const sent: SubmissionSentSummary = {
+          subject: "marking",
+          change: isMarkingEditAction ? "edit" : isEditSubmission && !isResumingDraft ? "resubmit" : "new",
+          what: [
+            inscriptionText.trim() ? `${typeLabel} "${inscriptionText.trim()}"` : typeLabel,
+            townVal,
+            regionName,
+          ].filter(Boolean).join(", "),
+          regionName,
+          pictureCount: gallery.length,
+          withCover: showPendingCoverSection && pendingCoverOn,
+          submissionId: result.submissionId ?? editSubmissionId,
+          ...(isMarkingEditAction && (editMarkingId ?? resumedEditMarkingId) != null
+            ? { nextHref: `/record/${editMarkingId ?? resumedEditMarkingId}`, nextLabel: "Back to this Marking" }
+            : { nextHref: "/contribute", nextLabel: "Submit another Marking" }),
+        };
+        leaveTo("/contribute", { replace: true, state: { [SENT_STATE_KEY]: sent } });
+        return;
       }
 
       if (saveAsDraft) {
-        navigate(dashboardHrefForTab("submissions"));
+        leaveTo(dashboardHrefForTab("submissions"));
         return;
       }
 
       if (isEditSubmission) {
         const returnedId = result.submissionId ?? editSubmissionId;
         if (returnedId != null) {
-          navigate(`/submission/${returnedId}`, { state: { fromDashboard: true } });
+          leaveTo(`/submission/${returnedId}`, { state: { fromDashboard: true } });
           return;
         }
       }
@@ -2399,18 +2576,18 @@ const Contribute = () => {
           // issues.md 175: an edit started from the catalog returns there after
           // the editor's decision. `?from=` is what the review screen reads.
           const path = `/submission/${result.submissionId}`;
-          navigate(fromSearch ? withReturnTo(path, catalogHref()) : path, {
+          leaveTo(fromSearch ? withReturnTo(path, catalogHref()) : path, {
             state: { fromDashboard: true },
           });
         } else if (fromDashboardDirect || fromDashboard || fromDashboardViaDetail) {
           // Issue #87: back to the dashboard view they left, filters intact.
-          navigate(dashboardHref());
+          leaveTo(dashboardHref());
         } else if (fromSearch) {
           // Same as the dashboard branch above, for the catalog: restore the
           // filtered view they were browsing rather than a bare catalog.
-          navigate(catalogHref());
+          leaveTo(catalogHref());
         } else {
-          navigate(dashboardHref());
+          leaveTo(dashboardHref());
         }
         return;
       }
@@ -2423,14 +2600,17 @@ const Contribute = () => {
       const navState = (location.state || {}) as Record<string, unknown>;
       const fromPath = typeof navState.from === "string" ? (navState.from as string) : "";
       if (fromPath) {
-        navigate(fromPath);
+        leaveTo(fromPath);
       } else if (window.history.length > 1) {
+        unsavedGuard.allowLeaving();
         navigate(-1);
       } else {
-        navigate(dashboardHref());
+        leaveTo(dashboardHref());
       }
       return;
     } catch (err: unknown) {
+      // Nothing navigated: protect the input again.
+      unsavedGuard.blockLeaving();
       if ((err as { status?: number })?.status === 413) {
         toast({
           title: "Image too large",
@@ -2483,13 +2663,13 @@ const Contribute = () => {
                     alt={`Current marking image ${i + 1}`}
                     className="w-full aspect-square object-contain"
                   />
-                  <figcaption className="px-1 py-0.5 text-[10px] text-muted-foreground truncate">
+                  <figcaption className="px-1 py-0.5 text-xs text-muted-foreground truncate">
                     {i === 0 ? "Default" : img.tracing ? "Tracing" : "Photograph"}
                   </figcaption>
                 </figure>
               ))}
             </div>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
               These stay as they are. New images you add below are placed after them.{" "}
               {isStateEditor && markingEditTargetId != null ? (
                 <>
@@ -2509,8 +2689,8 @@ const Contribute = () => {
           {label}
           {required ? <span className="text-destructive" aria-hidden="true"> *</span> : null}
         </Label>
-        {required && fieldErrors.images && <p className="text-sm text-destructive">{fieldErrors.images}</p>}
-        {fieldErrors.imageTags && <p className="text-sm text-destructive">{fieldErrors.imageTags}</p>}
+        <FieldError fieldId="marking-images" message={required ? fieldErrors.images : undefined} />
+        <FieldError fieldId="marking-image-tags" message={fieldErrors.imageTags} />
         <input
           ref={inputRef}
           id="marking-images-input"
@@ -2524,27 +2704,42 @@ const Contribute = () => {
           id="marking-images-zone"
           role="button"
           tabIndex={0}
+          aria-invalid={(required && fieldErrors.images) || fieldErrors.imageTags ? true : undefined}
+          aria-describedby={
+            [
+              required && fieldErrors.images && fieldErrorId("marking-images"),
+              fieldErrors.imageTags && fieldErrorId("marking-image-tags"),
+            ].filter(Boolean).join(" ") || undefined
+          }
           onClick={() => inputRef.current?.click()}
-          onKeyDown={(e) => e.key === "Enter" && inputRef.current?.click()}
+          onKeyDown={(e) => {
+            // Only the zone's own key presses: Enter in a caption box or on a
+            // picture button inside it must not open the file picker.
+            if (e.target !== e.currentTarget) return;
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              inputRef.current?.click();
+            }
+          }}
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
             const dropped = Array.from(e.dataTransfer.files);
             if (dropped.length) processImageFiles(dropped);
           }}
-          className="border-2 border-dashed border-border rounded-lg p-6 text-center hover:border-primary/50 transition-colors cursor-pointer"
+          className="border-2 border-dashed border-border rounded-lg p-3 sm:p-6 text-center hover:border-primary/50 transition-colors cursor-pointer"
         >
           {hasAnyImage ? (
             <div className="space-y-4">
               {/*
                 One combined gallery: already-saved images and newly-uploaded
-                files in a single ordered list. The arrows reorder and the star
-                sets the default across the whole list; index 0 becomes the
+                files in a single ordered list. Move left / Move right reorder and
+                "Use as main picture" moves one to the front; index 0 becomes the
                 catalog Default (display_order=0 -- the Catalog Search thumbnail
                 and the leading slide on the Record Detail gallery). The order is
                 sent as image_order and applied at approval.
               */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {gallery.map((item, i) => {
                   const isCatalogDefault = i === 0 && !currentImagesLead;
                   const src = item.kind === "existing" ? item.url : item.previewUrl;
@@ -2571,8 +2766,8 @@ const Contribute = () => {
                       <div className="flex items-center justify-between gap-2 px-2 py-1">
                         <span className="text-xs text-muted-foreground truncate">{caption}</span>
                         {isCatalogDefault && (
-                          <span className="text-[10px] uppercase font-semibold text-primary whitespace-nowrap">
-                            Default
+                          <span className="text-xs uppercase font-semibold text-primary whitespace-nowrap">
+                            Main picture
                           </span>
                         )}
                       </div>
@@ -2604,114 +2799,34 @@ const Contribute = () => {
                           Tracing
                         </Label>
                       </div>
-                      <div className="flex items-center justify-between gap-1 px-2 pb-2">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="h-7 w-7"
-                          aria-label="Move image left"
-                          disabled={i === 0}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            moveGalleryBy(i, -1);
-                          }}
-                        >
-                          <ArrowLeft className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="h-7 w-7"
-                          aria-label="Move image right"
-                          disabled={i === gallery.length - 1}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            moveGalleryBy(i, 1);
-                          }}
-                        >
-                          <ArrowRight className="h-3.5 w-3.5" />
-                        </Button>
-                        {item.kind === "new" && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="h-7 w-7"
-                            aria-label="Crop image"
-                            title="Crop the marking out of this image"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setCropTargetKey(item.key);
-                            }}
-                          >
-                            <Crop className="h-3.5 w-3.5" />
-                          </Button>
-                        )}
-                        {item.kind === "new" && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="h-7 w-7"
-                            aria-label="Rotate image"
-                            title="Rotate this image"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setRotateTargetKey(item.key);
-                            }}
-                          >
-                            <RotateCw className="h-3.5 w-3.5" />
-                          </Button>
-                        )}
-                        {!currentImagesLead && (
-                          <Button
-                            type="button"
-                            variant={isCatalogDefault ? "secondary" : "ghost"}
-                            size="icon"
-                            className="h-7 w-7"
-                            aria-label="Set as default catalog thumbnail"
-                            title="Set as default catalog thumbnail"
-                            disabled={isCatalogDefault}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setGalleryDefault(i);
-                            }}
-                          >
-                            <Star
-                              className={`h-3.5 w-3.5 ${isCatalogDefault ? "fill-current" : ""}`}
-                            />
-                          </Button>
-                        )}
+                      <div className="px-2 pb-2">
+                        <PictureTileActions
+                          position={i + 1}
+                          isFirst={i === 0}
+                          isLast={i === gallery.length - 1}
+                          isMain={isCatalogDefault}
+                          onMove={(offset) => moveGalleryBy(i, offset)}
+                          onSetMain={currentImagesLead ? undefined : () => setGalleryDefault(i)}
+                          onCrop={item.kind === "new" ? () => setCropTargetKey(item.key) : undefined}
+                          onTurn={item.kind === "new" ? () => setRotateTargetKey(item.key) : undefined}
+                          onRemove={() => removeGalleryAt(i)}
+                        />
                       </div>
-                      <Button
-                        type="button"
-                        variant="destructive"
-                        size="sm"
-                        className="absolute top-1 right-1 h-7 w-7 p-0"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          removeGalleryAt(i);
-                        }}
-                      >
-                        x
-                      </Button>
                     </div>
                   );
                 })}
               </div>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-sm text-muted-foreground">
                 {currentImagesLead
-                  ? "Use the arrows to order your new images; "
-                  : "The first image in this list becomes the Catalog Search thumbnail. Use the arrows or the star button to change the order; "}
+                  ? "Use Move left and Move right to order your new images; "
+                  : "The first picture in this list is the main picture, shown in Catalog Search. Use Move left, Move right or Use as main picture to change the order; "}
                 check Tracing on hand-traced or computer-traced diagrams
                 (everything else is treated as a photograph).
               </p>
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
+                className="min-h-11"
                 onClick={(e) => {
                   e.stopPropagation();
                   inputRef.current?.click();
@@ -2726,7 +2841,7 @@ const Contribute = () => {
               <p className="text-sm text-muted-foreground mb-2">
                 Click to upload or drag and drop (multiple allowed)
               </p>
-              <p className="text-xs text-muted-foreground">{helperText}</p>
+              <p className="text-sm text-muted-foreground">{helperText}</p>
             </>
           )}
         </div>
@@ -2749,7 +2864,7 @@ const Contribute = () => {
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
+                className="h-auto min-h-11 whitespace-normal"
                 onClick={() => setCropTargetKey(firstCoverLikeUploadKey)}
               >
                 <Crop className="mr-1 h-3.5 w-3.5" />
@@ -2840,11 +2955,1019 @@ const Contribute = () => {
   );
 
 
+  // Card C7: a returned submission shows the editor's note above the first field.
+  const reviewBanner = isEditSubmission ? (
+    <CoverReviewBanner subject="marking" status={loadedSubmissionStatus} notes={loadedReviewNotes} />
+  ) : null;
+
+  // The form's fields, one value each, so the two layouts below (editors: the
+  // full form; contributors: required fields first, the rest folded) share
+  // one definition of every field.
+  const markingTypeField = (
+    <div className="space-y-2">
+      <div className="flex items-center gap-1">
+        <Label htmlFor="marking-type">
+          Marking Type <span className="text-destructive" aria-hidden="true">*</span>
+        </Label>
+        <FieldHelp label="Marking Type">{MARKING_TYPE_HELP}</FieldHelp>
+      </div>
+      <Select
+        value={markingType}
+        onValueChange={(value) => {
+          setMarkingType(value);
+          if (fieldErrors.markingType) {
+            setFieldErrors((prev) => ({ ...prev, markingType: undefined }));
+          }
+        }}
+      >
+        <SelectTrigger
+          id="marking-type"
+          className={fieldErrors.markingType ? "border-destructive" : ""}
+          {...fieldErrorProps("marking-type", fieldErrors.markingType)}
+        >
+          <SelectValue placeholder="Select type" />
+        </SelectTrigger>
+        <SelectContent>
+          {MARKING_TYPE_OPTIONS.map((opt) => (
+            <SelectItem key={opt.value} value={opt.value}>
+              {opt.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <FieldError fieldId="marking-type" message={fieldErrors.markingType} />
+    </div>
+  );
+
+  const manuscriptField = (
+    <div className="flex items-center gap-2">
+      <input
+        id="manuscript"
+        type="checkbox"
+        className="h-4 w-4 accent-primary"
+        checked={isManuscript}
+        onChange={(e) => {
+          const next = e.target.checked;
+          setIsManuscript(next);
+          if (!next && clearedByManuscriptRef.current) {
+            const cleared = clearedByManuscriptRef.current;
+            clearedByManuscriptRef.current = null;
+            setShape(cleared.shape);
+            setLetteringId(cleared.letteringId);
+            setImpression(cleared.impression);
+            setIsIrregular(cleared.isIrregular);
+            setWidthMm(cleared.widthMm);
+            setHeightMm(cleared.heightMm);
+          }
+          if (next) {
+            clearedByManuscriptRef.current = {
+              shape, letteringId, impression, isIrregular, widthMm, heightMm,
+            };
+            setShape("");
+            setLetteringId("");
+            setImpression("");
+            setIsIrregular(false);
+            setWidthMm("");
+            setHeightMm("");
+            setFieldErrors((p) => ({
+              ...p,
+              shape: undefined,
+              widthMm: undefined,
+              heightMm: undefined,
+            }));
+          }
+        }}
+      />
+      <Label htmlFor="manuscript">Manuscript</Label>
+      <FieldHelp label="Manuscript">{MANUSCRIPT_HELP}</FieldHelp>
+    </div>
+  );
+
+  const stateField = (
+    <div className="space-y-2">
+      <div className="flex items-center gap-1">
+        <Label htmlFor="state">
+          {regionLabel} <span className="text-destructive" aria-hidden="true">*</span>
+        </Label>
+        <FieldHelp label={regionLabel}>{STATE_HELP}</FieldHelp>
+      </div>
+      <SearchableSelect
+        id="state"
+        value={state}
+        onValueChange={(value) => {
+          setState(value);
+          // A subregion county belongs to one primary Region: when a chosen
+          // Region is replaced by another, clear the subregion county pick.
+          if (state && value !== state) {
+            setCountyId("");
+            setCountyLabel("");
+            setCountyProposed("");
+          }
+          if (fieldErrors.state) {
+            setFieldErrors((prev) => ({ ...prev, state: undefined }));
+          }
+        }}
+        placeholder={`Select ${regionLower}...`}
+        options={stateOptions}
+        loading={loadingTowns}
+        error={!!townOptionsError}
+        errorMessage={townOptionsError ?? `Failed to load ${regionPluralLower}`}
+        searchPlaceholder={`Search ${regionPluralLower}...`}
+        emptyMessage={`No ${regionLower} found.`}
+        aria-label={regionLabel}
+        triggerClassName={fieldErrors.state ? "border-destructive" : ""}
+        {...fieldErrorProps("state", fieldErrors.state)}
+      />
+      <FieldError fieldId="state" message={fieldErrors.state} />
+    </div>
+  );
+
+  const countyField = (
+    <>
+      {showSubregionCounty && (
+        <div className="space-y-2">
+          <div className="flex items-center gap-1">
+            <Label htmlFor="county">County</Label>
+            <FieldHelp label="County">{COUNTY_HELP}</FieldHelp>
+          </div>
+          <SearchableSelect
+            id="county"
+            value={countyId}
+            onValueChange={(value) => {
+              setCountyId(value);
+              setCountyLabel(countyOptions.find((c) => String(c.id) === value)?.name ?? "");
+              // A pick from the list supersedes a typed county.
+              if (value) setCountyProposed("");
+            }}
+            placeholder="Select county"
+            options={countyOptions.map((c) => ({ value: String(c.id), label: c.name }))}
+            disabled={stateRegionId == null}
+            loading={loadingCounties}
+            searchPlaceholder="Search counties..."
+            emptyMessage="No county found."
+            aria-label="County"
+          />
+          <div className="space-y-1">
+            <Label htmlFor="county-proposed" className="text-sm text-muted-foreground">
+              County not listed
+            </Label>
+            <Input
+              id="county-proposed"
+              value={countyProposed}
+              onChange={(e) => setCountyProposed(e.target.value)}
+              maxLength={200}
+              disabled={stateRegionId == null || countyId !== ""}
+              placeholder="Type the county's name if it is missing from the list"
+              aria-label="County not listed"
+            />
+            <p className="text-sm text-muted-foreground">
+              An Editor will add a county that is missing from the list before approving.
+            </p>
+          </div>
+        </div>
+      )}
+    </>
+  );
+
+  const townField = (
+    <div className="space-y-2">
+      <div className="flex items-center gap-1">
+        <Label htmlFor="town">
+          Town/City <span className="text-destructive" aria-hidden="true">*</span>
+        </Label>
+        <FieldHelp label="Town/City">{TOWN_HELP}</FieldHelp>
+      </div>
+      {/* A native <datalist> gives the suggestions with the keyboard and screen
+          readers for free, and still accepts a town that is not in the list
+          (WCAG 2.1.1, 4.1.2). The browser filters the list as the person types. */}
+      <Input
+        id="town"
+        type="text"
+        list="town-suggestions"
+        autoComplete="off"
+        value={town}
+        onChange={(e) => {
+          setTown(sanitizeTown(e.target.value));
+          if (fieldErrors.town) {
+            setFieldErrors((prev) => ({ ...prev, town: undefined }));
+          }
+        }}
+        placeholder={state ? "Type a town or pick a suggestion" : `Select ${regionLower} first`}
+        // Only name the hint while it is on the page: a town-list error replaces it.
+        {...fieldErrorProps("town", fieldErrors.town, townOptionsError && state ? "town-list-error" : "town-hint")}
+        disabled={!state}
+        className={fieldErrors.town ? "border-destructive" : ""}
+      />
+      <datalist id="town-suggestions">
+        {state && townOptions.map((opt) => <option key={opt.value} value={opt.value} />)}
+      </datalist>
+      {loadingTowns && state ? (
+        <p className="text-sm text-muted-foreground">Loading town suggestions...</p>
+      ) : null}
+      {townOptionsError && state ? (
+        <p id="town-list-error" className="text-sm text-destructive">{townOptionsError}</p>
+      ) : (
+        <p id="town-hint" className="text-sm text-muted-foreground">
+          Start typing to see suggestions for the selected state. Unrecognized names are accepted as new towns.
+        </p>
+      )}
+      <FieldError fieldId="town" message={fieldErrors.town} />
+    </div>
+  );
+
+  const inscriptionField = (
+    <div className="space-y-2">
+      <div className="flex items-center gap-1">
+        <Label htmlFor="inscription-text">
+          {inscriptionLabel} <span className="text-destructive" aria-hidden="true">*</span>
+        </Label>
+        <FieldHelp label={inscriptionLabel}>{INSCRIPTION_DEFINITION_HELP}</FieldHelp>
+      </div>
+      <Textarea
+        id="inscription-text"
+        placeholder="Exact text inscribed on the marking device (abbreviations/annotations)."
+        value={inscriptionText}
+        onChange={(e) => {
+          setInscriptionText(e.target.value);
+          if (fieldErrors.inscriptionText) {
+            setFieldErrors((prev) => ({ ...prev, inscriptionText: undefined }));
+          }
+        }}
+        rows={3}
+        className={fieldErrors.inscriptionText ? "border-destructive" : ""}
+        {...fieldErrorProps("inscription-text", fieldErrors.inscriptionText, "inscription-text-hint")}
+      />
+      <p id="inscription-text-hint" className="text-sm text-muted-foreground">{INSCRIPTION_TEXT_HELP}</p>
+      <FieldError fieldId="inscription-text" message={fieldErrors.inscriptionText} />
+    </div>
+  );
+
+  const shapeField = (
+    <>
+      {showShapeField && <div className="space-y-2">
+        <div className="flex items-center gap-1">
+          <Label htmlFor="shape">
+            Shape
+            {!isManuscript ? (
+              <span className="text-destructive" aria-hidden="true">*</span>
+            ) : null}
+          </Label>
+          <FieldHelp label="Shape">{SHAPE_HELP}</FieldHelp>
+        </div>
+        <SearchableSelect
+          id="shape"
+          value={shape}
+          onValueChange={(value) => {
+            setShape(value);
+            if (fieldErrors.shape) {
+              setFieldErrors((prev) => ({ ...prev, shape: undefined }));
+            }
+          }}
+          placeholder="Select shape..."
+          options={shapeOptions.map((t) => ({ value: t.name, label: t.name }))}
+          loading={loadingShapes}
+          error={!!shapeOptionsError}
+          errorMessage={shapeOptionsError ?? "Failed to load marking shapes"}
+          searchPlaceholder="Search shapes..."
+          emptyMessage="No shape found."
+          aria-label="Marking shape"
+          triggerClassName={fieldErrors.shape ? "border-destructive" : ""}
+          {...fieldErrorProps("shape", fieldErrors.shape)}
+        />
+        <FieldError fieldId="shape" message={fieldErrors.shape} />
+      </div>}
+    </>
+  );
+
+  const colorField = (
+    <div className="space-y-2">
+      <div className="flex items-center gap-1">
+        <Label htmlFor="color">Color</Label>
+        <FieldHelp label="Color">{COLOR_HELP}</FieldHelp>
+      </div>
+      <Select
+        value={color}
+        onValueChange={(value) => {
+          setColor(value === NO_COLOR_VALUE ? "" : value);
+          if (fieldErrors.color) {
+            setFieldErrors((prev) => ({ ...prev, color: undefined }));
+          }
+        }}
+      >
+        <SelectTrigger
+          id="color"
+          className={fieldErrors.color ? "border-destructive" : ""}
+          {...fieldErrorProps("color", fieldErrors.color)}
+        >
+          <SelectValue placeholder={isStateEditor ? "Select color..." : "Not specified"} />
+        </SelectTrigger>
+        <SelectContent>
+          {/* Contributors can take a chosen colour back; nothing is sent then. */}
+          {!isStateEditor && <SelectItem value={NO_COLOR_VALUE}>Not specified</SelectItem>}
+          {colorOptions.map((c) => (
+            <SelectItem key={c.id} value={c.name}>
+              {c.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <FieldError fieldId="color" message={fieldErrors.color} />
+    </div>
+  );
+
+  const similarMarkingsPanel = (
+    <SimilarEntriesPanel
+      noun="Markings"
+      rows={similarRows}
+      totalCount={similar.matchCount + similar.relatedCount}
+      loading={similar.loading}
+      hint={similarHint}
+    />
+  );
+
+  const dateFormatField = (
+    <>
+      {showDateFormatField && <div className="space-y-2">
+        <Label>Date format</Label>
+        <p id="date-format-hint" className="text-sm text-muted-foreground">{DATE_FORMAT_HELP}</p>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              id="date-format"
+              type="button"
+              variant="outline"
+              {...fieldErrorProps("date-format", fieldErrors.dateFormat, "date-format-hint")}
+              className={`h-auto min-h-10 w-full justify-between whitespace-normal text-left ${fieldErrors.dateFormat ? "border-destructive" : ""}`}
+              disabled={catalogOptionsLoading}
+            >
+              {catalogOptionsLoading ? "Loading..." : selectedDateFormatSummary}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent className="w-[var(--radix-dropdown-menu-trigger-width)] max-h-64 overflow-auto">
+            <DropdownMenuRadioGroup
+              value={dateFormatIds[0] ?? ""}
+              onValueChange={(value) => {
+                setDateFormatIds(value ? [value] : []);
+                setFieldErrors((prev) => ({ ...prev, dateFormat: undefined }));
+              }}
+            >
+              {dateFormatOptions.map((opt) => {
+                const value = String(opt.id);
+                // opt.description is the code (e.g. "MD"); opt.name
+                // is its meaning (e.g. "Month / Day"). Show both so
+                // MD/MDD/YMDD are self-explanatory at the point of choice.
+                const code = opt.description || opt.name;
+                const meaning =
+                  opt.name && opt.name !== opt.description ? opt.name : "";
+                return (
+                  <DropdownMenuRadioItem key={opt.id} value={value}>
+                    {meaning ? `${code} - ${meaning}` : code}
+                  </DropdownMenuRadioItem>
+                );
+              })}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <FieldError fieldId="date-format" message={fieldErrors.dateFormat} />
+      </div>}
+    </>
+  );
+
+  const datesSeenFields = (
+    <>
+      {/* Setting a marking's date is editor-only (issue #27); the
+          field is hidden for non-editors and the server strips
+          ERD/LRD from a non-editor's submission. */}
+      {isMarkingEditAction && dateRecord?.canEditDates && (
+        <DatesSeenCard
+          markingId={dateRecord.id}
+          datesSeen={dateRecord.datesSeen}
+          onChanged={async () => {
+            const data = await getMarkingByIdRaw(dateRecord.id);
+            if (!data) throw new Error("Could not reload the Marking dates.");
+            const refreshed = mapApiMarkingToRecord(data);
+            setDateRecord(refreshed);
+            const earliest = partialDateInputFromDateSeen({
+              date: refreshed.earliestSeen,
+              granularity: refreshed.earliestSeenGranularity,
+            });
+            const latest = partialDateInputFromDateSeen({
+              date: refreshed.latestSeen,
+              granularity: refreshed.latestSeenGranularity,
+            });
+            setErd((value) => partialDateKey(value) === partialDateKey(erdBaseline) ? earliest : value);
+            setLrd((value) => partialDateKey(value) === partialDateKey(lrdBaseline) ? latest : value);
+            setErdBaseline(earliest);
+            setLrdBaseline(latest);
+          }}
+        />
+      )}
+      {isStateEditor && editMarkingId == null && resumedEditMarkingId == null && (
+        <DatesSeenCard datesSeen={newMarkingDates} onDatesChange={setNewMarkingDates} />
+      )}
+    </>
+  );
+
+  const recordedDateRangeField = (
+    <>
+      {showRecordedDateRange && <div className="space-y-2">
+        <Label>Recorded date range</Label>
+        <p className="text-sm text-muted-foreground">
+          Enter the earliest (ERD) and latest (LRD) recorded date status. Use
+          date components when known, or select Date unknown.
+        </p>
+        {isMarkingEditAction && (
+          <p className="text-sm text-muted-foreground">
+            Saving adds these as observations; it does not replace existing dates.
+            {dateRecord?.canEditDates && " Use Dates seen above to correct or remove individual dates."}
+          </p>
+        )}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {renderBoundaryDateFields(
+            "Earliest (ERD)",
+            "marking-erd",
+            erd,
+            setErd,
+            fieldErrors.erd,
+          )}
+          {renderBoundaryDateFields(
+            "Latest (LRD)",
+            "marking-lrd",
+            lrd,
+            setLrd,
+            fieldErrors.lrd,
+          )}
+        </div>
+      </div>}
+    </>
+  );
+
+  const descriptionField = (
+    <div className="space-y-2">
+      <div className="flex items-center gap-1">
+        <Label htmlFor="description">Description</Label>
+        <FieldHelp label="Description">{DESCRIPTION_HELP}</FieldHelp>
+      </div>
+      <Textarea
+        id="description"
+        placeholder="Details about the marking..."
+        rows={4}
+        value={description}
+        onChange={(e) => setDescription(e.target.value)}
+      />
+    </div>
+  );
+
+  const rateValueField = (
+    <>
+      {showRateValueField && <div className="space-y-2">
+        <div className="flex items-center gap-1">
+          <Label htmlFor="rate-value">
+            {rateValueLabel(brand.rateUnit)} <span className="text-destructive" aria-hidden="true">*</span>
+          </Label>
+          <FieldHelp label="Rate Value">{rateValueHelp(brand.rateUnit)}</FieldHelp>
+        </div>
+        <Input
+          id="rate-value"
+          type="text"
+          placeholder="e.g. 3 or 3.5"
+          value={rateValue}
+          onChange={(e) => {
+            setRateValue(e.target.value);
+            if (fieldErrors.rateValue) {
+              setFieldErrors((prev) => ({ ...prev, rateValue: undefined }));
+            }
+          }}
+          className={fieldErrors.rateValue ? "border-destructive" : ""}
+          {...fieldErrorProps("rate-value", fieldErrors.rateValue)}
+        />
+        <FieldError fieldId="rate-value" message={fieldErrors.rateValue} />
+      </div>}
+    </>
+  );
+
+  const catalogCodeField = (
+    <>
+      {canEditCatalogCode && (
+        <div className="space-y-2">
+          <div className="flex items-center gap-1">
+            <Label htmlFor="catalog-code">Catalog Marking code</Label>
+            <FieldHelp label="Catalog Marking code">{CATALOG_CODE_HELP}</FieldHelp>
+          </div>
+          <Input
+            id="catalog-code"
+            value={catalogCode}
+            onChange={(e) => {
+              setCatalogCode(e.target.value);
+              setCatalogCodeTouched(true);
+              if (catalogCodeError) setCatalogCodeError(null);
+            }}
+            onBlur={() => {
+              if (!catalogCode.trim()) {
+                setCatalogCodeTouched(false);
+                void fetchCatalogCodeSuggestion(true);
+              }
+            }}
+            placeholder={catalogCodeLoading ? "Generating..." : "e.g. APMC-VA-M0001"}
+            disabled={submitting || catalogCodeLoading}
+            {...fieldErrorProps("catalog-code", catalogCodeError)}
+          />
+          <FieldError fieldId="catalog-code" message={catalogCodeError} />
+        </div>
+      )}
+    </>
+  );
+
+  const sizeFields = (
+    <>
+      {isHandstamped && (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <div className="flex items-center gap-1">
+                <Label htmlFor="width-mm">
+                  {isCircularShape ? "Diameter (mm)" : "Width (mm)"}
+                </Label>
+                <FieldHelp label={isCircularShape ? "Diameter" : "Width"}>{DIMENSIONS_HELP}</FieldHelp>
+              </div>
+              <Input
+                id="width-mm"
+                type="text"
+                inputMode="decimal"
+                placeholder="e.g. 34"
+                value={widthMm}
+                onChange={(e) => {
+                  setWidthMm(sanitizeMmInput(e.target.value));
+                  if (fieldErrors.widthMm || fieldErrors.heightMm) {
+                    setFieldErrors((prev) => ({
+                      ...prev,
+                      widthMm: undefined,
+                      heightMm: undefined,
+                    }));
+                  }
+                }}
+                className={fieldErrors.widthMm ? "border-destructive" : ""}
+                aria-label={isCircularShape ? "Diameter in millimetres" : "Width in millimetres"}
+                {...fieldErrorProps("width-mm", fieldErrors.widthMm, !isCircularShape && "size-hint")}
+              />
+              <FieldError fieldId="width-mm" message={fieldErrors.widthMm} />
+            </div>
+            {!isCircularShape && (
+              <div className="space-y-2">
+                <Label htmlFor="height-mm">Height (mm)</Label>
+                <Input
+                  id="height-mm"
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="e.g. 28"
+                  value={heightMm}
+                  onChange={(e) => {
+                    setHeightMm(sanitizeMmInput(e.target.value));
+                    if (fieldErrors.widthMm || fieldErrors.heightMm) {
+                      setFieldErrors((prev) => ({
+                        ...prev,
+                        widthMm: undefined,
+                        heightMm: undefined,
+                      }));
+                    }
+                  }}
+                  className={fieldErrors.heightMm ? "border-destructive" : ""}
+                  aria-label="Height in millimetres"
+                  {...fieldErrorProps("height-mm", fieldErrors.heightMm, "size-hint")}
+                />
+                <FieldError fieldId="height-mm" message={fieldErrors.heightMm} />
+              </div>
+            )}
+          </div>
+          {!isCircularShape && (
+            <p id="size-hint" className="text-sm text-muted-foreground -mt-2">
+              Optional. If you enter one, enter both. Stored on the catalog as width x height (mm).
+            </p>
+          )}
+        </>
+      )}
+    </>
+  );
+
+  const referenceWorksField = (
+    <div className="space-y-3">
+      <div className="space-y-2">
+        <div className="flex items-center gap-1">
+          <Label>Reference Works</Label>
+          <FieldHelp label="Reference Works">{REFERENCE_WORKS_HELP}</FieldHelp>
+        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="outline"
+              // Wraps rather than overflowing a 320 px screen with text spacing raised (WCAG 1.4.10, 1.4.12).
+              className="h-auto min-h-10 w-full justify-between whitespace-normal text-left"
+              disabled={referenceWorksLoading}
+            >
+              <span>
+                {referenceWorksLoading
+                  ? "Loading reference works..."
+                  : selectedReferenceWorks.length > 0
+                    ? `${selectedReferenceWorks.length} selected`
+                    : "Select reference works"}
+              </span>
+              <ChevronDown className="h-4 w-4 opacity-60" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            className="w-[var(--radix-dropdown-menu-trigger-width)] max-h-72 overflow-y-auto"
+            align="start"
+          >
+            {referenceWorksError ? (
+              <div className="px-2 py-1.5 text-sm text-destructive">
+                {referenceWorksError}
+              </div>
+            ) : referenceWorks.length === 0 ? (
+              <div className="px-2 py-1.5 text-sm text-muted-foreground">
+                No reference works found.
+              </div>
+            ) : (
+              referenceWorks.map((work) => {
+                const checked = selectedReferenceWorks.some((w) => w.id === work.id);
+                return (
+                  <DropdownMenuCheckboxItem
+                    key={work.id}
+                    checked={checked}
+                    onCheckedChange={(next) => {
+                      setPendingReferenceWorkIds([]);
+                      if (next) {
+                        setSelectedReferenceWorks((prev) =>
+                          prev.some((w) => w.id === work.id) ? prev : [...prev, work],
+                        );
+                        setReferenceDetailsById((prev) => ({
+                          ...prev,
+                          [work.id]: prev[work.id] ?? { pageNumber: "", citationUrl: "" },
+                        }));
+                        setReferenceDetailErrorsById((prev) => ({
+                          ...prev,
+                          [work.id]: prev[work.id] ?? {},
+                        }));
+                        return;
+                      }
+                      setSelectedReferenceWorks((prev) => prev.filter((w) => w.id !== work.id));
+                      setReferenceDetailsById((prev) => {
+                        const updated = { ...prev };
+                        delete updated[work.id];
+                        return updated;
+                      });
+                      setReferenceDetailErrorsById((prev) => {
+                        const updated = { ...prev };
+                        delete updated[work.id];
+                        return updated;
+                      });
+                    }}
+                  >
+                    {formatReferenceWorkLabel(work)}
+                  </DropdownMenuCheckboxItem>
+                );
+              })
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      {selectedReferenceWorks.length > 0 && (
+        <div className="space-y-2">
+          {selectedReferenceWorks.map((work) => (
+            <div
+              key={work.id}
+              className="rounded-md border border-border px-3 py-2 space-y-3"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-foreground truncate">
+                    {formatReferenceWorkLabel(work, "Untitled")}
+                  </p>
+                  <p className="text-xs text-muted-foreground truncate">
+                    {compactReferenceWorkLine(work)}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setPendingReferenceWorkIds([]);
+                    setSelectedReferenceWorks((prev) =>
+                      prev.filter((w) => w.id !== work.id),
+                    );
+                    setReferenceDetailsById((prev) => {
+                      const next = { ...prev };
+                      delete next[work.id];
+                      return next;
+                    });
+                    setReferenceDetailErrorsById((prev) => {
+                      const next = { ...prev };
+                      delete next[work.id];
+                      return next;
+                    });
+                  }}
+                >
+                  Remove
+                </Button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="space-y-1">
+                  <Label htmlFor={`reference-catalog-number-${work.id}`} className="text-xs">
+                    Catalog number
+                  </Label>
+                  <Input
+                    id={`reference-catalog-number-${work.id}`}
+                    placeholder="e.g. AB35, RU 1"
+                    value={referenceDetailsById[work.id]?.catalogNumber ?? ""}
+                    className={referenceDetailErrorsById[work.id]?.catalogNumber ? "border-destructive" : ""}
+                    {...fieldErrorProps(`reference-catalog-number-${work.id}`, referenceDetailErrorsById[work.id]?.catalogNumber)}
+                    onChange={(e) => {
+                      setReferenceDetailsById((prev) => ({
+                        ...prev,
+                        [work.id]: {
+                          catalogNumber: e.target.value,
+                          pageNumber: prev[work.id]?.pageNumber ?? "",
+                          citationUrl: prev[work.id]?.citationUrl ?? "",
+                        },
+                      }));
+                      setReferenceDetailErrorsById((prev) => ({
+                        ...prev,
+                        [work.id]: {
+                          ...prev[work.id],
+                          catalogNumber: undefined,
+                        },
+                      }));
+                    }}
+                  />
+                  <FieldError
+                    fieldId={`reference-catalog-number-${work.id}`}
+                    message={referenceDetailErrorsById[work.id]?.catalogNumber}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor={`reference-page-${work.id}`} className="text-xs">
+                    Page number
+                  </Label>
+                  <Input
+                    id={`reference-page-${work.id}`}
+                    placeholder="e.g. 42, plate 3"
+                    value={referenceDetailsById[work.id]?.pageNumber ?? ""}
+                    className={referenceDetailErrorsById[work.id]?.pageNumber ? "border-destructive" : ""}
+                    {...fieldErrorProps(`reference-page-${work.id}`, referenceDetailErrorsById[work.id]?.pageNumber)}
+                    onChange={(e) =>
+                      {
+                        setReferenceDetailsById((prev) => ({
+                          ...prev,
+                          [work.id]: {
+                            catalogNumber: prev[work.id]?.catalogNumber ?? "",
+                            pageNumber: e.target.value,
+                            citationUrl: prev[work.id]?.citationUrl ?? "",
+                          },
+                        }));
+                        setReferenceDetailErrorsById((prev) => ({
+                          ...prev,
+                          [work.id]: {
+                            ...prev[work.id],
+                            pageNumber: undefined,
+                          },
+                        }));
+                      }
+                    }
+                  />
+                  <FieldError
+                    fieldId={`reference-page-${work.id}`}
+                    message={referenceDetailErrorsById[work.id]?.pageNumber}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor={`reference-url-${work.id}`} className="text-xs">
+                    Citation URL
+                  </Label>
+                  <Input
+                    id={`reference-url-${work.id}`}
+                    type="url"
+                    placeholder="https://..."
+                    value={referenceDetailsById[work.id]?.citationUrl ?? ""}
+                    className={referenceDetailErrorsById[work.id]?.citationUrl ? "border-destructive" : ""}
+                    {...fieldErrorProps(`reference-url-${work.id}`, referenceDetailErrorsById[work.id]?.citationUrl)}
+                    onChange={(e) =>
+                      {
+                        setReferenceDetailsById((prev) => ({
+                          ...prev,
+                          [work.id]: {
+                            catalogNumber: prev[work.id]?.catalogNumber ?? "",
+                            pageNumber: prev[work.id]?.pageNumber ?? "",
+                            citationUrl: e.target.value,
+                          },
+                        }));
+                        setReferenceDetailErrorsById((prev) => ({
+                          ...prev,
+                          [work.id]: {
+                            ...prev[work.id],
+                            citationUrl: undefined,
+                          },
+                        }));
+                      }
+                    }
+                  />
+                  <FieldError
+                    fieldId={`reference-url-${work.id}`}
+                    message={referenceDetailErrorsById[work.id]?.citationUrl}
+                  />
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <p className="text-sm text-muted-foreground">
+        Optional. Select one or more established reference works to associate with this submission.
+      </p>
+    </div>
+  );
+
+  const handstampDetailFields = (
+    <>
+      {showAnythingElseSection && <div className="space-y-3">
+        {/* <Label>Anything else?</Label> */}
+        <div className="space-y-2">
+          <div className="flex items-center gap-1">
+            <Label htmlFor="lettering">Lettering style</Label>
+            <FieldHelp label="Lettering style">{LETTERING_HELP}</FieldHelp>
+          </div>
+          <Select value={letteringId} onValueChange={(v) => { setLetteringId(v); setFieldErrors((prev) => ({ ...prev, lettering: undefined })); }} disabled={catalogOptionsLoading}>
+            <SelectTrigger
+              id="lettering"
+              className={fieldErrors.lettering ? "border-destructive" : ""}
+              {...fieldErrorProps("lettering", fieldErrors.lettering, "lettering-hint")}
+            >
+              <SelectValue placeholder={catalogOptionsLoading ? "Loading..." : "Select lettering style"} />
+            </SelectTrigger>
+            <SelectContent>
+              {letteringOptions
+                .filter((opt) => LETTERING_SEED_NAMES.has(opt.name))
+                .map((opt) => (
+                  <SelectItem key={opt.id} value={String(opt.id)}>{opt.name}</SelectItem>
+                ))}
+              {(() => {
+                const selected = letteringOptions.find((opt) => String(opt.id) === letteringId);
+                if (!selected || LETTERING_SEED_NAMES.has(selected.name)) return null;
+                return (
+                  <SelectItem key={`legacy-${selected.id}`} value={String(selected.id)}>
+                    {selected.name} (legacy)
+                  </SelectItem>
+                );
+              })()}
+            </SelectContent>
+          </Select>
+          <p id="lettering-hint" className="text-sm text-muted-foreground">{LETTERING_HELP}</p>
+          <FieldError fieldId="lettering" message={fieldErrors.lettering} />
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex items-center gap-1">
+            <Label htmlFor="impression">Impression</Label>
+            <FieldHelp label="Impression">{IMPRESSION_HELP}</FieldHelp>
+          </div>
+          <Select value={impression} onValueChange={setImpression}>
+            <SelectTrigger id="impression">
+              <SelectValue placeholder="Select impression..." />
+            </SelectTrigger>
+            <SelectContent>
+              {IMPRESSION_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <input
+            id="is-irregular"
+            type="checkbox"
+            className="h-4 w-4 accent-primary"
+            checked={isIrregular}
+            onChange={(e) => setIsIrregular(e.target.checked)}
+          />
+          <Label htmlFor="is-irregular">Is Irregular</Label>
+          <FieldHelp label="Is Irregular">{IRREGULAR_HELP}</FieldHelp>
+        </div>
+      </div>}
+    </>
+  );
+
+  const pictureField = (
+    <>
+      {renderImageUploader(
+        isMarkingEditAction ? "Add Marking Images" : "Marking Images",
+        `PNG or JPG up to ${MAX_IMAGE_SIZE_MB}MB each`,
+        !isMarkingEditAction,
+      )}
+    </>
+  );
+
+  const pendingCoverField = (
+    <>
+      {showPendingCoverSection && (
+        <PendingCoverSection
+          enabled={pendingCoverOn}
+          onEnabledChange={(on) => (on ? enablePendingCover() : setPendingCoverOn(false))}
+          fields={pendingCoverFields}
+          onFieldsChange={setPendingCoverFields}
+          files={pendingCoverFiles}
+          onAddFiles={(picked) => setPendingCoverFiles((prev) => [...prev, ...picked])}
+          onRemoveFile={(index) => setPendingCoverFiles((prev) => prev.filter((_, i) => i !== index))}
+          fileCaption={(file) => pendingCoverFileCaptions.get(file) ?? ""}
+          onFileCaptionChange={(file, caption) =>
+            setPendingCoverFileCaptions((prev) => new Map(prev).set(file, caption))
+          }
+          onSavedImageCaptionChange={(key, caption) =>
+            setPendingCoverSavedImages((prev) =>
+              prev.map((img) => (img.key === key ? { ...img, description: caption } : img)),
+            )
+          }
+          savedImages={pendingCoverSavedImages}
+          onRemoveSavedImage={(key) => {
+            setPendingCoverSavedImages((prev) => prev.filter((img) => img.key !== key));
+            setPendingCoverRemovedKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
+          }}
+          errors={pendingCoverErrors}
+          disabled={submitting}
+          highlight={coverLikeImageCount > 0}
+        />
+      )}
+    </>
+  );
+
+  const submitterNameField = (
+    <>
+      {canChangeSubmitterName ? <label className="flex items-center gap-2 text-sm">
+        <Checkbox
+          checked={displaySubmitterName}
+          onCheckedChange={(v) => setDisplaySubmitterName(v === true)}
+          disabled={submitting}
+        />
+        Would you like your name to display as the submitter?
+      </label> : <p className="text-sm text-muted-foreground">
+        The original Contributor's public-name preference will stay unchanged.
+      </p>}
+    </>
+  );
+
+  const commentField = (
+    <div className="space-y-2">
+      <Label htmlFor="contributor-comment">Comment for editor</Label>
+      <Textarea
+        id="contributor-comment"
+        placeholder="Optional. Anything else you want the reviewing editor to know."
+        rows={3}
+        value={contributorComment}
+        onChange={(e) => setContributorComment(e.target.value)}
+      />
+    </div>
+  );
+
   return (
     <div className="min-h-screen flex flex-col">
       <Navigation />
+      {unsavedGuard.dialog}
+      <AlertDialog open={confirmRemoveImagesOpen} onOpenChange={setConfirmRemoveImagesOpen}>
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            const previous = focusBeforeRemoveImagesRef.current;
+            if (previous?.isConnected) {
+              event.preventDefault();
+              previous.focus();
+            }
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {gallery.length === 1 ? "Remove the picture from this form?" : `Remove the ${gallery.length} pictures from this form?`}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              "No image is available to upload" means this Marking is sent without a picture, so
+              {gallery.length === 1 ? " the picture on this form is" : " the pictures on this form are"} taken off.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{gallery.length === 1 ? "Keep the picture" : "Keep the pictures"}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => applyNoMarkingImage(true)}>
+              {gallery.length === 1 ? "Remove the picture" : "Remove the pictures"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
-      <div className="flex-1 bg-background">
+      <main
+        id={MAIN_CONTENT_ID}
+        tabIndex={-1}
+        className="flex-1 bg-background focus:outline-none"
+        {...unsavedGuard.interactionProps}
+      >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           {mode === "new" && (
             <div className="mb-6 flex flex-wrap items-center gap-3">
@@ -2884,13 +4007,17 @@ const Contribute = () => {
           {(mode === "new" ||
             (isEditSubmission && editLoadDone && !editLoadError) ||
             (isEditMarking && !loadingRecord && !recordError)) && (
-          <div className="grid lg:grid-cols-3 gap-8">
-            <div className="lg:col-span-2">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            {/* grid-cols-1 and min-w-0: a grid column otherwise grows to its widest
+                unbreakable child, which pushed the form past a 320 px screen
+                (WCAG 1.4.10, a 1280 px Windows screen at 400 % zoom). */}
+            <div className="min-w-0 lg:col-span-2">
               <Card className="shadow-archival-lg">
-                <CardHeader>
-                  <CardTitle className="font-heading text-xl">{copy.card}</CardTitle>
+                <CardHeader className="p-4 sm:p-6">
+                  {/* h2, not CardTitle (an h3): the level under the page's h1. */}
+                  <h2 className="font-heading text-xl font-semibold leading-snug">{copy.card}</h2>
                 </CardHeader>
-                <CardContent className="space-y-6">
+                <CardContent className="space-y-6 p-4 pt-0 sm:p-6 sm:pt-0">
                   {copySourceId != null && (
                     copySourceError ? (
                       <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive">
@@ -2955,6 +4082,7 @@ const Contribute = () => {
                                 edit_submission_id: editSubmissionId,
                                 abandon_draft: true,
                               });
+                              unsavedGuard.allowLeaving();
                               navigate(`/edit/${resumedEditMarkingId}`, { replace: true });
                             } catch (err: unknown) {
                               toast({
@@ -2980,924 +4108,89 @@ const Contribute = () => {
                       className="space-y-6"
                       noValidate
                     >
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-1">
-                        <Label htmlFor="marking-type">
-                          Marking Type <span className="text-destructive" aria-hidden="true">*</span>
-                        </Label>
-                        <FieldHelp label="Marking Type">{MARKING_TYPE_HELP}</FieldHelp>
-                      </div>
-                      <Select
-                        value={markingType}
-                        onValueChange={(value) => {
-                          setMarkingType(value);
-                          if (fieldErrors.markingType) {
-                            setFieldErrors((prev) => ({ ...prev, markingType: undefined }));
-                          }
-                        }}
-                      >
-                        <SelectTrigger
-                          id="marking-type"
-                          className={fieldErrors.markingType ? "border-destructive" : ""}
-                        >
-                          <SelectValue placeholder="Select marking type..." />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {MARKING_TYPE_OPTIONS.map((opt) => (
-                            <SelectItem key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      {fieldErrors.markingType && (
-                        <p className="text-sm text-destructive">{fieldErrors.markingType}</p>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <input
-                        id="manuscript"
-                        type="checkbox"
-                        className="h-4 w-4 accent-primary"
-                        checked={isManuscript}
-                        onChange={(e) => {
-                          const next = e.target.checked;
-                          setIsManuscript(next);
-                          if (next) {
-                            setShape("");
-                            setLetteringId("");
-                            setImpression("");
-                            setIsIrregular(false);
-                            setWidthMm("");
-                            setHeightMm("");
-                            setFieldErrors((p) => ({
-                              ...p,
-                              shape: undefined,
-                              widthMm: undefined,
-                              heightMm: undefined,
-                            }));
-                          }
-                        }}
-                      />
-                      <Label htmlFor="manuscript">Manuscript</Label>
-                      <FieldHelp label="Manuscript">{MANUSCRIPT_HELP}</FieldHelp>
-                    </div>
-
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-1">
-                        <Label htmlFor="state">
-                          {regionLabel} <span className="text-destructive" aria-hidden="true">*</span>
-                        </Label>
-                        <FieldHelp label={regionLabel}>{STATE_HELP}</FieldHelp>
-                      </div>
-                      <SearchableSelect
-                        id="state"
-                        value={state}
-                        onValueChange={(value) => {
-                          setState(value);
-                          // A subregion county belongs to one primary Region: when a chosen
-                          // Region is replaced by another, clear the subregion county pick.
-                          if (state && value !== state) {
-                            setCountyId("");
-                            setCountyLabel("");
-                            setCountyProposed("");
-                          }
-                          if (fieldErrors.state) {
-                            setFieldErrors((prev) => ({ ...prev, state: undefined }));
-                          }
-                        }}
-                        placeholder={`Select ${regionLower}...`}
-                        options={stateOptions}
-                        loading={loadingTowns}
-                        error={!!townOptionsError}
-                        errorMessage={townOptionsError ?? `Failed to load ${regionPluralLower}`}
-                        searchPlaceholder={`Search ${regionPluralLower}...`}
-                        emptyMessage={`No ${regionLower} found.`}
-                        aria-label={regionLabel}
-                        triggerClassName={fieldErrors.state ? "border-destructive" : ""}
-                      />
-                      {fieldErrors.state && (
-                        <p className="text-sm text-destructive">{fieldErrors.state}</p>
-                      )}
-                    </div>
-
-                    {showSubregionCounty && (
-                      <div className="space-y-2">
-                        <div className="flex items-center gap-1">
-                          <Label htmlFor="county">County</Label>
-                          <FieldHelp label="County">{COUNTY_HELP}</FieldHelp>
-                        </div>
-                        <SearchableSelect
-                          id="county"
-                          value={countyId}
-                          onValueChange={(value) => {
-                            setCountyId(value);
-                            setCountyLabel(countyOptions.find((c) => String(c.id) === value)?.name ?? "");
-                            // A pick from the list supersedes a typed county.
-                            if (value) setCountyProposed("");
-                          }}
-                          placeholder="Select county (optional)..."
-                          options={countyOptions.map((c) => ({ value: String(c.id), label: c.name }))}
-                          disabled={stateRegionId == null}
-                          loading={loadingCounties}
-                          searchPlaceholder="Search counties..."
-                          emptyMessage="No county found."
-                          aria-label="County"
-                        />
-                        <div className="space-y-1">
-                          <Label htmlFor="county-proposed" className="text-sm text-muted-foreground">
-                            County not listed
-                          </Label>
-                          <Input
-                            id="county-proposed"
-                            value={countyProposed}
-                            onChange={(e) => setCountyProposed(e.target.value)}
-                            maxLength={200}
-                            disabled={stateRegionId == null || countyId !== ""}
-                            placeholder="Type the county's name if it is missing from the list"
-                            aria-label="County not listed"
-                          />
-                          <p className="text-xs text-muted-foreground">
-                            An Editor will add a county that is missing from the list before approving.
-                          </p>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-1">
-                        <Label htmlFor="town">
-                          Town/City <span className="text-destructive" aria-hidden="true">*</span>
-                        </Label>
-                        <FieldHelp label="Town/City">{TOWN_HELP}</FieldHelp>
-                      </div>
-                      <div className="relative">
-                        <Input
-                          id="town"
-                          type="text"
-                          autoComplete="off"
-                          value={town}
-                          onChange={(e) => {
-                            setTown(sanitizeTown(e.target.value));
-                            if (fieldErrors.town) {
-                              setFieldErrors((prev) => ({ ...prev, town: undefined }));
-                            }
-                          }}
-                          onFocus={() => setTownFocused(true)}
-                          onBlur={() => {
-                            // Delay so click on a suggestion can register first.
-                            window.setTimeout(() => setTownFocused(false), 120);
-                          }}
-                          placeholder={state ? "Type a town or pick a suggestion" : `Select ${regionLower} first`}
-                          aria-label="Town or city"
-                          aria-autocomplete="list"
-                          aria-expanded={townFocused && !!state}
-                          disabled={!state}
-                          className={fieldErrors.town ? "border-destructive" : ""}
-                        />
-                        {townFocused && state && (() => {
-                          const needle = town.trim().toLowerCase();
-                          const matches = needle
-                            ? townOptions.filter((opt) =>
-                                opt.label.toLowerCase().includes(needle),
-                              )
-                            : townOptions;
-                          const limited = matches.slice(0, 25);
-                          if (limited.length === 0) return null;
-                          return (
-                            <ul
-                              role="listbox"
-                              className="absolute z-20 mt-1 max-h-60 w-full overflow-auto rounded-md border border-border bg-popover py-1 shadow-md"
-                            >
-                              {limited.map((opt) => (
-                                <li
-                                  key={opt.value}
-                                  role="option"
-                                  aria-selected={opt.value === town}
-                                  className="cursor-pointer px-3 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground"
-                                  onMouseDown={(e) => {
-                                    // Use mousedown so it fires before the input blur.
-                                    e.preventDefault();
-                                    setTown(sanitizeTown(opt.value));
-                                    setTownFocused(false);
-                                    if (fieldErrors.town) {
-                                      setFieldErrors((prev) => ({ ...prev, town: undefined }));
-                                    }
-                                  }}
-                                >
-                                  {opt.label}
-                                </li>
-                              ))}
-                            </ul>
-                          );
-                        })()}
-                      </div>
-                      {loadingTowns && state ? (
-                        <p className="text-xs text-muted-foreground">Loading town suggestions...</p>
-                      ) : null}
-                      {townOptionsError && state ? (
-                        <p className="text-xs text-destructive">{townOptionsError}</p>
-                      ) : (
-                        <p className="text-xs text-muted-foreground">
-                          Start typing to see suggestions for the selected state. Unrecognized names are accepted as new towns.
-                        </p>
-                      )}
-                      {fieldErrors.town && (
-                        <p className="text-sm text-destructive">{fieldErrors.town}</p>
-                      )}
-                    </div>
-
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-1">
-                        <Label htmlFor="inscription-text">
-                          {inscriptionLabel} <span className="text-destructive" aria-hidden="true">*</span>
-                        </Label>
-                        <FieldHelp label={inscriptionLabel}>{INSCRIPTION_DEFINITION_HELP}</FieldHelp>
-                      </div>
-                      <Textarea
-                        id="inscription-text"
-                        placeholder="Exact text inscribed on the marking device (abbreviations/annotations)."
-                        value={inscriptionText}
-                        onChange={(e) => {
-                          setInscriptionText(e.target.value);
-                          if (fieldErrors.inscriptionText) {
-                            setFieldErrors((prev) => ({ ...prev, inscriptionText: undefined }));
-                          }
-                        }}
-                        rows={3}
-                        className={fieldErrors.inscriptionText ? "border-destructive" : ""}
-                      />
-                      <p className="text-sm text-muted-foreground">{INSCRIPTION_TEXT_HELP}</p>
-                      {fieldErrors.inscriptionText && (
-                        <p className="text-sm text-destructive">{fieldErrors.inscriptionText}</p>
-                      )}
-                    </div>
-                    {showShapeField && <div className="space-y-2">
-                      <div className="flex items-center gap-1">
-                        <Label htmlFor="shape">
-                          Shape
-                          {!isManuscript ? (
-                            <span className="text-destructive" aria-hidden="true">*</span>
-                          ) : null}
-                        </Label>
-                        <FieldHelp label="Shape">{SHAPE_HELP}</FieldHelp>
-                      </div>
-                      <SearchableSelect
-                        id="shape"
-                        value={shape}
-                        onValueChange={(value) => {
-                          setShape(value);
-                          if (fieldErrors.shape) {
-                            setFieldErrors((prev) => ({ ...prev, shape: undefined }));
-                          }
-                        }}
-                        placeholder="Select shape..."
-                        options={shapeOptions.map((t) => ({ value: t.name, label: t.name }))}
-                        loading={loadingShapes}
-                        error={!!shapeOptionsError}
-                        errorMessage={shapeOptionsError ?? "Failed to load marking shapes"}
-                        searchPlaceholder="Search shapes..."
-                        emptyMessage="No shape found."
-                        aria-label="Marking shape"
-                        triggerClassName={fieldErrors.shape ? "border-destructive" : ""}
-                      />
-                      {fieldErrors.shape && (
-                        <p className="text-sm text-destructive">{fieldErrors.shape}</p>
-                      )}
-                    </div>}
-
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-1">
-                        <Label htmlFor="color">Color</Label>
-                        <FieldHelp label="Color">{COLOR_HELP}</FieldHelp>
-                      </div>
-                      <Select
-                        value={color}
-                        onValueChange={(value) => {
-                          setColor(value);
-                          if (fieldErrors.color) {
-                            setFieldErrors((prev) => ({ ...prev, color: undefined }));
-                          }
-                        }}
-                      >
-                        <SelectTrigger
-                          id="color"
-                          className={fieldErrors.color ? "border-destructive" : ""}
-                        >
-                          <SelectValue placeholder="Select color..." />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {colorOptions.map((c) => (
-                            <SelectItem key={c.id} value={c.name}>
-                              {c.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      {fieldErrors.color && (
-                        <p className="text-sm text-destructive">{fieldErrors.color}</p>
-                      )}
-                    </div>
-                    <SimilarEntriesPanel
-                      noun="Markings"
-                      rows={similarRows}
-                      totalCount={similar.matchCount + similar.relatedCount}
-                      loading={similar.loading}
-                      hint={similarHint}
-                    />
-                    {showDateFormatField && <div className="space-y-2">
-                      <Label>Date format</Label>
-                      <p className="text-sm text-muted-foreground">{DATE_FORMAT_HELP}</p>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            className={`w-full justify-between ${fieldErrors.dateFormat ? "border-destructive" : ""}`}
-                            disabled={catalogOptionsLoading}
-                          >
-                            {catalogOptionsLoading ? "Loading..." : selectedDateFormatSummary}
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent className="w-[var(--radix-dropdown-menu-trigger-width)] max-h-64 overflow-auto">
-                          <DropdownMenuRadioGroup
-                            value={dateFormatIds[0] ?? ""}
-                            onValueChange={(value) => {
-                              setDateFormatIds(value ? [value] : []);
-                              setFieldErrors((prev) => ({ ...prev, dateFormat: undefined }));
-                            }}
-                          >
-                            {dateFormatOptions.map((opt) => {
-                              const value = String(opt.id);
-                              // opt.description is the code (e.g. "MD"); opt.name
-                              // is its meaning (e.g. "Month / Day"). Show both so
-                              // MD/MDD/YMDD are self-explanatory at the point of choice.
-                              const code = opt.description || opt.name;
-                              const meaning =
-                                opt.name && opt.name !== opt.description ? opt.name : "";
-                              return (
-                                <DropdownMenuRadioItem key={opt.id} value={value}>
-                                  {meaning ? `${code} - ${meaning}` : code}
-                                </DropdownMenuRadioItem>
-                              );
-                            })}
-                          </DropdownMenuRadioGroup>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                      {fieldErrors.dateFormat && <p className="text-sm text-destructive">{fieldErrors.dateFormat}</p>}
-                    </div>}
-                    {/* Setting a marking's date is editor-only (issue #27); the
-                        field is hidden for non-editors and the server strips
-                        ERD/LRD from a non-editor's submission. */}
-                    {isMarkingEditAction && dateRecord?.canEditDates && (
-                      <DatesSeenCard
-                        markingId={dateRecord.id}
-                        datesSeen={dateRecord.datesSeen}
-                        onChanged={async () => {
-                          const data = await getMarkingByIdRaw(dateRecord.id);
-                          if (!data) throw new Error("Could not reload the Marking dates.");
-                          const refreshed = mapApiMarkingToRecord(data);
-                          setDateRecord(refreshed);
-                          const earliest = partialDateInputFromDateSeen({
-                            date: refreshed.earliestSeen,
-                            granularity: refreshed.earliestSeenGranularity,
-                          });
-                          const latest = partialDateInputFromDateSeen({
-                            date: refreshed.latestSeen,
-                            granularity: refreshed.latestSeenGranularity,
-                          });
-                          setErd((value) => partialDateKey(value) === partialDateKey(erdBaseline) ? earliest : value);
-                          setLrd((value) => partialDateKey(value) === partialDateKey(lrdBaseline) ? latest : value);
-                          setErdBaseline(earliest);
-                          setLrdBaseline(latest);
-                        }}
-                      />
-                    )}
-                    {isStateEditor && editMarkingId == null && resumedEditMarkingId == null && (
-                      <DatesSeenCard datesSeen={newMarkingDates} onDatesChange={setNewMarkingDates} />
-                    )}
-                    {showRecordedDateRange && <div className="space-y-2">
-                      <Label>Recorded date range</Label>
-                      <p className="text-sm text-muted-foreground">
-                        Enter the earliest (ERD) and latest (LRD) recorded date status. Use
-                        date components when known, or select Date unknown.
-                      </p>
-                      {isMarkingEditAction && (
-                        <p className="text-sm text-muted-foreground">
-                          Saving adds these as observations; it does not replace existing dates.
-                          {dateRecord?.canEditDates && " Use Dates seen above to correct or remove individual dates."}
-                        </p>
-                      )}
-                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                        {renderBoundaryDateFields(
-                          "Earliest (ERD)",
-                          "marking-erd",
-                          erd,
-                          setErd,
-                          fieldErrors.erd,
-                        )}
-                        {renderBoundaryDateFields(
-                          "Latest (LRD)",
-                          "marking-lrd",
-                          lrd,
-                          setLrd,
-                          fieldErrors.lrd,
-                        )}
-                      </div>
-                    </div>}
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-1">
-                        <Label htmlFor="description">Description</Label>
-                        <FieldHelp label="Description">{DESCRIPTION_HELP}</FieldHelp>
-                      </div>
-                      <Textarea
-                        id="description"
-                        placeholder="Details about the marking..."
-                        rows={4}
-                        value={description}
-                        onChange={(e) => setDescription(e.target.value)}
-                      />
-                    </div>
-
-                    {showRateValueField && <div className="space-y-2">
-                      <div className="flex items-center gap-1">
-                        <Label htmlFor="rate-value">
-                          {rateValueLabel(brand.rateUnit)} <span className="text-destructive" aria-hidden="true">*</span>
-                        </Label>
-                        <FieldHelp label="Rate Value">{rateValueHelp(brand.rateUnit)}</FieldHelp>
-                      </div>
-                      <Input
-                        id="rate-value"
-                        type="text"
-                        placeholder="e.g. 3 or 3.5"
-                        value={rateValue}
-                        onChange={(e) => {
-                          setRateValue(e.target.value);
-                          if (fieldErrors.rateValue) {
-                            setFieldErrors((prev) => ({ ...prev, rateValue: undefined }));
-                          }
-                        }}
-                        className={fieldErrors.rateValue ? "border-destructive" : ""}
-                      />
-                      {fieldErrors.rateValue && (
-                        <p className="text-sm text-destructive">{fieldErrors.rateValue}</p>
-                      )}
-                    </div>}
-
-                    {canEditCatalogCode && (
-                      <div className="space-y-2">
-                        <div className="flex items-center gap-1">
-                          <Label htmlFor="catalog-code">Catalog Marking code</Label>
-                          <FieldHelp label="Catalog Marking code">{CATALOG_CODE_HELP}</FieldHelp>
-                        </div>
-                        <Input
-                          id="catalog-code"
-                          value={catalogCode}
-                          onChange={(e) => {
-                            setCatalogCode(e.target.value);
-                            setCatalogCodeTouched(true);
-                            if (catalogCodeError) setCatalogCodeError(null);
-                          }}
-                          onBlur={() => {
-                            if (!catalogCode.trim()) {
-                              setCatalogCodeTouched(false);
-                              void fetchCatalogCodeSuggestion(true);
-                            }
-                          }}
-                          placeholder={catalogCodeLoading ? "Generating..." : "e.g. APMC-VA-M0001"}
-                          disabled={submitting || catalogCodeLoading}
-                        />
-                        {catalogCodeError ? (
-                          <p className="text-sm text-destructive">{catalogCodeError}</p>
-                        ) : null}
-                      </div>
-                    )}
-
-                    {isHandstamped && (
+                    {reviewBanner}
+                    {isStateEditor ? (
+                      // Editors see the full form in its long-standing order.
                       <>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                          <div className="space-y-2">
-                            <div className="flex items-center gap-1">
-                              <Label htmlFor="width-mm">
-                                {isCircularShape ? "Diameter (mm)" : "Width (mm)"}
-                              </Label>
-                              <FieldHelp label={isCircularShape ? "Diameter" : "Width"}>{DIMENSIONS_HELP}</FieldHelp>
-                            </div>
-                            <Input
-                              id="width-mm"
-                              type="text"
-                              inputMode="decimal"
-                              placeholder="e.g. 34"
-                              value={widthMm}
-                              onChange={(e) => {
-                                setWidthMm(sanitizeMmInput(e.target.value));
-                                if (fieldErrors.widthMm || fieldErrors.heightMm) {
-                                  setFieldErrors((prev) => ({
-                                    ...prev,
-                                    widthMm: undefined,
-                                    heightMm: undefined,
-                                  }));
-                                }
-                              }}
-                              className={fieldErrors.widthMm ? "border-destructive" : ""}
-                              aria-label={isCircularShape ? "Diameter in millimetres" : "Width in millimetres"}
+                        {markingTypeField}
+                        {manuscriptField}
+                        {stateField}
+                        {countyField}
+                        {townField}
+                        {inscriptionField}
+                        {shapeField}
+                        {colorField}
+                        {similarMarkingsPanel}
+                        {dateFormatField}
+                        {datesSeenFields}
+                        {recordedDateRangeField}
+                        {descriptionField}
+                        {rateValueField}
+                        {catalogCodeField}
+                        {sizeFields}
+                        {referenceWorksField}
+                        {handstampDetailFields}
+                        {pictureField}
+                        {pendingCoverField}
+                        {submitterNameField}
+                        {commentField}
+                      </>
+                    ) : (
+                      // Contributors (card C8): the picture first, then only the fields a
+                      // submission needs; everything optional is folded under "Add more
+                      // detail". A required field is never folded.
+                      <>
+                        <p id="required-fields-note" className="text-sm text-muted-foreground">
+                          Fields marked <span className="text-destructive" aria-hidden="true">*</span>
+                          <span className="sr-only">with a star</span> are required: a picture (or tick &ldquo;No image
+                          is available to upload&rdquo;), Marking Type, {regionLabel}, Town/City, the marking&apos;s text, and
+                          Shape unless the marking is a manuscript. Everything under &ldquo;Add more detail&rdquo; is optional.
+                        </p>
+                        {pictureField}
+                        {markingTypeField}
+                        {manuscriptField}
+                        {stateField}
+                        {townField}
+                        {inscriptionField}
+                        {shapeField}
+                        {rateValueField}
+                        {similarMarkingsPanel}
+                        <details
+                          id="more-detail"
+                          open={moreDetailOpen}
+                          onToggle={(event) => setMoreDetailOpen(event.currentTarget.open)}
+                          className="rounded-lg border border-border"
+                        >
+                          <summary className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-3 py-2 sm:px-4 font-medium text-foreground hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                            <ChevronDown
+                              className={`h-4 w-4 shrink-0 transition-transform ${moreDetailOpen ? "" : "-rotate-90"}`}
+                              aria-hidden="true"
                             />
-                            {fieldErrors.widthMm && (
-                              <p className="text-sm text-destructive">{fieldErrors.widthMm}</p>
-                            )}
+                            Add more detail
+                            <span className="text-sm font-normal text-muted-foreground">(optional)</span>
+                          </summary>
+                          <div className="space-y-6 border-t border-border px-3 py-4 sm:px-4">
+                            <p className="text-sm text-muted-foreground">
+                              Color, county, description, size, date format, lettering, reference works, the cover this
+                              marking is on, and a note for the editor.
+                            </p>
+                            {countyField}
+                            {colorField}
+                            {descriptionField}
+                            {dateFormatField}
+                            {datesSeenFields}
+                            {recordedDateRangeField}
+                            {catalogCodeField}
+                            {sizeFields}
+                            {referenceWorksField}
+                            {handstampDetailFields}
+                            {pendingCoverField}
+                            {submitterNameField}
+                            {commentField}
                           </div>
-                          {!isCircularShape && (
-                            <div className="space-y-2">
-                              <Label htmlFor="height-mm">Height (mm)</Label>
-                              <Input
-                                id="height-mm"
-                                type="text"
-                                inputMode="decimal"
-                                placeholder="e.g. 28"
-                                value={heightMm}
-                                onChange={(e) => {
-                                  setHeightMm(sanitizeMmInput(e.target.value));
-                                  if (fieldErrors.widthMm || fieldErrors.heightMm) {
-                                    setFieldErrors((prev) => ({
-                                      ...prev,
-                                      widthMm: undefined,
-                                      heightMm: undefined,
-                                    }));
-                                  }
-                                }}
-                                className={fieldErrors.heightMm ? "border-destructive" : ""}
-                                aria-label="Height in millimetres"
-                              />
-                              {fieldErrors.heightMm && (
-                                <p className="text-sm text-destructive">{fieldErrors.heightMm}</p>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                        {!isCircularShape && (
-                          <p className="text-xs text-muted-foreground -mt-2">
-                            Optional. If you enter one, enter both. Stored on the catalog as width x height (mm).
-                          </p>
-                        )}
+                        </details>
                       </>
                     )}
-
-                    <div className="space-y-3">
-                      <div className="space-y-2">
-                        <div className="flex items-center gap-1">
-                          <Label>Reference Works</Label>
-                          <FieldHelp label="Reference Works">{REFERENCE_WORKS_HELP}</FieldHelp>
-                        </div>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              className="w-full justify-between"
-                              disabled={referenceWorksLoading}
-                            >
-                              <span>
-                                {referenceWorksLoading
-                                  ? "Loading reference works..."
-                                  : selectedReferenceWorks.length > 0
-                                    ? `${selectedReferenceWorks.length} selected`
-                                    : "Select reference works"}
-                              </span>
-                              <ChevronDown className="h-4 w-4 opacity-60" />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent
-                            className="w-[var(--radix-dropdown-menu-trigger-width)] max-h-72 overflow-y-auto"
-                            align="start"
-                          >
-                            {referenceWorksError ? (
-                              <div className="px-2 py-1.5 text-sm text-destructive">
-                                {referenceWorksError}
-                              </div>
-                            ) : referenceWorks.length === 0 ? (
-                              <div className="px-2 py-1.5 text-sm text-muted-foreground">
-                                No reference works found.
-                              </div>
-                            ) : (
-                              referenceWorks.map((work) => {
-                                const checked = selectedReferenceWorks.some((w) => w.id === work.id);
-                                return (
-                                  <DropdownMenuCheckboxItem
-                                    key={work.id}
-                                    checked={checked}
-                                    onCheckedChange={(next) => {
-                                      setPendingReferenceWorkIds([]);
-                                      if (next) {
-                                        setSelectedReferenceWorks((prev) =>
-                                          prev.some((w) => w.id === work.id) ? prev : [...prev, work],
-                                        );
-                                        setReferenceDetailsById((prev) => ({
-                                          ...prev,
-                                          [work.id]: prev[work.id] ?? { pageNumber: "", citationUrl: "" },
-                                        }));
-                                        setReferenceDetailErrorsById((prev) => ({
-                                          ...prev,
-                                          [work.id]: prev[work.id] ?? {},
-                                        }));
-                                        return;
-                                      }
-                                      setSelectedReferenceWorks((prev) => prev.filter((w) => w.id !== work.id));
-                                      setReferenceDetailsById((prev) => {
-                                        const updated = { ...prev };
-                                        delete updated[work.id];
-                                        return updated;
-                                      });
-                                      setReferenceDetailErrorsById((prev) => {
-                                        const updated = { ...prev };
-                                        delete updated[work.id];
-                                        return updated;
-                                      });
-                                    }}
-                                  >
-                                    {formatReferenceWorkLabel(work)}
-                                  </DropdownMenuCheckboxItem>
-                                );
-                              })
-                            )}
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </div>
-                      {selectedReferenceWorks.length > 0 && (
-                        <div className="space-y-2">
-                          {selectedReferenceWorks.map((work) => (
-                            <div
-                              key={work.id}
-                              className="rounded-md border border-border px-3 py-2 space-y-3"
-                            >
-                              <div className="flex items-start justify-between gap-3">
-                                <div className="min-w-0">
-                                  <p className="text-sm font-medium text-foreground truncate">
-                                    {formatReferenceWorkLabel(work, "Untitled")}
-                                  </p>
-                                  <p className="text-xs text-muted-foreground truncate">
-                                    {compactReferenceWorkLine(work)}
-                                  </p>
-                                </div>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="sm"
-                                  onClick={() => {
-                                    setPendingReferenceWorkIds([]);
-                                    setSelectedReferenceWorks((prev) =>
-                                      prev.filter((w) => w.id !== work.id),
-                                    );
-                                    setReferenceDetailsById((prev) => {
-                                      const next = { ...prev };
-                                      delete next[work.id];
-                                      return next;
-                                    });
-                                    setReferenceDetailErrorsById((prev) => {
-                                      const next = { ...prev };
-                                      delete next[work.id];
-                                      return next;
-                                    });
-                                  }}
-                                >
-                                  Remove
-                                </Button>
-                              </div>
-                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                                <div className="space-y-1">
-                                  <Label htmlFor={`reference-catalog-number-${work.id}`} className="text-xs">
-                                    Catalog number
-                                  </Label>
-                                  <Input
-                                    id={`reference-catalog-number-${work.id}`}
-                                    placeholder="e.g. AB35, RU 1"
-                                    value={referenceDetailsById[work.id]?.catalogNumber ?? ""}
-                                    className={referenceDetailErrorsById[work.id]?.catalogNumber ? "border-destructive" : ""}
-                                    onChange={(e) => {
-                                      setReferenceDetailsById((prev) => ({
-                                        ...prev,
-                                        [work.id]: {
-                                          catalogNumber: e.target.value,
-                                          pageNumber: prev[work.id]?.pageNumber ?? "",
-                                          citationUrl: prev[work.id]?.citationUrl ?? "",
-                                        },
-                                      }));
-                                      setReferenceDetailErrorsById((prev) => ({
-                                        ...prev,
-                                        [work.id]: {
-                                          ...prev[work.id],
-                                          catalogNumber: undefined,
-                                        },
-                                      }));
-                                    }}
-                                  />
-                                  {referenceDetailErrorsById[work.id]?.catalogNumber && (
-                                    <p className="text-xs text-destructive">
-                                      {referenceDetailErrorsById[work.id]?.catalogNumber}
-                                    </p>
-                                  )}
-                                </div>
-                                <div className="space-y-1">
-                                  <Label htmlFor={`reference-page-${work.id}`} className="text-xs">
-                                    Page number
-                                  </Label>
-                                  <Input
-                                    id={`reference-page-${work.id}`}
-                                    placeholder="e.g. 42, plate 3"
-                                    value={referenceDetailsById[work.id]?.pageNumber ?? ""}
-                                    className={referenceDetailErrorsById[work.id]?.pageNumber ? "border-destructive" : ""}
-                                    onChange={(e) =>
-                                      {
-                                        setReferenceDetailsById((prev) => ({
-                                          ...prev,
-                                          [work.id]: {
-                                            catalogNumber: prev[work.id]?.catalogNumber ?? "",
-                                            pageNumber: e.target.value,
-                                            citationUrl: prev[work.id]?.citationUrl ?? "",
-                                          },
-                                        }));
-                                        setReferenceDetailErrorsById((prev) => ({
-                                          ...prev,
-                                          [work.id]: {
-                                            ...prev[work.id],
-                                            pageNumber: undefined,
-                                          },
-                                        }));
-                                      }
-                                    }
-                                  />
-                                  {referenceDetailErrorsById[work.id]?.pageNumber && (
-                                    <p className="text-xs text-destructive">
-                                      {referenceDetailErrorsById[work.id]?.pageNumber}
-                                    </p>
-                                  )}
-                                </div>
-                                <div className="space-y-1">
-                                  <Label htmlFor={`reference-url-${work.id}`} className="text-xs">
-                                    Citation URL
-                                  </Label>
-                                  <Input
-                                    id={`reference-url-${work.id}`}
-                                    type="url"
-                                    placeholder="https://..."
-                                    value={referenceDetailsById[work.id]?.citationUrl ?? ""}
-                                    className={referenceDetailErrorsById[work.id]?.citationUrl ? "border-destructive" : ""}
-                                    onChange={(e) =>
-                                      {
-                                        setReferenceDetailsById((prev) => ({
-                                          ...prev,
-                                          [work.id]: {
-                                            catalogNumber: prev[work.id]?.catalogNumber ?? "",
-                                            pageNumber: prev[work.id]?.pageNumber ?? "",
-                                            citationUrl: e.target.value,
-                                          },
-                                        }));
-                                        setReferenceDetailErrorsById((prev) => ({
-                                          ...prev,
-                                          [work.id]: {
-                                            ...prev[work.id],
-                                            citationUrl: undefined,
-                                          },
-                                        }));
-                                      }
-                                    }
-                                  />
-                                  {referenceDetailErrorsById[work.id]?.citationUrl && (
-                                    <p className="text-xs text-destructive">
-                                      {referenceDetailErrorsById[work.id]?.citationUrl}
-                                    </p>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      <p className="text-xs text-muted-foreground">
-                        Optional. Select one or more established reference works to associate with this submission.
-                      </p>
-                    </div>
-
-                    {showAnythingElseSection && <div className="space-y-3">
-                      {/* <Label>Anything else?</Label> */}
-                      <div className="space-y-2">
-                        <div className="flex items-center gap-1">
-                          <Label htmlFor="lettering">Lettering style</Label>
-                          <FieldHelp label="Lettering style">{LETTERING_HELP}</FieldHelp>
-                        </div>
-                        <Select value={letteringId} onValueChange={(v) => { setLetteringId(v); setFieldErrors((prev) => ({ ...prev, lettering: undefined })); }} disabled={catalogOptionsLoading}>
-                          <SelectTrigger id="lettering" className={fieldErrors.lettering ? "border-destructive" : ""}>
-                            <SelectValue placeholder={catalogOptionsLoading ? "Loading..." : "Select lettering style"} />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {letteringOptions
-                              .filter((opt) => LETTERING_SEED_NAMES.has(opt.name))
-                              .map((opt) => (
-                                <SelectItem key={opt.id} value={String(opt.id)}>{opt.name}</SelectItem>
-                              ))}
-                            {(() => {
-                              const selected = letteringOptions.find((opt) => String(opt.id) === letteringId);
-                              if (!selected || LETTERING_SEED_NAMES.has(selected.name)) return null;
-                              return (
-                                <SelectItem key={`legacy-${selected.id}`} value={String(selected.id)}>
-                                  {selected.name} (legacy)
-                                </SelectItem>
-                              );
-                            })()}
-                          </SelectContent>
-                        </Select>
-                        <p className="text-sm text-muted-foreground">{LETTERING_HELP}</p>
-                        {fieldErrors.lettering && <p className="text-sm text-destructive">{fieldErrors.lettering}</p>}
-                      </div>
-
-                      <div className="space-y-2">
-                        <div className="flex items-center gap-1">
-                          <Label htmlFor="impression">Impression</Label>
-                          <FieldHelp label="Impression">{IMPRESSION_HELP}</FieldHelp>
-                        </div>
-                        <Select value={impression} onValueChange={setImpression}>
-                          <SelectTrigger id="impression">
-                            <SelectValue placeholder="Select impression..." />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {IMPRESSION_OPTIONS.map((opt) => (
-                              <SelectItem key={opt.value} value={opt.value}>
-                                {opt.label}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <input
-                          id="is-irregular"
-                          type="checkbox"
-                          className="h-4 w-4 accent-primary"
-                          checked={isIrregular}
-                          onChange={(e) => setIsIrregular(e.target.checked)}
-                        />
-                        <Label htmlFor="is-irregular">Is Irregular</Label>
-                        <FieldHelp label="Is Irregular">{IRREGULAR_HELP}</FieldHelp>
-                      </div>
-                    </div>}
-
-                    {renderImageUploader(
-                      isMarkingEditAction ? "Add Marking Images" : "Marking Images",
-                      `PNG or JPG up to ${MAX_IMAGE_SIZE_MB}MB each`,
-                      !isMarkingEditAction,
-                    )}
-
-                    {showPendingCoverSection && (
-                      <PendingCoverSection
-                        enabled={pendingCoverOn}
-                        onEnabledChange={(on) => (on ? enablePendingCover() : setPendingCoverOn(false))}
-                        fields={pendingCoverFields}
-                        onFieldsChange={setPendingCoverFields}
-                        files={pendingCoverFiles}
-                        onAddFiles={(picked) => setPendingCoverFiles((prev) => [...prev, ...picked])}
-                        onRemoveFile={(index) => setPendingCoverFiles((prev) => prev.filter((_, i) => i !== index))}
-                        fileCaption={(file) => pendingCoverFileCaptions.get(file) ?? ""}
-                        onFileCaptionChange={(file, caption) =>
-                          setPendingCoverFileCaptions((prev) => new Map(prev).set(file, caption))
-                        }
-                        onSavedImageCaptionChange={(key, caption) =>
-                          setPendingCoverSavedImages((prev) =>
-                            prev.map((img) => (img.key === key ? { ...img, description: caption } : img)),
-                          )
-                        }
-                        savedImages={pendingCoverSavedImages}
-                        onRemoveSavedImage={(key) => {
-                          setPendingCoverSavedImages((prev) => prev.filter((img) => img.key !== key));
-                          setPendingCoverRemovedKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
-                        }}
-                        errors={pendingCoverErrors}
-                        disabled={submitting}
-                        highlight={coverLikeImageCount > 0}
-                      />
-                    )}
-
-                    {canChangeSubmitterName ? <label className="flex items-center gap-2 text-sm">
-                      <Checkbox
-                        checked={displaySubmitterName}
-                        onCheckedChange={(v) => setDisplaySubmitterName(v === true)}
-                        disabled={submitting}
-                      />
-                      Would you like your name to display as the submitter?
-                    </label> : <p className="text-sm text-muted-foreground">
-                      The original Contributor's public-name preference will stay unchanged.
-                    </p>}
-
-                    <div className="space-y-2">
-                      <Label htmlFor="contributor-comment">Comment for editor</Label>
-                      <Textarea
-                        id="contributor-comment"
-                        placeholder="Optional. Anything else you want the reviewing editor to know."
-                        rows={3}
-                        value={contributorComment}
-                        onChange={(e) => setContributorComment(e.target.value)}
-                      />
-                    </div>
 
                     <div className="flex flex-col sm:flex-row gap-3">
                       {!isPendingEditSubmission && (
@@ -3969,6 +4262,7 @@ const Contribute = () => {
                             try {
                               await deleteOwnSubmission(editSubmissionId);
                               toast({ title: "Draft deleted" });
+                              unsavedGuard.allowLeaving();
                               navigate(dashboardHref());
                             } catch (err: unknown) {
                               toast({
@@ -3987,17 +4281,19 @@ const Contribute = () => {
                     )}
                   </form>
 
-                  <p className="text-xs text-muted-foreground">
-                    Required: Marking Type, Manuscript, State, Town/City, Inscription Text, Shape (when not Manuscript), and at least one image.
-                  </p>
+                  {isStateEditor && (
+                    <p className="text-sm text-muted-foreground">
+                      Required: Marking Type, Manuscript, State, Town/City, Inscription Text, Shape (when not Manuscript), and at least one image.
+                    </p>
+                  )}
                 </CardContent>
               </Card>
             </div>
 
-            <div className="space-y-6">
+            <div className="min-w-0 space-y-6">
               <Card className="shadow-archival-md">
                 <CardHeader>
-                  <CardTitle className="font-heading text-lg">Submission Guidelines</CardTitle>
+                  <h2 className="font-heading text-lg font-semibold leading-snug">Submission Guidelines</h2>
                 </CardHeader>
                 <CardContent className="space-y-3 text-sm text-muted-foreground">
                   {MARKING_SUBMISSION_GUIDELINES.map((g) => (
@@ -4014,11 +4310,22 @@ const Contribute = () => {
           </div>
           )}
         </div>
-      </div>
+      </main>
 
       <Footer />
     </div>
   );
 };
 
-export default Contribute;
+/**
+ * The /contribute and /edit/:id route element. After a Submit the form
+ * replaces its own history entry with one that carries what was sent, and this
+ * shows the "Sent" confirmation (card C6) in its place. Leaving it and coming
+ * back mounts a fresh, empty form.
+ */
+const ContributePage = () => {
+  const sent = readSentSummary(useLocation().state);
+  return sent ? <SubmissionSent summary={sent} /> : <Contribute />;
+};
+
+export default ContributePage;

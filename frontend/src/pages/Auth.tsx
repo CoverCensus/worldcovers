@@ -1,9 +1,10 @@
 import { Navigation } from "@/components/Navigation";
+import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { RequestLoginForm } from "@/components/RequestLoginForm";
 import { ForgotPasswordForm } from "@/components/ForgotPasswordForm";
 
@@ -101,12 +102,17 @@ const Auth = () => {
     <div className="min-h-screen flex flex-col">
       <Navigation />
 
-      <div className="flex-1 bg-background flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8">
+      <main
+        id={MAIN_CONTENT_ID}
+        tabIndex={-1}
+        className="flex-1 bg-background flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8 focus:outline-none"
+      >
         <Card className="w-full max-w-md shadow-archival-lg">
           <CardHeader className="space-y-1 p-4 sm:p-6">
-            <CardTitle className="font-heading text-2xl text-center">
+            {/* The page title, so an <h1> rather than a CardTitle. */}
+            <h1 className="font-heading text-2xl text-center leading-snug">
               {brand.appName} Account
-            </CardTitle>
+            </h1>
             <CardDescription className="text-center">
               Sign in below, or create an account if you do not have one yet
             </CardDescription>
@@ -234,7 +240,8 @@ const Auth = () => {
                       This is the test site. Create your account on{" "}
                       {site.productionHost}, then verify your email.
                     </p>
-                    <Button asChild variant="outline" className="w-full">
+                    {/* Wraps instead of overflowing at 320 px with wider text spacing (WCAG 1.4.12). */}
+                    <Button asChild variant="outline" className="w-full h-auto min-h-10 whitespace-normal text-center">
                       <a href={`${site.productionUrl}/auth`}>Create an account on {site.productionHost}</a>
                     </Button>
                   </>
@@ -261,7 +268,7 @@ const Auth = () => {
             </div>
           </CardContent>
         </Card>
-      </div>
+      </main>
 
       <RequestLoginForm
         open={requestDialogOpen}

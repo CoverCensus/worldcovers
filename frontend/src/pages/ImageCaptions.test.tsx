@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Route, Routes } from "react-router-dom";
+import { TestRouter } from "@/test/TestRouter";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { EntryImageGalleryCard } from "@/components/entry-detail/EntryImageGalleryCard";
 import Contribute from "./Contribute";
@@ -71,10 +72,10 @@ function resumeDraft(kind: "marking" | "cover", extra: Record<string, unknown> =
   const [path, route, page] = kind === "cover"
     ? ["/markings/7/covers/new?edit=1", "/markings/:id/covers/new", <CoverEdit />]
     : ["/contribute?edit=1", "/contribute", <Contribute />];
-  return render(<TooltipProvider><MemoryRouter initialEntries={[path]}><Routes>
+  return render(<TooltipProvider><TestRouter initialEntries={[path]}><Routes>
     <Route path={route} element={page} />
     <Route path="/dashboard" element={<div>Saved</div>} />
-  </Routes></MemoryRouter></TooltipProvider>);
+  </Routes></TestRouter></TooltipProvider>);
 }
 
 it.each(["marking", "cover"] as const)(
@@ -111,7 +112,7 @@ it("sends the rotated copy of a Cover upload in its place", async () => {
   });
   fireEvent.change(await screen.findByLabelText("Caption (optional)"), { target: { value: "Front" } });
 
-  fireEvent.click(screen.getByRole("button", { name: "Rotate image" }));
+  fireEvent.click(screen.getByRole("button", { name: "Turn, picture 1" }));
   fireEvent.load(screen.getByAltText("Image to rotate"));
   fireEvent.click(screen.getByRole("button", { name: /Turn 90° right/ }));
   fireEvent.click(screen.getByRole("button", { name: "Save rotation" }));

@@ -96,3 +96,9 @@ it("remembers the list query it ran and the row that was opened", async () => {
   await screen.findByText("record page");
   expect(takeCatalogRow("state=FL")).toBe(43);
 });
+
+it("makes each result's title a real link to its record (keyboard reachable)", async () => {
+  openSearch("?state=FL");
+  const link = await screen.findByRole("link", { name: /Milton, FL/ });
+  expect(link.getAttribute("href")).toBe("/record/43");
+});

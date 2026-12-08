@@ -8,7 +8,9 @@
  * Expected exit code 0. Mock setup mirrors SubmitterNamePreference.test.tsx.
  */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Route, Routes, useLocation } from "react-router-dom";
+import type { ComponentProps } from "react";
+import { TestRouter } from "@/test/TestRouter";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import Contribute from "./Contribute";
 import CoverEdit from "./CoverEdit";
@@ -75,15 +77,22 @@ beforeEach(() => {
   (getCoverById as jest.Mock).mockResolvedValue(cover);
 });
 
-function openForm(path: string) {
-  render(<TooltipProvider><MemoryRouter initialEntries={[path]}><Routes>
+function SubmissionPage() {
+  const { pathname, search } = useLocation();
+  return <div>Submission page {pathname + search}</div>;
+}
+
+type Entry = NonNullable<ComponentProps<typeof TestRouter>["initialEntries"]>[number];
+
+function openForm(path: Entry) {
+  render(<TooltipProvider><TestRouter initialEntries={[path]}><Routes>
     <Route path="/edit/:id" element={<Contribute />} />
     <Route path="/markings/:id/covers/:coverId/edit" element={<CoverEdit />} />
     <Route path="/dashboard" element={<div>Dashboard page</div>} />
     <Route path="/record/:id" element={<div>Record page</div>} />
     <Route path="/record/:id/cover/:coverId" element={<div>Cover page</div>} />
-    <Route path="/submission/:id" element={<div>Submission page</div>} />
-  </Routes></MemoryRouter></TooltipProvider>);
+    <Route path="/submission/:id" element={<SubmissionPage />} />
+  </Routes></TestRouter></TooltipProvider>);
 }
 
 // The cover fixture has no images and no date; full submit requires an image
@@ -154,4 +163,13 @@ it("Cover form: a refused approval leaves the submission in the queue", async ()
   fireEvent.click(await screen.findByRole("button", { name: "Submit & Approve" }));
   expect(await screen.findByText("Dashboard page")).toBeTruthy();
   expect(createSubmission).toHaveBeenCalledTimes(1);
+});
+
+// docs/issues.md #175: the Sent page (card C6) is for contributors. An editor's
+// edit started from the catalog still lands on the review screen with a way back.
+it("Marking form: an editor's Submit for Review from the catalog opens the review with a return to the catalog", async () => {
+  openForm({ pathname: "/edit/7", state: { fromSearch: true } });
+  fireEvent.click(await screen.findByRole("button", { name: "Submit for Review" }));
+  expect(await screen.findByText("Submission page /submission/3?from=%2Fsearch")).toBeTruthy();
+  expect(approveSubmittedEntry).not.toHaveBeenCalled();
 });

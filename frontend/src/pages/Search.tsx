@@ -1,4 +1,5 @@
 import { Navigation } from "@/components/Navigation";
+import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,10 +10,10 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious, PaginationEllipsis } from "@/components/ui/pagination";
 import { Grid3x3, List, Search as SearchIcon, SlidersHorizontal, Loader2, Plus, ArrowUp, ArrowDown } from "lucide-react";
-import { useState, useEffect, useRef, useMemo } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useState, useEffect, useRef, useMemo, type ReactNode } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import imageNotAvailable from "@/assets/image-not-available.jpg";
+import imageNotAvailable from "@/assets/image-not-available.svg";
 import {
   getMarkingsPage,
   type MarkingRecord,
@@ -188,6 +189,33 @@ function ImageOrPlaceholder({
     );
   }
   return <img src={src} alt={alt} className={className} onError={() => setError(true)} />;
+}
+
+/**
+ * A result's title as a real link to its record. Its ::after stretches over the whole card
+ * (the Card is `relative`), so a click anywhere on the card still opens the record, while
+ * keyboard users get one Tab stop with the title as its name. The admin edit link sits above
+ * it with `z-10`, so it stays clickable.
+ */
+function ResultTitleLink({
+  recordId,
+  onOpen,
+  children,
+}: {
+  recordId: number;
+  onOpen: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Link
+      to={`/record/${recordId}`}
+      state={{ fromSearch: true }}
+      onClick={onOpen}
+      className="hover:underline focus-visible:outline-none after:absolute after:inset-0 after:rounded-lg after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-offset-2"
+    >
+      {children}
+    </Link>
+  );
 }
 
 /** Build compact page numbers for pagination (handles 500+ pages) */
@@ -768,7 +796,7 @@ const Search = () => {
     <div className="min-h-screen flex flex-col">
       <Navigation />
 
-      <div className="flex-1 bg-background">
+      <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 bg-background focus:outline-none">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           {/* Header */}
           <div className="mb-8">
@@ -912,7 +940,7 @@ const Search = () => {
                         )}
                       />
                       {beginYearError && (
-                        <p className="text-xs text-destructive">{beginYearError}</p>
+                        <p className="text-sm text-destructive">{beginYearError}</p>
                       )}
                     </div>
                     <div className="space-y-2">
@@ -940,7 +968,7 @@ const Search = () => {
                         )}
                       />
                       {endYearError && (
-                        <p className="text-xs text-destructive">{endYearError}</p>
+                        <p className="text-sm text-destructive">{endYearError}</p>
                       )}
                     </div>
                   </div>
@@ -1177,7 +1205,7 @@ const Search = () => {
             </aside>
 
             {/* Results */}
-            <main className="flex-1 space-y-4">
+            <section aria-label="Search results" className="flex-1 space-y-4">
               {/* Results Header */}
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card p-4 rounded-lg border border-border shadow-archival-sm">
                 <div className="flex items-center gap-3">
@@ -1200,7 +1228,9 @@ const Search = () => {
                     )}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                {/* flex-wrap: at 320 px (400 % zoom) Submit New Marking moves under the view toggles
+                    instead of pushing the page sideways (WCAG 1.4.10). */}
+                <div className="flex flex-wrap items-center gap-2">
                   {refreshing && (
                     <div className="flex items-center gap-1 text-xs text-muted-foreground">
                       <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
@@ -1264,12 +1294,8 @@ const Search = () => {
                         key={row.cardId}
                         data-marking-id={record.id}
                         className="relative shadow-archival-md hover:shadow-archival-lg transition-shadow cursor-pointer"
-                        onClick={() => {
-                          rememberCatalogRow(catalogSearchString, record.id);
-                          navigate(`/record/${record.id}`, {
-                            state: { fromSearch: true },
-                          });
-                        }}
+                        // The whole card opens the record through the title link's stretched ::after
+                        // (ResultTitleLink); a card-level onClick could not be reached by keyboard.
                       >
                         <AdminEditLink
                           user={authUser}
@@ -1279,7 +1305,14 @@ const Search = () => {
                         />
                         <CardContent className={authUser?.is_superuser === true ? "p-4 pr-16" : "p-4"}>
                           <div className="flex gap-6 md:flex-row flex-col">
-                            <div className="md:w-32 md:h-32 w-full h-48 shrink-0 rounded border border-border bg-muted p-2 overflow-hidden">
+                            <div
+                              className={cn(
+                                "shrink-0 rounded bg-muted p-2 overflow-hidden",
+                                // PoC: a row with no picture keeps a small quiet tile, so rows that
+                                // do have one stand out and the list is shorter.
+                                row.image ? "md:w-32 md:h-32 w-full h-48" : "w-20 h-20",
+                              )}
+                            >
                               <ImageOrPlaceholder
                                 src={row.image}
                                 alt={row.title}
@@ -1288,12 +1321,17 @@ const Search = () => {
                             </div>
                             <div className="flex-1 min-w-0">
                               <div className="flex items-start justify-between gap-3 mb-2">
-                                <h3 className="font-heading text-xl font-semibold text-foreground">
-                                  {row.title}
+                                <h3 className="font-heading text-xl font-semibold text-foreground min-w-0 break-words">
+                                  <ResultTitleLink
+                                    recordId={record.id}
+                                    onOpen={() => rememberCatalogRow(catalogSearchString, record.id)}
+                                  >
+                                    {row.title}
+                                  </ResultTitleLink>
                                 </h3>
                               </div>
                               {row.crossListedNote && (
-                                <p className="text-xs text-muted-foreground mb-2 italic">
+                                <p className="text-sm text-muted-foreground mb-2 italic">
                                   {row.crossListedNote}
                                 </p>
                               )}
@@ -1314,12 +1352,6 @@ const Search = () => {
                         key={row.cardId}
                         data-marking-id={record.id}
                         className={`relative shadow-archival-md hover:shadow-archival-lg transition-shadow cursor-pointer overflow-hidden ${authUser?.is_superuser === true ? "pt-14" : ""}`}
-                        onClick={() => {
-                          rememberCatalogRow(catalogSearchString, record.id);
-                          navigate(`/record/${record.id}`, {
-                            state: { fromSearch: true },
-                          });
-                        }}
                       >
                         <AdminEditLink
                           user={authUser}
@@ -1355,8 +1387,13 @@ const Search = () => {
                         )}
                         <CardContent className="p-4">
                           <div className="flex items-start justify-between gap-2 mb-2">
-                            <h3 className="font-heading text-lg font-semibold text-foreground">
-                              {row.title}
+                            <h3 className="font-heading text-lg font-semibold text-foreground min-w-0 break-words">
+                              <ResultTitleLink
+                                recordId={record.id}
+                                onOpen={() => rememberCatalogRow(catalogSearchString, record.id)}
+                              >
+                                {row.title}
+                              </ResultTitleLink>
                             </h3>
                           </div>
                           <CatalogRecordFields row={row} record={record} variant="gallery" />
@@ -1378,7 +1415,7 @@ const Search = () => {
                             onClick={() => {
                               setCurrentPage(p => Math.max(1, p - 1));
                             }}
-                            className={currentPage === 1 ? "pointer-events-none opacity-50" : "cursor-pointer"}
+                            disabled={currentPage === 1}
                           />
                         </PaginationItem>
 
@@ -1407,14 +1444,14 @@ const Search = () => {
                             onClick={() => {
                               setCurrentPage(p => Math.min(totalPages, p + 1));
                             }}
-                            className={currentPage === totalPages ? "pointer-events-none opacity-50" : "cursor-pointer"}
+                            disabled={currentPage === totalPages}
                           />
                         </PaginationItem>
                       </PaginationContent>
                     </Pagination>
                   )}
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-center gap-2">
                     <span className="text-sm text-muted-foreground">Records shown</span>
                     <Select
                       value={String(itemsPerPage)}
@@ -1430,7 +1467,7 @@ const Search = () => {
                       }}
                       disabled={filtersDisabled}
                     >
-                      <SelectTrigger className="h-9 w-[80px]" aria-label="Records per page">
+                      <SelectTrigger className="h-9 w-[80px]" aria-label="Records shown per page">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -1441,7 +1478,7 @@ const Search = () => {
                       </SelectContent>
                     </Select>
                     {totalPages > 1 && (
-                      <>
+                      <div className="flex items-center gap-2">
                         <span className="text-sm text-muted-foreground">Go to page</span>
                         <Input
                           type="number"
@@ -1488,15 +1525,15 @@ const Search = () => {
                         >
                           Go
                         </Button>
-                      </>
+                      </div>
                     )}
                   </div>
                 </div>
               )}
-            </main>
+            </section>
           </div>
         </div>
-      </div>
+      </main>
 
       <Footer />
     </div>

@@ -2,6 +2,7 @@ import type { Submission } from "@/services/submissions";
 import { submissionImageMetasFromSubmittedData, submissionMetaImageUrl } from "@/lib/submissionImages";
 
 import { Navigation } from "@/components/Navigation";
+import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { EditorNavigation } from "@/components/EditorNavigation";
 import { Footer } from "@/components/Footer";
 import { Card, CardContent } from "@/components/ui/card";
@@ -42,7 +43,7 @@ import {
 import { useAuth } from "@/hooks/useAuth";
 import { useSiteInfo } from "@/hooks/useSiteInfo";
 import { pluralizeLabel, resolveSiteBrand } from "@/services/site";
-import imageNotAvailable from "@/assets/image-not-available.jpg";
+import imageNotAvailable from "@/assets/image-not-available.svg";
 import { cn } from "@/lib/utils";
 import { coverTypeLabel } from "@/lib/coverTypes";
 import {
@@ -1311,7 +1312,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
       <Navigation />
 
       <div className="flex-1 bg-background">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <main id={MAIN_CONTENT_ID} tabIndex={-1} className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 focus:outline-none">
           {/* Todd Hause, 2026-09-23: "a 'Back' button near the top to take the
               editor back to the ... listing where they were before editing".
               catalogHref() rebuilds the last search view (filters, page size). */}
@@ -1397,10 +1398,11 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                   </div>
 
                   <div className="space-y-2">
-                    <Label>Search</Label>
+                    <Label htmlFor="submissions-search">Search</Label>
                     <div className="relative">
                       <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                       <Input
+                        id="submissions-search"
                         type="search"
                         placeholder="Search across fields..."
                         value={searchQuery}
@@ -1414,13 +1416,14 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
 
                   <div className="space-y-2">
                     <SortableLabel
+                      htmlFor="submissions-status"
                       label="Status"
                       field="status"
                       currentSort={mySubmissionsSort}
                       onToggle={toggleMySubmissionsSort}
                     />
                     <Select value={statusFilter} onValueChange={setStatusFilter} disabled={filtersDisabled}>
-                      <SelectTrigger className="bg-background">
+                      <SelectTrigger id="submissions-status" className="bg-background">
                         <SelectValue placeholder="All Statuses" />
                       </SelectTrigger>
                       <SelectContent>
@@ -1530,6 +1533,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                   <div className="grid grid-cols-1 gap-4">
                     <div className="space-y-2">
                       <SortableLabel
+                        htmlFor="submissions-date-from"
                         label="Submission Date From"
                         field="submitted"
                         currentSort={mySubmissionsSort}
@@ -1537,6 +1541,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                       />
                       <div className="relative">
                         <Input
+                          id="submissions-date-from"
                           ref={dateFromInputRef}
                           type={dateFrom ? "date" : "text"}
                           value={dateFrom}
@@ -1565,7 +1570,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                             el.showPicker?.();
                           }}
                           disabled={filtersDisabled}
-                          aria-label="Open date picker"
+                          aria-label="Pick Submission Date From"
                         >
                           <Calendar className="h-4 w-4" />
                         </Button>
@@ -1573,6 +1578,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                     </div>
                     <div className="space-y-2">
                       <SortableLabel
+                        htmlFor="submissions-date-to"
                         label="Submission Date To"
                         field="submitted"
                         currentSort={mySubmissionsSort}
@@ -1580,6 +1586,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                       />
                       <div className="relative">
                         <Input
+                          id="submissions-date-to"
                           ref={dateToInputRef}
                           type={dateTo ? "date" : "text"}
                           value={dateTo}
@@ -1608,7 +1615,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                             el.showPicker?.();
                           }}
                           disabled={filtersDisabled}
-                          aria-label="Open date picker"
+                          aria-label="Pick Submission Date To"
                         >
                           <Calendar className="h-4 w-4" />
                         </Button>
@@ -1628,7 +1635,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
               </Card>
               </aside>
 
-              <main className="flex-1 space-y-4">
+              <section aria-label="My submissions" className="flex-1 space-y-4">
               {/* Results Header */}
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card p-4 rounded-lg border border-border shadow-archival-sm">
                 <div className="flex items-center gap-3">
@@ -1786,7 +1793,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                               setCurrentPage((p) => Math.max(1, p - 1));
                               window.scrollTo({ top: 0, left: 0, behavior: "auto" });
                             }}
-                            className={currentPage === 1 ? "pointer-events-none opacity-50" : "cursor-pointer"}
+                            disabled={currentPage === 1}
                           />
                         </PaginationItem>
 
@@ -1817,9 +1824,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                               setCurrentPage((p) => Math.min(totalPages, p + 1));
                               window.scrollTo({ top: 0, left: 0, behavior: "auto" });
                             }}
-                            className={
-                              currentPage === totalPages ? "pointer-events-none opacity-50" : "cursor-pointer"
-                            }
+                            disabled={currentPage === totalPages}
                           />
                         </PaginationItem>
                       </PaginationContent>
@@ -1902,7 +1907,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                   </div>
                 </div>
               )}
-              </main>
+              </section>
             </div>
           )}
 
@@ -1925,10 +1930,11 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                     </div>
 
                     <div className="space-y-2">
-                      <Label>Search</Label>
+                      <Label htmlFor="editor-history-search">Search</Label>
                       <div className="relative">
                         <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                         <Input
+                          id="editor-history-search"
                           type="search"
                           placeholder="Search across fields..."
                           value={editorSearchQuery}
@@ -2090,6 +2096,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                     <div className="grid grid-cols-1 gap-4">
                       <div className="space-y-2">
                         <SortableLabel
+                          htmlFor="editor-history-date-from"
                           label="Submission Date From"
                           field="submitted"
                           currentSort={submissionQueueSort}
@@ -2097,6 +2104,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                         />
                         <div className="relative">
                           <Input
+                            id="editor-history-date-from"
                             ref={editorDateFromInputRef}
                             type={editorDateFrom ? "date" : "text"}
                             value={editorDateFrom}
@@ -2125,7 +2133,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                               el.showPicker?.();
                             }}
                             disabled={editorHistoryLoading}
-                            aria-label="Open date picker"
+                            aria-label="Pick Submission Date From"
                           >
                             <Calendar className="h-4 w-4" />
                           </Button>
@@ -2133,6 +2141,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                       </div>
                       <div className="space-y-2">
                         <SortableLabel
+                          htmlFor="editor-history-date-to"
                           label="Submission Date To"
                           field="submitted"
                           currentSort={submissionQueueSort}
@@ -2140,6 +2149,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                         />
                         <div className="relative">
                           <Input
+                            id="editor-history-date-to"
                             ref={editorDateToInputRef}
                             type={editorDateTo ? "date" : "text"}
                             value={editorDateTo}
@@ -2168,7 +2178,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                               el.showPicker?.();
                             }}
                             disabled={editorHistoryLoading}
-                            aria-label="Open date picker"
+                            aria-label="Pick Submission Date To"
                           >
                             <Calendar className="h-4 w-4" />
                           </Button>
@@ -2189,7 +2199,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
               </aside>
 
               <div className="flex-1 flex flex-col gap-6">
-              <main className="flex-1 space-y-4">
+              <section aria-label="Submission history" className="flex-1 space-y-4">
                 {/* Submission history in assigned states. */}
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card p-4 rounded-lg border border-border shadow-archival-sm">
                   <div>
@@ -2221,7 +2231,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                       )}
                     </p>
                     {editorHistoryError && (
-                      <p className="text-xs text-destructive mt-1">{editorHistoryError}</p>
+                      <p className="text-sm text-destructive mt-1">{editorHistoryError}</p>
                     )}
                   </div>
                   <Button
@@ -2371,7 +2381,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                           ? "Nothing archived yet."
                           : "No submissions in history for the selected status."}
                       </p>
-                      <p className="text-xs text-muted-foreground">
+                      <p className="text-sm text-muted-foreground">
                         {isArchivedView
                           ? "Archiving a reviewed entry clears it off this queue without deleting it."
                           : "User submissions in your assigned states will appear here."}
@@ -2555,7 +2565,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                                 setEditorHistoryPage((p) => Math.max(1, p - 1));
                                 window.scrollTo({ top: 0, left: 0, behavior: "auto" });
                               }}
-                              className={editorHistoryPage === 1 ? "pointer-events-none opacity-50" : "cursor-pointer"}
+                              disabled={editorHistoryPage === 1}
                             />
                           </PaginationItem>
 
@@ -2586,9 +2596,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                                 setEditorHistoryPage((p) => Math.min(editorHistoryTotalPages, p + 1));
                                 window.scrollTo({ top: 0, left: 0, behavior: "auto" });
                               }}
-                              className={
-                                editorHistoryPage === editorHistoryTotalPages ? "pointer-events-none opacity-50" : "cursor-pointer"
-                              }
+                              disabled={editorHistoryPage === editorHistoryTotalPages}
                             />
                           </PaginationItem>
                         </PaginationContent>
@@ -2672,11 +2680,11 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                     </div>
                   </div>
                 )}
-              </main>
+              </section>
               </div>
             </div>
           )}
-      </div>
+      </main>
       <Footer />
     </div>
 

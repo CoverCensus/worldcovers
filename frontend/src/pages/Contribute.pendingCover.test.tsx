@@ -1,7 +1,8 @@
 /** @jest-environment jsdom */
 // Trello T37 -- submit a new Marking and the Cover it came from in one go.
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Route, Routes } from "react-router-dom";
+import { TestRouter } from "@/test/TestRouter";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import Contribute from "./Contribute";
 import { createSubmission, getSubmission } from "@/services/submissions";
@@ -54,10 +55,10 @@ beforeEach(() => {
 });
 
 function open(path: string, route: string) {
-  return render(<TooltipProvider><MemoryRouter initialEntries={[path]}><Routes>
+  return render(<TooltipProvider><TestRouter initialEntries={[path]}><Routes>
     <Route path={route} element={<Contribute />} />
     <Route path="/dashboard" element={<div>Saved</div>} />
-  </Routes></MemoryRouter></TooltipProvider>);
+  </Routes></TestRouter></TooltipProvider>);
 }
 
 const toggleName = /Also submit the Cover this marking is on/;

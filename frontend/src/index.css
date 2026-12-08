@@ -32,17 +32,25 @@ All colors MUST be HSL.
 
     /* Subtle muted tones */
     --muted: 30 12% 92%;
-    --muted-foreground: 0 0% 45%;
+    /* PoC: was 0 0% 45% (#737373, 4.6:1). Now 6.9:1 on the page, 6.0:1 on bg-muted. */
+    --muted-foreground: 30 6% 34%;
 
-    /* Muted gold accent */
-    --accent: 42 78% 55%;
-    --accent-foreground: 0 0% 10%;
+    /* PoC: accent is the hover/focus surface of outline buttons, menus and select rows, so it is
+       a quiet parchment tint. The identity gold moves to --brand-gold (rules only) and
+       --brand-gold-ink (gold-coloured icons or text, 6:1 on the page). */
+    --accent: 40 35% 91%;
+    --accent-foreground: 0 45% 22%;
+    --brand-gold: 42 78% 55%;
+    --brand-gold-ink: 38 85% 28%;
 
-    --destructive: 0 72% 51%;
+    /* PoC: was 0 72% 51% (4.6:1). Now 7:1 on white. */
+    --destructive: 0 68% 40%;
     --destructive-foreground: 40 20% 98%;
 
     --border: 30 15% 88%;
-    --input: 30 15% 88%;
+    /* PoC: field outlines were the same 1.3:1 hairline as decorative rules. Now 3.6:1 on white
+       (WCAG 1.4.11 asks for 3:1). */
+    --input: 30 10% 52%;
     --ring: 0 45% 25%;
 
     /* Corner radius tokens. --site-radius drives rounded-sm/md/lg (the shadcn
@@ -74,8 +82,9 @@ All colors MUST be HSL.
     --nav-active: var(--primary);
     --nav-mark: var(--primary);
     --nav-mark-foreground: var(--primary-foreground);
-    --nav-border: var(--border);
-    --nav-border-width: 1px;
+    /* PoC: the gold of the identity as a thin rule under the navigation bar. */
+    --nav-border: var(--brand-gold);
+    --nav-border-width: 3px;
     --footer: var(--card);
     --footer-foreground: var(--foreground);
     --footer-muted: var(--muted-foreground);
@@ -155,7 +164,7 @@ All colors MUST be HSL.
     --accent-foreground: 211 61% 25%;
 
     --border: 0 0% 88%;
-    --input: 0 0% 82%;
+    --input: 0 0% 55%; /* PoC: was 0 0% 82% (1.5:1) */
     --ring: 211 61% 43%;
 
     /* Square corners everywhere (requested for BPMC; RPSL itself uses 10px).
@@ -248,11 +257,39 @@ All colors MUST be HSL.
   --radius-lg: var(--site-radius);
   --radius-md: calc(var(--site-radius) - 2px);
   --radius-sm: calc(var(--site-radius) - 4px);
+
+  /* PoC type scale (root is 17.6px). Content was set in text-sm at 15.4px; it is now 16.5px,
+     captions 14.3px, paragraphs 18.7px.
+     The floor: text-sm (16.5px) is the smallest size for anything a person reads as a sentence:
+     paragraphs, field help, notes and error messages. text-xs (14.3px) is only for captions and
+     labels (a date under a thumbnail, a badge, a column label). Never under 16px for content. */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.45;
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.5;
+  --text-base: 1.0625rem;
+  --text-base--line-height: 1.55;
+  --text-lg: 1.1875rem;
+  --text-lg--line-height: 1.45;
+  --text-xl: 1.375rem;
+  --text-xl--line-height: 1.35;
+  --text-2xl: 1.625rem;
+  --text-2xl--line-height: 1.3;
+  --text-3xl: 2rem;
+  --text-3xl--line-height: 1.2;
+  --text-4xl: 2.5rem;
+  --text-4xl--line-height: 1.15;
 }
 
 @layer base {
   html {
     font-size: 110%;
+    /* WCAG 2.4.11: the sticky site header (components/Navigation.tsx, h-20 plus its bottom
+       border) must not cover the element that receives keyboard focus. Browsers keep this much
+       room at the top when they scroll a focused element into view. The header has a fixed
+       height in rem, so it grows with zoom at the same rate as this value; the extra 0.75rem
+       leaves the focus ring visible below it. */
+    scroll-padding-top: calc(5rem + var(--nav-border-width, 4px) + 0.75rem);
   }
 
   * {
@@ -264,9 +301,29 @@ All colors MUST be HSL.
     font-family: var(--site-font-body);
   }
 
-  h1, h2, h3, h4, h5, h6 {
+  /* PoC: the display serif only for page and section titles, with lining numerals so figures in
+     headings sit level. Item and card titles use the body face. */
+  h1, h2 {
     font-family: var(--site-font-heading);
     font-weight: 600;
+    font-variant-numeric: lining-nums;
+    letter-spacing: 0;
+  }
+  h3, h4, h5, h6 {
+    font-family: var(--site-font-body);
+    font-weight: 600;
+  }
+
+  /* A link inside running text is underlined, so it differs from the words around it by more
+     than colour (WCAG 1.4.1; the burgundy is only 1.7:1 against body text). Scoped to paragraphs:
+     menus, link lists and buttons are recognisable by position and shape and keep their own
+     styling. A utility such as `no-underline` still overrides this (base layer). */
+  p a {
+    text-decoration-line: underline;
+    text-underline-offset: 0.18em;
+  }
+  p a:hover {
+    text-decoration-thickness: 2px;
   }
 
   /* Keep native checkbox checked state aligned with site theme (avoid browser blue). */
@@ -308,4 +365,16 @@ All colors MUST be HSL.
     box-shadow: 0 0 0 40px hsl(var(--background)) inset;
     transition: background-color 9999s ease-out 0s;
   }
+}
+
+/* PoC: cards sit flat on the page. Resting shadows are removed; the hover: variants keep theirs,
+   so a clickable row still lifts when pointed at. Unlayered, so it wins over the utilities. */
+.shadow-archival-md,
+.shadow-archival-lg {
+  box-shadow: none;
+}
+
+/* PoC: figures set in the heading face (home page statistics) use lining numerals. */
+.font-heading {
+  font-variant-numeric: lining-nums;
 }
