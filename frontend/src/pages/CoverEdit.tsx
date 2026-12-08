@@ -46,6 +46,22 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  ALLOWED_IMAGE_TYPES,
+  MAX_IMAGE_SIZE_MB,
+  refusedImagesMessage,
+  sortPickedImageFiles,
+} from "@/lib/pickedImageFiles";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
@@ -129,9 +145,36 @@ type ReferenceDetailFieldErrors = {
 
 const EMPTY_COVER_DATE: PartialDateInput = { unknown: false, year: "", month: "", day: "" };
 
-const MAX_IMAGE_SIZE_MB = 100;
-const ALLOWED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/jpg"];
 const PAGE_NUMBER_RE = /^[A-Za-z0-9][A-Za-z0-9\s\-.,:;()/#]*$/;
+
+/**
+ * What the "remove the pictures?" question adds when some of them are already
+ * on the published Cover: ticking the box takes those off the Cover itself.
+ */
+function publishedPicturesNote(total: number, published: number): string {
+  if (published === 0) return "";
+  const outcome = "will be removed from the Cover when this change is approved.";
+  if (published < total) {
+    return ` ${published} of them ${published === 1 ? "is" : "are"} already on the published Cover, and ${outcome}`;
+  }
+  return total === 1
+    ? ` It is already on the published Cover, and it ${outcome}`
+    : ` They are already on the published Cover, and they ${outcome}`;
+}
+
+/**
+ * The same warning for a resumed draft that changes a published Cover. Such a
+ * draft lists the Cover's own pictures beside the ones added to the draft, and
+ * the form cannot tell them apart, so it gives no count.
+ */
+const RESUMED_EDIT_PICTURES_NOTE =
+  " This draft changes a published Cover: any of these pictures that are already on the Cover" +
+  " will be removed from it when this change is approved.";
+
+/** Shown when the list loaded but a cited Reference Work is not in it; trying again cannot fix that. */
+const CITED_WORK_MISSING_MESSAGE =
+  "A Reference Work cited by this Cover is no longer in the list of Reference Works, so the Cover" +
+  " cannot be saved from this form. Please ask an editor to check the Reference Works list.";
 
 function formatAxiosError(err: unknown): string {
   if (!axios.isAxiosError(err)) {
@@ -325,6 +368,16 @@ function CoverEditForm() {
   const [description, setDescription] = useState("");
   const [coverDate, setCoverDate] = useState<PartialDateInput>({ ...EMPTY_COVER_DATE });
   const [noCoverImage, setNoCoverImage] = useState(false);
+  const [confirmRemoveImagesOpen, setConfirmRemoveImagesOpen] = useState(false);
+  /** What the question says, fixed when it opens so it does not change while it closes. */
+  const [removeImagesAsk, setRemoveImagesAsk] = useState({ total: 0, publishedNote: "" });
+  const focusBeforeRemoveImagesRef = useRef<HTMLElement | null>(null);
+  /**
+   * Why the last picked or dropped files were not all added; null when they
+   * were. `pick` numbers the attempt, so the same refusal is announced again.
+   */
+  const [refusedImages, setRefusedImages] = useState<{ message: string; pick: number } | null>(null);
+  const pickCountRef = useRef(0);
 
   const [fieldErrors, setFieldErrors] = useState<FieldErrorsShape>({});
   const [referenceDetailErrorsById, setReferenceDetailErrorsById] = useState<
@@ -368,6 +421,10 @@ function CoverEditForm() {
   const [referenceWorks, setReferenceWorks] = useState<ReferenceWorkRecord[]>([]);
   const [referenceWorksLoading, setReferenceWorksLoading] = useState(true);
   const [referenceWorksError, setReferenceWorksError] = useState<string | null>(null);
+  const [referenceWorksReloadKey, setReferenceWorksReloadKey] = useState(0);
+  const [citedWorkMissing, setCitedWorkMissing] = useState(false);
+  const referenceWorksTriggerRef = useRef<HTMLButtonElement>(null);
+  const focusReferenceWorksAfterRetryRef = useRef(false);
   const [selectedReferenceWorks, setSelectedReferenceWorks] = useState<ReferenceWorkRecord[]>([]);
   const [referenceDetailsById, setReferenceDetailsById] = useState<Record<number, ReferenceDetailInput>>({});
 
@@ -516,10 +573,13 @@ function CoverEditForm() {
   useEffect(() => {
     let cancelled = false;
     setReferenceWorksLoading(true);
-    setReferenceWorksError(null);
+    // The error stays up until a load succeeds, so Retry keeps its place (and
+    // keyboard focus) while the list is asked for again.
     getReferenceWorks()
       .then((rows) => {
-        if (!cancelled) setReferenceWorks(rows);
+        if (cancelled) return;
+        setReferenceWorks(rows);
+        setReferenceWorksError(null);
       })
       .catch(() => {
         if (!cancelled) setReferenceWorksError("Could not load reference works.");
@@ -530,7 +590,22 @@ function CoverEditForm() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [referenceWorksReloadKey]);
+
+  // Asks for the list (and then this Cover's citations) again after a failed
+  // load, without reloading the page (a reload would empty the form).
+  const retryReferenceWorks = () => {
+    if (referenceWorksLoading) return;
+    focusReferenceWorksAfterRetryRef.current = true;
+    setReferenceWorksReloadKey((key) => key + 1);
+  };
+
+  // Retry goes away when the list loads; hand focus to the list's own button.
+  useEffect(() => {
+    if (!focusReferenceWorksAfterRetryRef.current || referenceWorksLoading) return;
+    focusReferenceWorksAfterRetryRef.current = false;
+    if (!referenceWorksError) referenceWorksTriggerRef.current?.focus();
+  }, [referenceWorksLoading, referenceWorksError]);
 
   useEffect(() => {
     if (!Number.isFinite(markingId) || markingId <= 0) {
@@ -606,6 +681,9 @@ function CoverEditForm() {
   // Citations come from the cover being edited, or from the Create Similar source.
   const citationSourceCoverId =
     mode === "edit" ? coverRow?.coverDetails?.id ?? null : copySource?.coverDetails?.id ?? null;
+  // An edit, or a Create Similar copy, starts from citations that must be on
+  // the form before it is saved; without them the save would drop them.
+  const startsFromCitations = mode === "edit" || citationSourceCoverId != null;
   useEffect(() => {
     if (
       citationSourceCoverId == null ||
@@ -622,7 +700,12 @@ function CoverEditForm() {
       const details: Record<number, ReferenceDetailInput> = {};
       for (const row of rows) {
         const rw = referenceWorks.find((w) => w.id === row.referenceWorkId);
-        if (!rw) throw new Error("Could not load all selected Reference Works.");
+        if (!rw) {
+          // The list did load; the cited work is not in it. Say so, and do not offer Retry.
+          setCitedWorkMissing(true);
+          setReferenceWorksError(CITED_WORK_MISSING_MESSAGE);
+          return;
+        }
         picked.push(rw);
         details[rw.id] = parseCitationDetail(row.citationDetail, row.catalogNumber);
       }
@@ -633,7 +716,7 @@ function CoverEditForm() {
       citationsLoadedRef.current = true;
       setCitationsLoaded(true);
     }).catch(() => {
-      if (!cancelled) setReferenceWorksError("Could not load Citations. Reload before saving.");
+      if (!cancelled) setReferenceWorksError("Could not load Citations.");
     });
     return () => {
       cancelled = true;
@@ -723,11 +806,13 @@ function CoverEditForm() {
   const mergePickedFiles = (files: FileList | File[] | null) => {
     if (!files || (Array.isArray(files) && files.length === 0)) return;
     const list = Array.isArray(files) ? files : Array.from(files);
+    const sorted = sortPickedImageFiles(list);
+    // A refused picture is named with the reason, never dropped silently.
+    const refusal = refusedImagesMessage(sorted);
+    pickCountRef.current += 1;
+    setRefusedImages(refusal ? { message: refusal, pick: pickCountRef.current } : null);
     const next: GalleryItem[] = [];
-    for (const file of list) {
-      const mime = (file.type || "").toLowerCase();
-      if (!ALLOWED_IMAGE_TYPES.includes(mime)) continue;
-      if (file.size > MAX_IMAGE_SIZE_MB * 1024 * 1024) continue;
+    for (const file of sorted.accepted) {
       const key = fileKey(file);
       next.push({
         kind: "pending",
@@ -741,7 +826,11 @@ function CoverEditForm() {
         },
       });
     }
-    if (next.length === 0) return;
+    if (next.length === 0) {
+      // Clear the picker so choosing the same file again is noticed.
+      if (inputRef.current) inputRef.current.value = "";
+      return;
+    }
     setNoCoverImage(false);
     setGallery((prev) => {
       const seen = new Set(prev.map((p) => p.key));
@@ -815,12 +904,36 @@ function CoverEditForm() {
       return prev.filter((_, i) => i !== index);
     });
     setFieldErrors((prev) => ({ ...prev, images: undefined }));
+    // The refusal was about an earlier pick; the picture list has moved on.
+    setRefusedImages(null);
   };
 
+  // Ticking "No image is available" removes every picture on the form, so it
+  // asks first when there are pictures to lose (as the Marking form does).
   const setNoCoverImageChecked = (checked: boolean) => {
+    if (checked && gallery.length > 0) {
+      focusBeforeRemoveImagesRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      // Removing pictures that are already on the published Cover changes the Cover itself.
+      const saved = gallery.filter((item) => item.kind === "existing").length;
+      const publishedNote =
+        mode === "edit"
+          ? publishedPicturesNote(gallery.length, saved)
+          : resumedEditCoverId != null && saved > 0
+            ? RESUMED_EDIT_PICTURES_NOTE
+            : "";
+      setRemoveImagesAsk({ total: gallery.length, publishedNote });
+      setConfirmRemoveImagesOpen(true);
+      return;
+    }
+    applyNoCoverImage(checked);
+  };
+
+  const applyNoCoverImage = (checked: boolean) => {
     setNoCoverImage(checked);
     setFieldErrors((prev) => ({ ...prev, images: undefined }));
     if (!checked) return;
+    setRefusedImages(null);
     setGallery((prev) => {
       const removed = prev
         .filter(
@@ -1012,10 +1125,21 @@ function CoverEditForm() {
   // above, then approve the new submission (approveSubmittedEntry). It is
   // ignored when asDraft is true.
   const submitCoverSubmission = async (asDraft: boolean, approve = false) => {
-    if (referenceWorksLoading || referenceWorksError || (mode === "edit" && !citationsLoadedRef.current)) {
+    // The list of Reference Works matters only when this Cover cites one, or
+    // when the citations it starts from (the Cover being edited, or the Create
+    // Similar source) are not known yet: a failed load must not block a Cover
+    // that has no citation.
+    const citationsUnknown = startsFromCitations && !citationsLoadedRef.current;
+    const citationsUnchecked =
+      selectedReferenceWorks.length > 0 && (referenceWorksLoading || referenceWorksError != null);
+    if (citationsUnknown || citationsUnchecked) {
       toast({
         title: "Citations are not ready",
-        description: referenceWorksError ?? "Wait for the Citations to load before saving.",
+        description: citedWorkMissing
+          ? CITED_WORK_MISSING_MESSAGE
+          : referenceWorksError
+            ? `${referenceWorksError} Choose Retry under Reference Works, then save again.`
+            : "Wait for the Citations to load before saving.",
         variant: "destructive",
       });
       return;
@@ -1318,6 +1442,12 @@ function CoverEditForm() {
             <Card className="border-destructive/50">
               <CardContent className="pt-6 space-y-4">
                 <p className="text-destructive">{loadError || draftLoadError}</p>
+                {/* A draft waits for the Reference Works list; a failed load can be tried again here. */}
+                {!loadError && referenceWorksError && (
+                  <Button aria-disabled={referenceWorksLoading} onClick={retryReferenceWorks}>
+                    {referenceWorksLoading ? "Loading..." : "Retry"}
+                  </Button>
+                )}
                 <Button variant="outline" onClick={handleBack}>
                   Go back
                 </Button>
@@ -1346,6 +1476,36 @@ function CoverEditForm() {
     <div className="min-h-screen flex flex-col">
       <Navigation />
       {unsavedGuard.dialog}
+      <AlertDialog open={confirmRemoveImagesOpen} onOpenChange={setConfirmRemoveImagesOpen}>
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            const previous = focusBeforeRemoveImagesRef.current;
+            if (previous?.isConnected) {
+              event.preventDefault();
+              previous.focus();
+            }
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {removeImagesAsk.total === 1
+                ? "Remove the picture from this form?"
+                : `Remove the ${removeImagesAsk.total} pictures from this form?`}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              "No image is available to upload" means this Cover is sent without a picture, so
+              {removeImagesAsk.total === 1 ? " the picture on this form is" : " the pictures on this form are"} taken off.
+              {removeImagesAsk.publishedNote}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{removeImagesAsk.total === 1 ? "Keep the picture" : "Keep the pictures"}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => applyNoCoverImage(true)}>
+              {removeImagesAsk.total === 1 ? "Remove the picture" : "Remove the pictures"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <main
         id={MAIN_CONTENT_ID}
         tabIndex={-1}
@@ -1625,6 +1785,11 @@ function CoverEditForm() {
                         <FieldHelp label="No image available">{NO_COVER_IMAGE_HELP}</FieldHelp>
                       </div>
                       <FieldError fieldId="cover-images" message={fieldErrors.images} />
+                      {refusedImages && (
+                        <p key={refusedImages.pick} role="alert" className="text-sm text-destructive">
+                          {refusedImages.message}
+                        </p>
+                      )}
                       <WrongImageKindWarning
                         expected="COVER"
                         count={markingLikeImageCount}
@@ -1687,6 +1852,7 @@ function CoverEditForm() {
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button
+                              ref={referenceWorksTriggerRef}
                               type="button"
                               variant="outline"
                               className="h-auto min-h-10 w-full justify-between whitespace-normal text-left"
@@ -1750,6 +1916,31 @@ function CoverEditForm() {
                             )}
                           </DropdownMenuContent>
                         </DropdownMenu>
+                        {referenceWorksError && (
+                          <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-destructive">
+                            {citedWorkMissing ? (
+                              <p>{referenceWorksError}</p>
+                            ) : (
+                              <>
+                                <p>
+                                  {referenceWorksError}{" "}
+                                  {(startsFromCitations && !citationsLoaded) || selectedReferenceWorks.length > 0
+                                    ? "This Cover cannot be saved until its Reference Works have loaded."
+                                    : "You can still save a Cover that cites no Reference Work."}
+                                </p>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  aria-disabled={referenceWorksLoading}
+                                  onClick={retryReferenceWorks}
+                                >
+                                  {referenceWorksLoading ? "Loading..." : "Retry"}
+                                </Button>
+                              </>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       {selectedReferenceWorks.length > 0 && (

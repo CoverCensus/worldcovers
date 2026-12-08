@@ -133,10 +133,13 @@ import { SENT_STATE_KEY, readSentSummary, type SubmissionSentSummary } from "@/l
 import { useSimilarMarkings } from "@/hooks/useSimilarMarkings";
 import { SimilarEntriesPanel } from "@/components/SimilarEntriesPanel";
 import { describeSimilarMarking } from "@/lib/similarEntries";
+import { ALLOWED_IMAGE_TYPES, MAX_IMAGE_SIZE_MB, sortPickedImageFiles } from "@/lib/pickedImageFiles";
 
 const SUBMISSION_IMAGES_BUCKET = "submission-images";
-const MAX_IMAGE_SIZE_MB = 100;
-const ALLOWED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/jpg"];
+/** Shown when the list loaded but a cited Reference Work is not in it; trying again cannot fix that. */
+const CITED_WORK_MISSING_MESSAGE =
+  "A Reference Work cited by this entry is no longer in the list of Reference Works, so the entry" +
+  " cannot be saved from this form. Please ask an editor to check the Reference Works list.";
 
 
 const IMPRESSION_OPTIONS = [
@@ -673,6 +676,9 @@ const Contribute = () => {
   const [referenceWorksLoading, setReferenceWorksLoading] = useState(false);
   const [referenceWorksError, setReferenceWorksError] = useState<string | null>(null);
   const [referenceWorksFetched, setReferenceWorksFetched] = useState(false);
+  const [citedWorkMissing, setCitedWorkMissing] = useState(false);
+  const referenceWorksTriggerRef = useRef<HTMLButtonElement>(null);
+  const focusReferenceWorksAfterRetryRef = useRef(false);
 
   const isStateEditor =
     user?.role === "editor" || user?.role === "administrator" || user?.is_superuser === true;
@@ -854,9 +860,13 @@ const Contribute = () => {
   useEffect(() => {
     if (referenceWorksFetched || referenceWorksLoading) return;
     setReferenceWorksLoading(true);
-    setReferenceWorksError(null);
+    // The error stays up until a load succeeds, so Retry keeps its place (and
+    // keyboard focus) while the list is asked for again.
     getReferenceWorks()
-      .then((rows) => setReferenceWorks(rows))
+      .then((rows) => {
+        setReferenceWorks(rows);
+        setReferenceWorksError(null);
+      })
       .catch((err) => {
         setReferenceWorksError(
           err instanceof Error ? err.message : "Failed to load reference works"
@@ -868,13 +878,30 @@ const Contribute = () => {
       });
   }, [referenceWorksFetched, referenceWorksLoading]);
 
+  // Asks for the list again after a failed load, without reloading the page
+  // (a reload would empty the form).
+  const retryReferenceWorks = () => {
+    if (referenceWorksLoading) return;
+    focusReferenceWorksAfterRetryRef.current = true;
+    setReferenceWorksFetched(false);
+  };
+
+  // Retry goes away when the list loads; hand focus to the list's own button.
+  useEffect(() => {
+    if (!focusReferenceWorksAfterRetryRef.current || referenceWorksLoading || !referenceWorksFetched) return;
+    focusReferenceWorksAfterRetryRef.current = false;
+    if (!referenceWorksError) referenceWorksTriggerRef.current?.focus();
+  }, [referenceWorksLoading, referenceWorksFetched, referenceWorksError]);
+
   useEffect(() => {
     if (pendingReferenceWorkIds.length === 0 || referenceWorks.length === 0) return;
     const mapped = pendingReferenceWorkIds
       .map((id) => referenceWorks.find((w) => w.id === id))
       .filter((w): w is ReferenceWorkRecord => w != null);
     if (mapped.length !== pendingReferenceWorkIds.length) {
-      setReferenceWorksError("Could not load all selected Reference Works. Reload before saving.");
+      // The list did load; a cited work is not in it. Say so, and do not offer Retry.
+      setCitedWorkMissing(true);
+      setReferenceWorksError(CITED_WORK_MISSING_MESSAGE);
       return;
     }
     if (mapped.length > 0) {
@@ -1715,20 +1742,7 @@ const Contribute = () => {
   );
 
   const processImageFiles = (files: File[]) => {
-    const toAdd: File[] = [];
-    const rejectedType: string[] = [];
-    const rejectedSize: string[] = [];
-    for (const file of files) {
-      if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
-        rejectedType.push(file.name);
-        continue;
-      }
-      if (file.size > MAX_IMAGE_SIZE_MB * 1024 * 1024) {
-        rejectedSize.push(file.name);
-        continue;
-      }
-      toAdd.push(file);
-    }
+    const { accepted: toAdd, wrongType: rejectedType, tooLarge: rejectedSize } = sortPickedImageFiles(files);
     if (rejectedType.length) {
       toast({
         title: "Invalid file type",
@@ -1943,10 +1957,19 @@ const Contribute = () => {
   ) => {
     e.preventDefault();
 
-    if (!referenceWorksFetched || referenceWorksError || pendingReferenceWorkIds.length > 0) {
+    // The list of Reference Works matters only when this entry cites one: a
+    // failed load must not block an entry that has no citation.
+    const citationsWaiting = pendingReferenceWorkIds.length > 0;
+    const citationsUnchecked =
+      selectedReferenceWorks.length > 0 && (!referenceWorksFetched || referenceWorksError != null);
+    if (citationsWaiting || citationsUnchecked) {
       toast({
         title: "Citations are not ready",
-        description: referenceWorksError ?? "Wait for the Reference Works to load before saving.",
+        description: citedWorkMissing
+          ? CITED_WORK_MISSING_MESSAGE
+          : referenceWorksError
+            ? `${referenceWorksError} Choose Retry under Reference Works, then save again.`
+            : "Wait for the Reference Works to load before saving.",
         variant: "destructive",
       });
       return;
@@ -3559,6 +3582,7 @@ const Contribute = () => {
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
+              ref={referenceWorksTriggerRef}
               type="button"
               variant="outline"
               // Wraps rather than overflowing a 320 px screen with text spacing raised (WCAG 1.4.10, 1.4.12).
@@ -3630,6 +3654,31 @@ const Contribute = () => {
             )}
           </DropdownMenuContent>
         </DropdownMenu>
+        {referenceWorksError && (
+          <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-destructive">
+            {citedWorkMissing ? (
+              <p>{referenceWorksError}</p>
+            ) : (
+              <>
+                <p>
+                  {referenceWorksError}{" "}
+                  {pendingReferenceWorkIds.length > 0 || selectedReferenceWorks.length > 0
+                    ? "This entry cannot be saved until its Reference Works have loaded."
+                    : "You can still save an entry that cites no Reference Work."}
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  aria-disabled={referenceWorksLoading}
+                  onClick={retryReferenceWorks}
+                >
+                  {referenceWorksLoading ? "Loading..." : "Retry"}
+                </Button>
+              </>
+            )}
+          </div>
+        )}
       </div>
       {selectedReferenceWorks.length > 0 && (
         <div className="space-y-2">

@@ -110,7 +110,8 @@ it("blocks a Cover edit when existing Citations cannot be loaded", async () => {
   await waitFor(() => expect(listCitationsForSubject).toHaveBeenCalled());
   fireEvent.click(await screen.findByRole("button", { name: /save as draft/i }));
   expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({
-    description: "Could not load Citations. Reload before saving.",
+    // Retry, not Reload: a reload would empty the form.
+    description: "Could not load Citations. Choose Retry under Reference Works, then save again.",
   }));
   expect(createSubmission).not.toHaveBeenCalled();
 });
