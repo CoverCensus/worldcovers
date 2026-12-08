@@ -9,8 +9,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious, PaginationEllipsis } from "@/components/ui/pagination";
-import { Grid3x3, List, Search as SearchIcon, SlidersHorizontal, Loader2, Plus, ArrowUp, ArrowDown } from "lucide-react";
-import { useState, useEffect, useRef, useMemo, type ReactNode } from "react";
+import { Grid3x3, List, Search as SearchIcon, SlidersHorizontal, Loader2, Plus, ArrowUp, ArrowDown, ChevronDown } from "lucide-react";
+import { useState, useEffect, useRef, useMemo, useCallback, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import imageNotAvailable from "@/assets/image-not-available.svg";
@@ -23,9 +23,10 @@ import { getReferenceWorkOptions } from "@/services/referenceWorks";
 import { buildCatalogSearchRow } from "@/lib/catalogRecordDisplay";
 import { CatalogRecordFields } from "@/components/CatalogRecordFields";
 import { AdminEditLink } from "@/components/AdminEditLink";
+import { ActiveFilterChips, type ActiveFilterChip } from "@/components/ActiveFilterChips";
 import { useToast } from "@/hooks/use-toast";
 import { useFilterOptions } from "@/hooks/useFilterOptions";
-import { useDebounce } from "@/hooks/useDebounce";
+import { useFlushableDebounce } from "@/hooks/useDebounce";
 import { useMarkingYearRange } from "@/hooks/useMarkingYearRange";
 import { useAuth } from "@/hooks/useAuth";
 import { useSiteInfo } from "@/hooks/useSiteInfo";
@@ -36,7 +37,22 @@ import { isTrueCircleShapeName } from "@/lib/shapeDisplay";
 import { catalogHref, rememberCatalogLocation } from "@/lib/catalogParams";
 import { rememberCatalogQuery, rememberCatalogRow, takeCatalogRow } from "@/lib/catalogCursor";
 
+// How long typing may pause before the catalog searches on its own. Enter skips the wait.
 const DEBOUNCE_MS = 800;
+
+const FILTER_PANEL_ID = "catalog-filters";
+// While a new search runs the rows on screen are the old ones. Only their pictures are dimmed:
+// fading the whole row took the secondary text under 4.5:1 at any opacity low enough to notice
+// (0.9 already gives 4.46:1 on the BPMC muted surface), and the rows stay readable and clickable.
+const STALE_RESULTS_CLASS = "[&_img]:opacity-50";
+
+type ViewMode = "gallery" | "list";
+
+const MARK_TYPE_LABELS: Record<string, string> = {
+  townmark: "Townmark",
+  ratemark: "Ratemark",
+  auxmark: "Auxmark",
+};
 
 type SubmissionQueueSortOption = "newest" | "oldest";
 
@@ -144,6 +160,19 @@ function getSearchParam(params: URLSearchParams, key: string, defaultValue: stri
   return v ?? defaultValue;
 }
 
+/** The label of the chosen option, or the raw value while the option list is still loading. */
+function optionLabel(options: ReadonlyArray<{ value: string; label: string }> | undefined, value: string): string {
+  const list = Array.isArray(options) ? options : [];
+  return list.find((option) => option.value === value)?.label ?? value;
+}
+
+/** What a screen reader hears once a search settles (WCAG 4.1.3). */
+function describeResultCount(count: number, capped: boolean): string {
+  if (count === 0) return "No markings found.";
+  if (count === 1 && !capped) return "1 marking found.";
+  return `${count.toLocaleString()}${capped ? "+" : ""} markings found.`;
+}
+
 /**
  * Dimensions count as an active filter only when the input parses to a positive
  * number. Module scope so the mount-time "did this filter change?" refs can seed
@@ -211,7 +240,10 @@ function ResultTitleLink({
       to={`/record/${recordId}`}
       state={{ fromSearch: true }}
       onClick={onOpen}
-      className="hover:underline focus-visible:outline-none after:absolute after:inset-0 after:rounded-lg after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-offset-2"
+      data-result-title=""
+      // visited:text-muted-foreground marks a record already opened: 7.2:1 on the card
+      // (6.2:1 on BPMC). :visited may only change colour, which is all this does.
+      className="visited:text-muted-foreground hover:underline focus-visible:outline-none after:absolute after:inset-0 after:rounded-lg after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-offset-2"
     >
       {children}
     </Link>
@@ -304,8 +336,16 @@ function SortableLabel({
 
 const Search = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [viewMode, setViewMode] = useState<"gallery" | "list">("list");
+  // In the URL so Back and a reload bring the same view back (Trello T134).
+  const [viewMode, setViewMode] = useState<ViewMode>(() =>
+    getSearchParam(searchParams, "view", "") === "gallery" ? "gallery" : "list",
+  );
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersToggleRef = useRef<HTMLButtonElement>(null);
+  const resultsHeadingRef = useRef<HTMLHeadingElement>(null);
+  const focusResultsWhenSettledRef = useRef(false);
+  const pagerRef = useRef<HTMLDivElement>(null);
+  const focusResultsHeading = useCallback(() => resultsHeadingRef.current?.focus(), []);
   const navigate = useNavigate();
   const { toast } = useToast();
   const authUser = useAuth();
@@ -380,12 +420,23 @@ const Search = () => {
   const catalogSortKey = useMemo(() => serializeSort(catalogSort), [catalogSort]);
 
   // Debounced values for text inputs - API called only after user stops typing
-  const debouncedKeywordSearch = useDebounce(keywordSearch, DEBOUNCE_MS);
-  const debouncedTownFilter = useDebounce(townFilter, DEBOUNCE_MS);
-  const debouncedBeginYear = useDebounce(beginYear, DEBOUNCE_MS);
-  const debouncedEndYear = useDebounce(endYear, DEBOUNCE_MS);
-  const debouncedHeightFilter = useDebounce(heightFilter, DEBOUNCE_MS);
-  const debouncedWidthFilter = useDebounce(widthFilter, DEBOUNCE_MS);
+  const [debouncedKeywordSearch, applyKeywordSearch] = useFlushableDebounce(keywordSearch, DEBOUNCE_MS);
+  const [debouncedTownFilter, applyTownFilter] = useFlushableDebounce(townFilter, DEBOUNCE_MS);
+  const [debouncedBeginYear, applyBeginYear] = useFlushableDebounce(beginYear, DEBOUNCE_MS);
+  const [debouncedEndYear, applyEndYear] = useFlushableDebounce(endYear, DEBOUNCE_MS);
+  const [debouncedHeightFilter, applyHeightFilter] = useFlushableDebounce(heightFilter, DEBOUNCE_MS);
+  const [debouncedWidthFilter, applyWidthFilter] = useFlushableDebounce(widthFilter, DEBOUNCE_MS);
+
+  // Enter in any typed filter searches at once instead of waiting out the pause.
+  const handleFiltersSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    applyKeywordSearch(keywordSearch);
+    applyTownFilter(townFilter);
+    applyBeginYear(beginYear);
+    applyEndYear(endYear);
+    applyHeightFilter(heightFilter);
+    applyWidthFilter(widthFilter);
+  };
 
   // Pagination - 25 records per page by default.
   const [currentPage, setCurrentPage] = useState(() => {
@@ -673,8 +724,9 @@ const Search = () => {
   const countCapped = queryData?.count_capped ?? false;
   // Show loading only when we have no data; when we have cached data, show it (no spinner)
   const loading = queryLoading || (queryFetching && catalogRecords.length === 0);
+  // The filters are never disabled while this runs: disabling the box someone is typing in
+  // drops their focus and their next keystrokes (Trello T134). The results show the wait instead.
   const refreshing = queryFetching && !loading;
-  const filtersDisabled = loading;
   // The reviewed/confirmed filter is a state-editor workflow tool (Issue #22);
   // only surface it to editors/admins. (The flag itself is in the public
   // serializer, so this is a UI affordance, not a security boundary.)
@@ -720,9 +772,10 @@ const Search = () => {
     // "none" so a page reload distinguishes that intent from "no param".
     if (!isDefaultSort(catalogSort)) params.set("order", catalogSortKey || "none");
     if (itemsPerPage !== 25) params.set("pageSize", String(itemsPerPage));
+    if (viewMode !== "list") params.set("view", viewMode);
     if (currentPage > 1) params.set("page", String(currentPage));
     return params.toString();
-  }, [currentPage, debouncedKeywordSearch, stateFilter, debouncedTownFilter, referenceWorkFilter, normalizedBeginYear, normalizedEndYear, normalizedHeight, normalizedWidth, shapeFilter, typeFilter, colorFilter, manuscriptFilter, imagesOnly, coversOnly, institutionalOnly, reviewedFilter, submissionQueueSort, catalogSort, catalogSortKey, itemsPerPage]);
+  }, [viewMode, currentPage, debouncedKeywordSearch, stateFilter, debouncedTownFilter, referenceWorkFilter, normalizedBeginYear, normalizedEndYear, normalizedHeight, normalizedWidth, shapeFilter, typeFilter, colorFilter, manuscriptFilter, imagesOnly, coversOnly, institutionalOnly, reviewedFilter, submissionQueueSort, catalogSort, catalogSortKey, itemsPerPage]);
 
   // Persist filters to URL so they survive navigation (Back from detail page)
   useEffect(() => {
@@ -740,16 +793,63 @@ const Search = () => {
   // Trello T95: coming back from a marking, put the row that was opened back
   // in view. Deferred a frame so it runs after the route-level scroll-to-top
   // (a parent effect, which fires after this one) on the in-page Back, which
-  // is a forward navigation.
+  // is a forward navigation. Trello T134: keyboard focus goes back to that
+  // row's link too, so the next Tab carries on down the list instead of
+  // starting again at the top of the page.
   useEffect(() => {
     if (catalogRecords.length === 0) return;
     const rowId = takeCatalogRow(catalogSearchString);
     if (rowId == null) return;
     const frame = window.requestAnimationFrame(() => {
-      document.querySelector(`[data-marking-id="${rowId}"]`)?.scrollIntoView({ block: "center" });
+      const row = document.querySelector(`[data-marking-id="${rowId}"]`);
+      row?.scrollIntoView({ block: "center" });
+      const rowLink = row?.querySelector<HTMLAnchorElement>("a[data-result-title]");
+      // The row can be gone (the record was changed or removed meanwhile): the top of the
+      // results is the nearest place that still exists.
+      if (rowLink) rowLink.focus({ preventScroll: true });
+      else focusResultsHeading();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [catalogRecords, catalogSearchString]);
+  }, [catalogRecords, catalogSearchString, focusResultsHeading]);
+
+  // Say the new count once each search settles. Keyed on the filters and sort,
+  // not the page: a page change moves focus to the results heading instead,
+  // which reads the new range. Emptied while a new search runs so the same
+  // count for a different search is still spoken.
+  const filterSignature = useMemo(() => JSON.stringify(listOptions), [listOptions]);
+  const [resultsAnnouncement, setResultsAnnouncement] = useState("");
+  const announcedSignatureRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (announcedSignatureRef.current === filterSignature) return;
+    if (queryFetching) {
+      setResultsAnnouncement("");
+      return;
+    }
+    if (queryError || !queryData) return;
+    announcedSignatureRef.current = filterSignature;
+    setResultsAnnouncement(describeResultCount(queryData.count, queryData.count_capped ?? false));
+  }, [filterSignature, queryFetching, queryError, queryData]);
+
+  // A page change leaves focus on the pager at the foot of the list while the
+  // page scrolls to the top. Once the new rows are in, move focus up with it,
+  // but only if the viewer is still where they pressed: someone who has gone
+  // on to type in a filter while a slow page loads keeps their place.
+  const goToPage = (page: number) => {
+    if (page === currentPage) return;
+    focusResultsWhenSettledRef.current = true;
+    setCurrentPage(page);
+  };
+  useEffect(() => {
+    // A new filter or sort is a new search, not the page that was asked for.
+    focusResultsWhenSettledRef.current = false;
+  }, [filterSignature]);
+  useEffect(() => {
+    if (!focusResultsWhenSettledRef.current || queryFetching) return;
+    focusResultsWhenSettledRef.current = false;
+    const active = document.activeElement;
+    const stillAtPager = !active || active === document.body || pagerRef.current?.contains(active);
+    if (stillAtPager) focusResultsHeading();
+  }, [queryFetching, currentPage, focusResultsHeading]);
 
   const totalPages = Math.ceil(totalCount / itemsPerPage) || 1;
   const pageStart = (currentPage - 1) * itemsPerPage;
@@ -785,12 +885,75 @@ const Search = () => {
     setCoversOnly(false);
     setInstitutionalOnly(false);
     setReviewedFilter("all");
+    // Clear also puts the order back to the default. The arrows on the filter labels can only
+    // add a sort or flip one, never take it off, so this is the one way back to the default order.
     setSubmissionQueueSort("newest");
     setCatalogSort([...DEFAULT_SORT]);
     setCurrentPage(1);
-    setItemsPerPage(10);
-    setSearchParams("", { replace: true });
+    // The page size and the list/gallery view are not filters, so they stay.
+    // The typed filters are applied now rather than after the typing pause.
+    applyKeywordSearch("");
+    applyTownFilter("");
+    applyBeginYear("");
+    applyEndYear("");
+    applyHeightFilter("");
+    applyWidthFilter("");
   };
+
+  const closeFilters = () => {
+    setFiltersOpen(false);
+    filtersToggleRef.current?.focus();
+  };
+
+  // The filters as they are applied to the list on screen (the debounced, validated values),
+  // each with the way to take it off again.
+  const activeFilterChips: ActiveFilterChip[] = [];
+  const addChip = (key: string, label: string, value: string, onRemove: () => void) =>
+    activeFilterChips.push({ key, label, value, onRemove });
+  if (debouncedKeywordSearch.trim()) {
+    addChip("q", "Search", debouncedKeywordSearch.trim(), () => { setKeywordSearch(""); applyKeywordSearch(""); });
+  }
+  if (stateFilter !== "all") {
+    addChip("state", regionLabel, optionLabel(stateOptions, stateFilter), () => setStateFilter("all"));
+  }
+  if (debouncedTownFilter.trim()) {
+    addChip("town", "Town", debouncedTownFilter.trim(), () => { setTownFilter(""); applyTownFilter(""); });
+  }
+  if (referenceWorkFilter !== "all") {
+    addChip("referenceWork", "Citation", optionLabel(referenceWorkOptions, referenceWorkFilter), () => setReferenceWorkFilter("all"));
+  }
+  if (normalizedBeginYear) {
+    addChip("from", "Begin Year", normalizedBeginYear, () => { setBeginYear(""); applyBeginYear(""); });
+  }
+  if (normalizedEndYear) {
+    addChip("to", "End Year", normalizedEndYear, () => { setEndYear(""); applyEndYear(""); });
+  }
+  if (manuscriptFilter !== "only" && shapeFilter !== "all") {
+    addChip("shape", "Shape", optionLabel(shapeOptions, shapeFilter), () => setShapeFilter("all"));
+  }
+  const removeHeight = () => { setHeightFilter(""); applyHeightFilter(""); };
+  const removeWidth = () => { setWidthFilter(""); applyWidthFilter(""); };
+  if (isCircleShape && normalizedHeight) {
+    addChip("diameter", "Diameter", `${normalizedHeight} mm`, () => { removeHeight(); removeWidth(); });
+  } else {
+    if (normalizedHeight) addChip("height", "Height", `${normalizedHeight} mm`, removeHeight);
+    if (normalizedWidth) addChip("width", "Width", `${normalizedWidth} mm`, removeWidth);
+  }
+  if (typeFilter !== "all") {
+    addChip("markType", "Type", MARK_TYPE_LABELS[typeFilter] ?? typeFilter, () => setTypeFilter("all"));
+  }
+  if (colorFilter !== "all") {
+    addChip("color", "Color", optionLabel(colorOptions, colorFilter), () => setColorFilter("all"));
+  }
+  if (manuscriptFilter !== "both") {
+    addChip("manuscripts", "Manuscripts", manuscriptFilter === "only" ? "Only" : "None", () => setManuscriptFilter("both"));
+  }
+  if (reviewedFilter !== "all") {
+    addChip("reviewed", "Review Status", reviewedFilter === "reviewed" ? "Reviewed" : "Unreviewed", () => setReviewedFilter("all"));
+  }
+  if (imagesOnly) addChip("images", "Images Only", "", () => setImagesOnly(false));
+  if (coversOnly) addChip("covers", "Has Covers", "", () => setCoversOnly(false));
+  if (institutionalOnly) addChip("institutional", "Institutional Only", "", () => setInstitutionalOnly(false));
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -809,10 +972,38 @@ const Search = () => {
           </div>
 
           <div className="flex flex-col lg:flex-row gap-6">
+            {/* Below 1024 px (a 1366 px laptop at 150 % zoom) the filters fold away behind this
+                button. It sits before the panel in the page, so the panel opens right under it
+                and the button stays where it was pressed (Trello T134). */}
+            <div className="lg:hidden">
+              <Button
+                ref={filtersToggleRef}
+                variant="outline"
+                size="sm"
+                aria-expanded={filtersOpen}
+                aria-controls={FILTER_PANEL_ID}
+                onClick={() => setFiltersOpen((open) => !open)}
+              >
+                <SlidersHorizontal className="h-4 w-4 mr-2" aria-hidden="true" />
+                Filters
+                <ChevronDown className={cn("h-4 w-4 ml-2", filtersOpen && "rotate-180")} aria-hidden="true" />
+              </Button>
+            </div>
+
             {/* Filters Sidebar */}
-            <aside className={`lg:w-80 space-y-6 ${filtersOpen ? 'block' : 'hidden lg:block'}`}>
+            <aside
+              id={FILTER_PANEL_ID}
+              className={`lg:w-80 space-y-6 ${filtersOpen ? 'block' : 'hidden lg:block'}`}
+            >
               <Card className="shadow-archival-md">
-                <CardContent className="pt-6 space-y-4">
+                {/* A real form, so Enter in any typed filter searches at once (HTML implicit
+                    submission). It stands in for CardContent and carries the same padding. */}
+                <form
+                  role="search"
+                  aria-label="Catalog filters"
+                  className="p-6 space-y-4"
+                  onSubmit={handleFiltersSubmit}
+                >
                   <div className="flex items-center justify-between mb-4">
                     <h2 className="font-heading text-lg font-semibold">Filters</h2>
                     <div className="flex items-center gap-2">
@@ -821,7 +1012,6 @@ const Search = () => {
                         size="sm"
                         className="h-auto p-0 text-sm font-normal text-muted-foreground hover:text-foreground"
                         onClick={handleClearAllFilters}
-                        disabled={filtersDisabled}
                       >
                         Clear filters
                       </Button>
@@ -829,7 +1019,7 @@ const Search = () => {
                         variant="ghost"
                         size="sm"
                         className="lg:hidden"
-                        onClick={() => setFiltersOpen(false)}
+                        onClick={closeFilters}
                       >
                         Close
                       </Button>
@@ -848,7 +1038,6 @@ const Search = () => {
                         onChange={(e) => setKeywordSearch(e.target.value)}
                         className="pl-9"
                         aria-label={`Search records by code, inscription text, town, ${regionLower}, shape, lettering, color, or reference work code or name`}
-                        disabled={filtersDisabled}
                       />
                     </div>
                   </div>
@@ -874,7 +1063,6 @@ const Search = () => {
                       searchPlaceholder={`Search ${regionPluralLower}...`}
                       emptyMessage={`No ${regionLower} found.`}
                       aria-label={`Filter by ${regionLower}`}
-                      disabled={filtersDisabled}
                     />
                   </div>
 
@@ -891,7 +1079,6 @@ const Search = () => {
                       placeholder="Enter town name..."
                       value={townFilter}
                       onChange={(e) => setTownFilter(e.target.value)}
-                      disabled={filtersDisabled}
                     />
                   </div>
 
@@ -910,7 +1097,6 @@ const Search = () => {
                       searchPlaceholder="Search reference code or name..."
                       emptyMessage="No reference found."
                       aria-label="Filter by citation reference work"
-                      disabled={filtersDisabled}
                     />
                   </div>
 
@@ -933,7 +1119,6 @@ const Search = () => {
                           const v = e.target.value.replace(/\D/g, "").slice(0, 4);
                           setBeginYear(v);
                         }}
-                        disabled={filtersDisabled}
                         className={cn(
                           "[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none",
                           beginYearError ? "border-destructive" : ""
@@ -961,7 +1146,6 @@ const Search = () => {
                           const v = e.target.value.replace(/\D/g, "").slice(0, 4);
                           setEndYear(v);
                         }}
-                        disabled={filtersDisabled}
                         className={cn(
                           "[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none",
                           endYearError ? "border-destructive" : ""
@@ -984,7 +1168,6 @@ const Search = () => {
                       />
                       <SearchableSelect
                         id="shape"
-                        disabled={filtersDisabled}
                         value={shapeFilter}
                         onValueChange={setShapeFilter}
                         placeholder="All Shapes"
@@ -1018,7 +1201,6 @@ const Search = () => {
                           setHeightFilter(v);
                           setWidthFilter(v);
                         }}
-                        disabled={filtersDisabled}
                         className="[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                         aria-label="Filter by diameter in millimeters"
                       />
@@ -1041,7 +1223,6 @@ const Search = () => {
                             }
                             setHeightFilter(v);
                           }}
-                          disabled={filtersDisabled}
                           className="[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           aria-label="Filter by height in millimeters"
                         />
@@ -1062,7 +1243,6 @@ const Search = () => {
                             }
                             setWidthFilter(v);
                           }}
-                          disabled={filtersDisabled}
                           className="[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           aria-label="Filter by width in millimeters"
                         />
@@ -1078,7 +1258,7 @@ const Search = () => {
                       currentSort={catalogSort}
                       onToggle={toggleSort}
                     />
-                    <Select value={typeFilter} onValueChange={setTypeFilter} disabled={filtersDisabled}>
+                    <Select value={typeFilter} onValueChange={setTypeFilter}>
                       <SelectTrigger id="mark-type">
                         <SelectValue placeholder="All Types" />
                       </SelectTrigger>
@@ -1112,7 +1292,6 @@ const Search = () => {
                       searchPlaceholder="Search colors..."
                       emptyMessage="No color found."
                       aria-label="Filter by color"
-                      disabled={filtersDisabled}
                     />
                   </div>
 
@@ -1121,7 +1300,6 @@ const Search = () => {
                     <Select
                       value={manuscriptFilter}
                       onValueChange={(v) => setManuscriptFilter(v as "both" | "only" | "none")}
-                      disabled={filtersDisabled}
                     >
                       <SelectTrigger id="manuscripts" aria-label="Show manuscripts">
                         <SelectValue />
@@ -1142,7 +1320,6 @@ const Search = () => {
                         onValueChange={(v) =>
                           setReviewedFilter(v as "all" | "reviewed" | "unreviewed")
                         }
-                        disabled={filtersDisabled}
                       >
                         <SelectTrigger id="reviewed" aria-label="Filter by review status">
                           <SelectValue />
@@ -1159,7 +1336,6 @@ const Search = () => {
                   <div className="space-y-3 pt-2">
                     <div className="flex items-center space-x-2">
                       <Checkbox
-                        disabled={filtersDisabled}
                         id="imagesOnly"
                         checked={imagesOnly}
                         onCheckedChange={(checked) => setImagesOnly(checked as boolean)}
@@ -1173,7 +1349,6 @@ const Search = () => {
                     </div>
                     <div className="flex items-center space-x-2">
                       <Checkbox
-                        disabled={filtersDisabled}
                         id="coversOnly"
                         checked={coversOnly}
                         onCheckedChange={(checked) => setCoversOnly(checked as boolean)}
@@ -1187,7 +1362,6 @@ const Search = () => {
                     </div>
                     <div className="flex items-center space-x-2">
                       <Checkbox
-                        disabled={filtersDisabled}
                         id="institutionalOnly"
                         checked={institutionalOnly}
                         onCheckedChange={(checked) => setInstitutionalOnly(checked as boolean)}
@@ -1200,7 +1374,12 @@ const Search = () => {
                       </label>
                     </div>
                   </div>
-                </CardContent>
+                  {/* Enter needs a submit button to act through; the filters also apply as they
+                      change, so it is kept out of sight and out of the Tab order. */}
+                  <button type="submit" tabIndex={-1} aria-hidden="true" className="sr-only">
+                    Search
+                  </button>
+                </form>
               </Card>
             </aside>
 
@@ -1209,24 +1388,24 @@ const Search = () => {
               {/* Results Header */}
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card p-4 rounded-lg border border-border shadow-archival-sm">
                 <div className="flex items-center gap-3">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="lg:hidden"
-                    onClick={() => setFiltersOpen((open) => !open)}
+                  {/* The heading of the results, and where focus lands after a page change. */}
+                  <h2
+                    ref={resultsHeadingRef}
+                    tabIndex={-1}
+                    className="font-body text-sm font-normal text-muted-foreground rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                   >
-                    <SlidersHorizontal className="h-4 w-4 mr-2" />
-                    Filters
-                  </Button>
-                  <p className="text-sm text-muted-foreground">
-                    {totalCount === 0 ? (
+                    {loading ? (
+                      "Loading markings..."
+                    ) : totalCount === 0 ? (
                       "0 markings"
                     ) : (
                       <>
                         Showing <span className="font-semibold text-foreground">{pageStart + 1}-{pageEnd}</span> of <span className="font-semibold text-foreground">{countCapped ? `${totalCount.toLocaleString()}+` : totalCount.toLocaleString()}</span> markings
                       </>
                     )}
-                  </p>
+                  </h2>
+                  {/* In the page before its text changes, so the new count is announced (ARIA22). */}
+                  <p role="status" className="sr-only">{resultsAnnouncement}</p>
                 </div>
                 {/* flex-wrap: at 320 px (400 % zoom) Submit New Marking moves under the view toggles
                     instead of pushing the page sideways (WCAG 1.4.10). */}
@@ -1234,6 +1413,7 @@ const Search = () => {
                   {refreshing && (
                     <div className="flex items-center gap-1 text-xs text-muted-foreground">
                       <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                      Updating...
                     </div>
                   )}
                   <div className="flex border border-border rounded-md" aria-label="Catalog result view mode">
@@ -1275,18 +1455,30 @@ const Search = () => {
                 </div>
               </div>
 
-              {/* Results Grid/List */}
+              <ActiveFilterChips
+                chips={activeFilterChips}
+                onClearAll={handleClearAllFilters}
+                onEmptied={focusResultsHeading}
+              />
+
+              {/* Results Grid/List. While a new search runs the rows on screen are the old ones:
+                  they are marked busy and their pictures dimmed rather than left looking current. */}
               {loading ? (
                 <div className="flex flex-col justify-center items-center gap-3 py-12 text-muted-foreground">
                   <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
                   <p className="text-muted-foreground">Loading catalog records...</p>
                 </div>
               ) : catalogRecords.length === 0 ? (
-                <div className="flex justify-center items-center py-12">
+                <div className="flex flex-col justify-center items-center gap-2 py-12 text-center">
                   <p className="text-muted-foreground">No catalog records found.</p>
+                  {activeFilterChips.length > 0 && (
+                    <p className="text-sm text-muted-foreground">
+                      Remove a filter above, or choose Clear all, to widen the search.
+                    </p>
+                  )}
                 </div>
               ) : viewMode === "list" ? (
-                <div className="space-y-4">
+                <div aria-busy={refreshing} className={cn("space-y-4", refreshing && STALE_RESULTS_CLASS)}>
                   {paginatedResults.map((record) => {
                     const row = buildCatalogSearchRow(record, brand.rateUnit);
                     return (
@@ -1344,7 +1536,10 @@ const Search = () => {
                   })}
                 </div>
               ) : (
-                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                <div
+                  aria-busy={refreshing}
+                  className={cn("grid sm:grid-cols-2 lg:grid-cols-3 gap-6", refreshing && STALE_RESULTS_CLASS)}
+                >
                   {paginatedResults.map((record) => {
                     const row = buildCatalogSearchRow(record, brand.rateUnit);
                     return (
@@ -1406,15 +1601,13 @@ const Search = () => {
 
               {/* Pagination - compact for 500+ pages */}
               {!loading && catalogRecords.length > 0 && (
-                <div className="mt-8 flex flex-col items-center gap-4">
+                <div ref={pagerRef} className="mt-8 flex flex-col items-center gap-4">
                   {totalPages > 1 && (
                     <Pagination>
                       <PaginationContent>
                         <PaginationItem>
                           <PaginationPrevious
-                            onClick={() => {
-                              setCurrentPage(p => Math.max(1, p - 1));
-                            }}
+                            onClick={() => goToPage(Math.max(1, currentPage - 1))}
                             disabled={currentPage === 1}
                           />
                         </PaginationItem>
@@ -1427,9 +1620,7 @@ const Search = () => {
                           ) : (
                             <PaginationItem key={p}>
                               <PaginationLink
-                                onClick={() => {
-                                  setCurrentPage(p);
-                                }}
+                                onClick={() => goToPage(p)}
                                 isActive={currentPage === p}
                                 className="cursor-pointer"
                               >
@@ -1441,9 +1632,7 @@ const Search = () => {
 
                         <PaginationItem>
                           <PaginationNext
-                            onClick={() => {
-                              setCurrentPage(p => Math.min(totalPages, p + 1));
-                            }}
+                            onClick={() => goToPage(Math.min(totalPages, currentPage + 1))}
                             disabled={currentPage === totalPages}
                           />
                         </PaginationItem>
@@ -1465,7 +1654,6 @@ const Search = () => {
                           setItemsPerPage(n);
                         }
                       }}
-                      disabled={filtersDisabled}
                     >
                       <SelectTrigger className="h-9 w-[80px]" aria-label="Records shown per page">
                         <SelectValue />
@@ -1502,7 +1690,7 @@ const Search = () => {
                               e.preventDefault();
                               const n = parseInt(goToPageInput, 10);
                               if (!Number.isNaN(n)) {
-                                setCurrentPage(Math.max(1, Math.min(totalPages, n)));
+                                goToPage(Math.max(1, Math.min(totalPages, n)));
                                 setGoToPageInput("");
                               }
                             }
@@ -1518,7 +1706,7 @@ const Search = () => {
                           onClick={() => {
                             const n = parseInt(goToPageInput, 10);
                             if (!Number.isNaN(n)) {
-                              setCurrentPage(Math.max(1, Math.min(totalPages, n)));
+                              goToPage(Math.max(1, Math.min(totalPages, n)));
                               setGoToPageInput("");
                             }
                           }}

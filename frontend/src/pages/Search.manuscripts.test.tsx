@@ -39,6 +39,12 @@ function openSearch(query: string) {
 }
 
 beforeAll(() => {
+  // The filters are a form, and Radix checkboxes inside a form measure themselves.
+  global.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
   Element.prototype.scrollIntoView = jest.fn();
   Element.prototype.hasPointerCapture = jest.fn().mockReturnValue(false);
   Element.prototype.setPointerCapture = jest.fn();
