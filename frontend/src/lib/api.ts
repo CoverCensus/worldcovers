@@ -1,10 +1,29 @@
 import axios, { AxiosError, AxiosHeaders } from 'axios';
+import { UNCERTAIN_WRITE_CODE, UNCERTAIN_WRITE_MESSAGE } from "@/lib/uncertainWrite";
 
 // API base URL from environment variable (prefer VITE_API_URL so login and data share one base).
 // Use same-origin fallback to avoid mixed-content issues on HTTPS pages.
 const API_BASE_URL = String(
   import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || "/api/v2"
 ).replace(/\/+$/, "") || "/api/v2";
+
+/** Reads give up after this long; a read is safe to ask for again. */
+export const READ_TIMEOUT_MS = 10000;
+/**
+ * Writes wait longer. A write that the client abandons may still finish on the
+ * server, and sending it again then makes a second copy, so the client should
+ * not be the first to give up. On the deployed sites the server side gives up
+ * first: gunicorn runs with its default 30 s worker limit (the service file
+ * sets no --timeout) and nginx then answers 502; nginx's own proxy read limit
+ * defaults to 60 s, the same as this timer, and answers 504. Neither answer
+ * says what happened to the write (a killed request may be partly or wholly
+ * saved; the backend does not wrap requests in a transaction), so the response
+ * handler below treats 502, 504 and this timer running out as one case.
+ * Uploads pass their own, longer value.
+ */
+export const WRITE_TIMEOUT_MS = 60000;
+const WRITE_METHODS = new Set(["post", "put", "patch", "delete"]);
+const isWrite = (method: string | undefined) => WRITE_METHODS.has((method ?? "get").toLowerCase());
 
 // Create axios instance with default configuration.
 //
@@ -38,7 +57,7 @@ const apiClient = axios.create({
   // (Django then has no file; serializer reports missing storage_filename,
   // mime_type, etc.). JSON requests still get `application/json` from the
   // built-in transformRequest when posting plain objects.
-  timeout: 10000, // 10 second timeout
+  timeout: READ_TIMEOUT_MS,
 });
 
 /**
@@ -46,6 +65,10 @@ const apiClient = axios.create({
  * Content-Type unset so the runtime adds `multipart/form-data; boundary=...`.
  */
 apiClient.interceptors.request.use((config) => {
+  // A caller that set its own timeout (picture uploads do) keeps it.
+  if (isWrite(config.method) && config.timeout === READ_TIMEOUT_MS) {
+    config.timeout = WRITE_TIMEOUT_MS;
+  }
   if (typeof FormData !== "undefined" && config.data instanceof FormData) {
     const headers = AxiosHeaders.from(config.headers);
     headers.setContentType(undefined);
@@ -112,6 +135,20 @@ apiClient.interceptors.response.use(
   (response) => response,
   (error: AxiosError) => {
     const status = error.response?.status;
+    // axios reports its own timeout with no response, as ETIMEDOUT or (the
+    // default) ECONNABORTED with a "timeout ..." message; a browser abort
+    // shares ECONNABORTED but says "Request aborted".
+    const timedOut =
+      !error.response &&
+      (error.code === "ETIMEDOUT" || (error.code === "ECONNABORTED" && /timeout/i.test(error.message)));
+    // 502 and 504 come from the proxy when the worker was killed or too slow.
+    const noAnswer = timedOut || status === 502 || status === 504;
+    if (noAnswer && isWrite(error.config?.method)) {
+      // The change may have gone through: callers must not word this as "try again".
+      return Promise.reject(
+        Object.assign(new Error(UNCERTAIN_WRITE_MESSAGE), { code: UNCERTAIN_WRITE_CODE, status }),
+      );
+    }
     const normalizedError = accountError(error.response?.data || error.message, status, error.response?.headers["x-request-id"]);
     const path = error.config?.url || "";
     if ((status === 401 || status === 403) && !path.includes("/auth/") && path !== "/me/") {

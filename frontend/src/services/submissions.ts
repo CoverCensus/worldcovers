@@ -16,6 +16,7 @@ import { readSubmittedData, SubmissionFormData, type SubmittedData, type Submiss
  */
 import apiClient, { ensureCsrfToken } from "@/lib/api";
 import { DEFAULT_DASHBOARD_SORT, editorOrderingParam } from "@/lib/dashboardParams";
+import { isUncertainWrite } from "@/lib/uncertainWrite";
 import type { AuthUser } from "@/lib/auth";
 import { countyIntentFromApi, type CountyIntent } from "@/lib/submissionDisplay";
 import {
@@ -626,7 +627,7 @@ export async function decideSubmission(
  */
 export type SubmitAndApproveOutcome =
   | { status: "approved"; result: DecideResult }
-  | { status: "not_approved"; error: string };
+  | { status: "not_approved"; error: string; uncertain?: boolean };
 
 /**
  * Second half of "Submit & Approve": approve a submission the editor just
@@ -648,14 +649,15 @@ export type SubmitAndApproveOutcome =
  * so an editor submitting outside their assigned states gets a 403 here,
  * reported as status "not_approved".
  *
- * Never throws. A failed approval leaves the submission pending.
+ * Never throws. A failed approval leaves the submission pending. `uncertain`
+ * marks an approval the server never answered: it may have gone through.
  */
 export async function approveSubmittedEntry(submissionId: number): Promise<SubmitAndApproveOutcome> {
   try {
     return { status: "approved", result: await decideSubmission(submissionId, "approve") };
   } catch (err) {
     const error = err instanceof Error && err.message ? err.message : "Approval failed.";
-    return { status: "not_approved", error };
+    return { status: "not_approved", error, ...(isUncertainWrite(err) ? { uncertain: true } : {}) };
   }
 }
 

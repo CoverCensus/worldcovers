@@ -23,7 +23,8 @@ jest.mock("@/assets/image-not-available.jpg", () => "image-not-available.jpg");
 jest.mock("@/components/Navigation", () => ({ Navigation: () => null }));
 jest.mock("@/components/Footer", () => ({ Footer: () => null }));
 jest.mock("@/hooks/useAuth", () => ({ useAuth: () => mockUser }));
-jest.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: jest.fn() }) }));
+const mockToast = jest.fn();
+jest.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: mockToast }) }));
 jest.mock("@/services/colors", () => ({ getColors: jest.fn().mockResolvedValue([]) }));
 jest.mock("@/services/similarEntries", () => ({ getSimilarMarkings: jest.fn().mockResolvedValue({ rows: [], matchCount: 0, relatedCount: 0 }) }));
 jest.mock("@/services/shapes", () => ({ getShapes: jest.fn().mockResolvedValue([]) }));
@@ -163,6 +164,20 @@ it("Cover form: a refused approval leaves the submission in the queue", async ()
   fireEvent.click(await screen.findByRole("button", { name: "Submit & Approve" }));
   expect(await screen.findByText("Dashboard page")).toBeTruthy();
   expect(createSubmission).toHaveBeenCalledTimes(1);
+});
+
+it("Cover form: an approval the server never answered is not reported as refused", async () => {
+  mockToast.mockClear();
+  (approveSubmittedEntry as jest.Mock).mockResolvedValue({ status: "not_approved", error: "The server did not answer.", uncertain: true });
+  openForm("/markings/7/covers/9/edit");
+  await confirmNoCoverImage();
+  fireEvent.click(await screen.findByRole("button", { name: "Submit & Approve" }));
+  expect(await screen.findByText("Dashboard page")).toBeTruthy();
+  expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({
+    title: "Submitted; approval not confirmed",
+    description: expect.stringMatching(/may or may not have gone through.*review queue/),
+  }));
+  expect(mockToast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Submitted, but not approved" }));
 });
 
 // docs/issues.md #175: the Sent page (card C6) is for contributors. An editor's

@@ -75,6 +75,9 @@ import { CoverReviewBanner } from "@/components/CoverReviewBanner";
 import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { scrollBehavior } from "@/lib/motion";
 import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
+import { useInFlight } from "@/hooks/useInFlight";
+import { keepEnterFromSubmitting } from "@/lib/formKeys";
+import { APPROVAL_UNCERTAIN_NOTICE, isUncertainWrite, SEND_UNCERTAIN_NOTICE } from "@/lib/uncertainWrite";
 import { PictureTileActions } from "@/components/PictureTileActions";
 import { SubmissionSent } from "@/pages/SubmissionSent";
 import { SENT_STATE_KEY, readSentSummary, type SubmissionSentSummary } from "@/lib/submissionSent";
@@ -387,7 +390,9 @@ function CoverEditForm() {
 
   const [contributorComment, setContributorComment] = useState("");
 
-  const [submitting, setSubmitting] = useState(false);
+  // One send at a time for every send button (Submit, Save as Draft, Submit &
+  // Approve): the lock is taken before anything is awaited.
+  const { inFlight: submitting, run: runSend } = useInFlight();
 
   const coverId = coverRow?.coverDetails?.id ?? null;
   // Single ordered gallery: already-saved images interleaved with new uploads.
@@ -1125,7 +1130,10 @@ function CoverEditForm() {
   // approve=true is the editor-only "Submit & Approve" button: submit as
   // above, then approve the new submission (approveSubmittedEntry). It is
   // ignored when asDraft is true.
-  const submitCoverSubmission = async (asDraft: boolean, approve = false) => {
+  const submitCoverSubmission = (asDraft: boolean, approve = false) =>
+    runSend(() => sendCover(asDraft, approve));
+
+  const sendCover = async (asDraft: boolean, approve: boolean) => {
     // The list of Reference Works matters only when this Cover cites one, or
     // when the citations it starts from (the Cover being edited, or the Create
     // Similar source) are not known yet: a failed load must not block a Cover
@@ -1162,19 +1170,6 @@ function CoverEditForm() {
       return;
     }
 
-    // State helps route the draft to the correct Collection when available; the
-    // API still accepts cover drafts without it (fallback collection + status=draft).
-    let stateRoute = routingStateFromMarkingRecord(markingRecord);
-    if (!stateRoute) {
-      const rec = markingRecord ?? (await getMarkingById(markingId));
-      if (rec) {
-        if (!markingRecord) setMarkingRecord(rec);
-        stateRoute = routingStateFromMarkingRecord(rec);
-      }
-    }
-    if (!stateRoute) {
-      stateRoute = await resolveMarkingRoutingState(markingId);
-    }
     const oversized = gallery.filter(
       (item) => item.kind === "pending" && item.upload.file.size > MAX_IMAGE_SIZE_MB * 1024 * 1024,
     );
@@ -1188,8 +1183,23 @@ function CoverEditForm() {
     }
     if (!validateForm(asDraft)) return;
 
-    setSubmitting(true);
     try {
+      // State helps route the draft to the correct Collection when available; the
+      // API still accepts cover drafts without it (fallback collection + status=draft).
+      // These lookups run inside the send lock and inside the try, so the buttons
+      // are already busy while they wait and a failure here is reported below.
+      let stateRoute = routingStateFromMarkingRecord(markingRecord);
+      if (!stateRoute) {
+        const rec = markingRecord ?? (await getMarkingById(markingId));
+        if (rec) {
+          if (!markingRecord) setMarkingRecord(rec);
+          stateRoute = routingStateFromMarkingRecord(rec);
+        }
+      }
+      if (!stateRoute) {
+        stateRoute = await resolveMarkingRoutingState(markingId);
+      }
+
       const form = new SubmissionFormData();
       form.append("submission_kind", "cover");
       if (asDraft) form.append("save_as_draft", "true");
@@ -1348,11 +1358,15 @@ function CoverEditForm() {
         } else {
           // The submission exists and is pending; send the editor where a
           // plain submit would, with the reason approval failed.
-          toast({
-            title: "Submitted, but not approved",
-            description: `It is waiting in the review queue. ${outcome.error}`,
-            variant: "destructive",
-          });
+          toast(
+            outcome.uncertain
+              ? { ...APPROVAL_UNCERTAIN_NOTICE, variant: "destructive" }
+              : {
+                  title: "Submitted, but not approved",
+                  description: `It is waiting in the review queue. ${outcome.error}`,
+                  variant: "destructive",
+                },
+          );
           leaveTo("/dashboard", { state: { tab: "submissions" } });
         }
       } else if (asDraft) {
@@ -1404,13 +1418,15 @@ function CoverEditForm() {
     } catch (err) {
       // Nothing navigated: protect the input again.
       unsavedGuard.blockLeaving();
+      if (isUncertainWrite(err)) {
+        toast({ ...SEND_UNCERTAIN_NOTICE, variant: "destructive" });
+        return;
+      }
       toast({
         title: asDraft ? "Could not save draft" : "Could not submit cover",
         description: formatAxiosError(err),
         variant: "destructive",
       });
-    } finally {
-      setSubmitting(false);
     }
   };
 
@@ -1555,7 +1571,7 @@ function CoverEditForm() {
                     )
                   )}
 
-                  <form onSubmit={handleFormSubmit} className="space-y-6" noValidate>
+                  <form onSubmit={handleFormSubmit} onKeyDownCapture={keepEnterFromSubmitting} className="space-y-6" noValidate>
                     <div className="space-y-2">
                       <div className="flex items-center gap-1">
                         <Label htmlFor="cover-type">

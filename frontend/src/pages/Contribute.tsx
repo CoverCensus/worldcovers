@@ -125,6 +125,9 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
+import { useInFlight } from "@/hooks/useInFlight";
+import { keepEnterFromSubmitting } from "@/lib/formKeys";
+import { APPROVAL_UNCERTAIN_NOTICE, isUncertainWrite, SEND_UNCERTAIN_NOTICE } from "@/lib/uncertainWrite";
 import { PictureTileActions } from "@/components/PictureTileActions";
 import { CoverReviewBanner } from "@/components/CoverReviewBanner";
 import { MAIN_CONTENT_ID } from "@/components/SkipLink";
@@ -519,7 +522,9 @@ const Contribute = () => {
   const [shapeOptionsError, setShapeOptionsError] = useState<string | null>(null);
   const [loadingTowns, setLoadingTowns] = useState(false);
   const [townOptionsError, setTownOptionsError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  // One send at a time for every send button (Submit, Save as Draft, Submit &
+  // Approve): the lock is taken before anything is awaited.
+  const { inFlight: submitting, run: runSend } = useInFlight();
 
   // Form state - all fields shown on Submission Detail
   const [state, setState] = useState("");
@@ -587,7 +592,7 @@ const Contribute = () => {
   // draft for the published Marking. The request is in flight while `saving`
   // is true; the notice names the draft the server created so the contributor
   // can go and finish it.
-  const [draftCoverSaving, setDraftCoverSaving] = useState(false);
+  const { inFlight: draftCoverSaving, run: runDraftCoverSave } = useInFlight();
   const [draftCoverNotice, setDraftCoverNotice] = useState<{ draftId: number; markingId: number } | null>(null);
   // Trello T37: the Cover submitted together with a new Marking. Staged here and
   // sent as pending_cover + pending_cover_image; the server turns it into a
@@ -615,6 +620,9 @@ const Contribute = () => {
   const [discardingDraft, setDiscardingDraft] = useState(false);
   // Whether the hard-delete-draft action is in flight (disables the button).
   const [deletingDraft, setDeletingDraft] = useState(false);
+  // `submitting` is the send lock, which discard and delete also hold; the
+  // Submit button says "Submitting..." only for a send.
+  const sending = submitting && !discardingDraft && !deletingDraft;
   const [shape, setShape] = useState("");
   const [color, setColor] = useState("");
   const [widthMm, setWidthMm] = useState("");
@@ -1676,13 +1684,12 @@ const Contribute = () => {
   // The tile leaves this edit only once the server holds the draft, so a
   // failed request loses nothing; the draft is then the contributor's to
   // finish from the record page or the Dashboard, and nobody else sees it.
-  const makeDraftCoverFromUpload = async (key: string) => {
+  const saveDraftCoverFromUpload = async (key: string) => {
     const item = gallery.find(
       (g): g is Extract<MarkingGalleryItem, { kind: "new" }> => g.kind === "new" && g.key === key,
     );
-    if (!item || draftCoverTargetId == null || draftCoverSaving) return;
+    if (!item || draftCoverTargetId == null) return;
     const file = item.originalFile ?? item.file;
-    setDraftCoverSaving(true);
     try {
       const form = new SubmissionFormData();
       form.append("submission_kind", "cover");
@@ -1721,16 +1728,26 @@ const Contribute = () => {
       );
       toast({ title: DRAFT_COVER_FROM_EDIT.savedTitle, description: DRAFT_COVER_FROM_EDIT.savedBody });
     } catch (err: unknown) {
+      if (isUncertainWrite(err)) {
+        // The draft may exist: a second click would make a second one, and
+        // submitting would send the picture as a Marking image as well.
+        toast({
+          title: DRAFT_COVER_FROM_EDIT.uncertainTitle,
+          description: DRAFT_COVER_FROM_EDIT.uncertainBody,
+          variant: "destructive",
+        });
+        return;
+      }
       const reason = err instanceof Error && err.message ? `${err.message} ` : "";
       toast({
         title: DRAFT_COVER_FROM_EDIT.failedTitle,
         description: `${reason}${DRAFT_COVER_FROM_EDIT.failedBody}`,
         variant: "destructive",
       });
-    } finally {
-      setDraftCoverSaving(false);
     }
   };
+  // One draft at a time, under the same kind of lock as the send buttons.
+  const makeDraftCoverFromUpload = (key: string) => runDraftCoverSave(() => saveDraftCoverFromUpload(key));
   // Only counts images still in the gallery, so removing the offending file
   // clears the warning without any extra bookkeeping.
   const coverLikeImageCount = useMemo(
@@ -1951,13 +1968,7 @@ const Contribute = () => {
   // approve=true is the editor-only "Submit & Approve" button: create the
   // submission exactly as "Submit for Review" does, then approve it
   // (approveSubmittedEntry). It is ignored when saveAsDraft is true.
-  const handleSubmit = async (
-    e: FormEvent<HTMLFormElement> | MouseEvent<HTMLButtonElement>,
-    saveAsDraft: boolean,
-    approve = false,
-  ) => {
-    e.preventDefault();
-
+  const sendEntry = async (saveAsDraft: boolean, approve: boolean) => {
     // The list of Reference Works matters only when this entry cites one: a
     // failed load must not block an entry that has no citation.
     const citationsWaiting = pendingReferenceWorkIds.length > 0;
@@ -2229,7 +2240,6 @@ const Contribute = () => {
       return;
     }
 
-    setSubmitting(true);
     try {
       let body: SubmissionFormData | SubmissionRequest;
 
@@ -2535,11 +2545,15 @@ const Contribute = () => {
         } else {
           // The submission exists and is pending; say so and navigate as a
           // plain submit would, so the editor can approve it from the queue.
-          toast({
-            title: "Submitted, but not approved",
-            description: `It is waiting in the review queue. ${outcome.error}`,
-            variant: "destructive",
-          });
+          toast(
+            outcome.uncertain
+              ? { ...APPROVAL_UNCERTAIN_NOTICE, variant: "destructive" }
+              : {
+                  title: "Submitted, but not approved",
+                  description: `It is waiting in the review queue. ${outcome.error}`,
+                  variant: "destructive",
+                },
+          );
         }
       } else if (saveAsDraft || isStateEditor) {
         // Editors and admins keep the toast and the navigation below (issues.md
@@ -2643,15 +2657,78 @@ const Contribute = () => {
         });
         return;
       }
+      if (isUncertainWrite(err)) {
+        toast({ ...SEND_UNCERTAIN_NOTICE, variant: "destructive" });
+        return;
+      }
       toast({
         title: "Submission failed",
         description: err instanceof Error ? err.message : "Could not submit. Try again.",
         variant: "destructive",
       });
-    } finally {
-      setSubmitting(false);
     }
   };
+
+  // Every send button comes through here, so a second click or a second key
+  // press while one send is going does nothing.
+  const handleSubmit = (
+    e: FormEvent<HTMLFormElement> | MouseEvent<HTMLButtonElement>,
+    saveAsDraft: boolean,
+    approve = false,
+  ) => {
+    e.preventDefault();
+    void runSend(() => sendEntry(saveAsDraft, approve));
+  };
+
+  // Discarding or deleting the draft being edited writes to that same draft,
+  // so both take the send lock: neither can start while a save or submit is
+  // going, and no save or submit can start while one of them is.
+  const discardDraftAndStartFresh = () =>
+    runSend(async () => {
+      if (editSubmissionId == null || resumedEditMarkingId == null) return;
+      const ok = window.confirm(
+        "Discard this draft and start over from the current marking? Your saved draft will be deleted.",
+      );
+      if (!ok) return;
+      setDiscardingDraft(true);
+      try {
+        await createSubmission({
+          edit_submission_id: editSubmissionId,
+          abandon_draft: true,
+        });
+        unsavedGuard.allowLeaving();
+        navigate(`/edit/${resumedEditMarkingId}`, { replace: true });
+      } catch (err: unknown) {
+        toast({
+          title: "Could not discard draft",
+          description: err instanceof Error ? err.message : "Try again.",
+          variant: "destructive",
+        });
+      } finally {
+        setDiscardingDraft(false);
+      }
+    });
+
+  const deleteDraft = () =>
+    runSend(async () => {
+      if (editSubmissionId == null) return;
+      const ok = window.confirm("Delete this draft? This can't be undone.");
+      if (!ok) return;
+      setDeletingDraft(true);
+      try {
+        await deleteOwnSubmission(editSubmissionId);
+        toast({ title: "Draft deleted" });
+        unsavedGuard.allowLeaving();
+        navigate(dashboardHref());
+      } catch (err: unknown) {
+        toast({
+          title: "Could not delete draft",
+          description: err instanceof Error ? err.message : "Try again.",
+          variant: "destructive",
+        });
+        setDeletingDraft(false);
+      }
+    });
 
   const effectiveShapeLabel = String(shape ?? "").trim();
   const isCircularShape = isCircularType(effectiveShapeLabel);
@@ -4119,31 +4196,8 @@ const Contribute = () => {
                           variant="outline"
                           size="sm"
                           className="border-amber-300 text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:text-amber-200 dark:hover:bg-amber-900/40"
-                          disabled={discardingDraft || editSubmissionId == null}
-                          onClick={async () => {
-                            if (editSubmissionId == null || resumedEditMarkingId == null) return;
-                            const ok = window.confirm(
-                              "Discard this draft and start over from the current marking? Your saved draft will be deleted.",
-                            );
-                            if (!ok) return;
-                            setDiscardingDraft(true);
-                            try {
-                              await createSubmission({
-                                edit_submission_id: editSubmissionId,
-                                abandon_draft: true,
-                              });
-                              unsavedGuard.allowLeaving();
-                              navigate(`/edit/${resumedEditMarkingId}`, { replace: true });
-                            } catch (err: unknown) {
-                              toast({
-                                title: "Could not discard draft",
-                                description: err instanceof Error ? err.message : "Try again.",
-                                variant: "destructive",
-                              });
-                            } finally {
-                              setDiscardingDraft(false);
-                            }
-                          }}
+                          disabled={submitting || discardingDraft || editSubmissionId == null}
+                          onClick={() => void discardDraftAndStartFresh()}
                         >
                           Discard this draft and start fresh
                         </Button>
@@ -4155,6 +4209,7 @@ const Contribute = () => {
                       onSubmit={(e) => {
                         handleSubmit(e, false);
                       }}
+                      onKeyDownCapture={keepEnterFromSubmitting}
                       className="space-y-6"
                       noValidate
                     >
@@ -4267,7 +4322,7 @@ const Contribute = () => {
                         }
                         disabled={submitting || noAssignedStates}
                       >
-                        {submitting
+                        {sending
                           ? "Submitting..."
                           : showSubmitAndApprove
                             ? SUBMISSION_LABELS.action.submitForReview
@@ -4303,26 +4358,7 @@ const Contribute = () => {
                           variant="destructive"
                           className="w-full sm:w-auto"
                           disabled={submitting || deletingDraft}
-                          onClick={async () => {
-                            const ok = window.confirm(
-                              "Delete this draft? This can't be undone.",
-                            );
-                            if (!ok) return;
-                            setDeletingDraft(true);
-                            try {
-                              await deleteOwnSubmission(editSubmissionId);
-                              toast({ title: "Draft deleted" });
-                              unsavedGuard.allowLeaving();
-                              navigate(dashboardHref());
-                            } catch (err: unknown) {
-                              toast({
-                                title: "Could not delete draft",
-                                description: err instanceof Error ? err.message : "Try again.",
-                                variant: "destructive",
-                              });
-                              setDeletingDraft(false);
-                            }
-                          }}
+                          onClick={() => void deleteDraft()}
                         >
                           <Trash2 className="mr-1.5 h-4 w-4" />
                           {deletingDraft ? "Deleting..." : "Delete Draft"}

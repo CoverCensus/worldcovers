@@ -147,6 +147,25 @@ it("keeps the upload on the edit when the draft cannot be saved", async () => {
   expect(screen.queryByRole("link", { name: /Finish the Cover draft/ })).toBeNull();
 });
 
+it("does not call it a failure when the server never answered the draft save", async () => {
+  // The marker the API client puts on a write that timed out or got a 502 or 504.
+  (createSubmission as jest.Mock).mockRejectedValue(Object.assign(new Error("The server did not answer."), { code: "UNCERTAIN_WRITE" }));
+  open("/edit/7", "/edit/:id");
+  await screen.findByRole("button", { name: /save as draft/i });
+  await uploadWholeCover();
+
+  fireEvent.click(screen.getByRole("button", { name: offer }));
+  await waitFor(() =>
+    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Check before trying again", variant: "destructive" })),
+  );
+  const shown = String(mockToast.mock.calls.at(-1)?.[0].description);
+  expect(shown).toMatch(/may or may not have been saved/);
+  expect(shown).toMatch(/Associated Covers/);
+  expect(mockToast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Could not save the Cover draft" }));
+  // The picture is still on the edit, to remove once the draft is found.
+  expect(screen.getByAltText(/ image 1$/)).toBeTruthy();
+});
+
 it("does not offer the draft on a new Marking, where the Cover section applies", async () => {
   open("/contribute", "/contribute");
   await screen.findByRole("button", { name: /save as draft/i });
