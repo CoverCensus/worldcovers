@@ -158,7 +158,9 @@ export const Navigation = () => {
           </div>
 
           {/* Desktop Navigation */}
-          <div className="hidden md:flex items-center space-x-1">
+          {/* The wide menu needs about 860 px once a signed-in user has Contribute (T140), so it
+              starts at lg (1024 px); below that the menu button takes over. */}
+          <div className="hidden lg:flex items-center space-x-1">
             {brand.donateUrl && (
               <Button
                 asChild
@@ -266,7 +268,7 @@ export const Navigation = () => {
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
             aria-expanded={mobileMenuOpen}
-            className="md:hidden inline-flex h-11 w-11 items-center justify-center rounded-md text-nav-muted hover:text-nav-foreground hover:bg-nav-foreground/10"
+            className="lg:hidden inline-flex h-11 w-11 items-center justify-center rounded-md text-nav-muted hover:text-nav-foreground hover:bg-nav-foreground/10"
           >
             {mobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
           </button>
@@ -277,7 +279,7 @@ export const Navigation = () => {
       {/* T133: never taller than the window below the bar; it scrolls instead (short or zoomed
           windows used to push the last links off screen). */}
       {mobileMenuOpen && (
-        <div className="md:hidden max-h-[calc(100dvh-5rem)] overflow-y-auto overscroll-contain bg-card border-t border-border">
+        <div className="lg:hidden max-h-[calc(100dvh-5rem)] overflow-y-auto overscroll-contain bg-card border-t border-border">
           <div className="px-4 py-3 space-y-1">
             <NavLink
               to="/"
