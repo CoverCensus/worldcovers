@@ -119,7 +119,7 @@ export async function fetchCurrentUser(refresh = false, loginIdentifier?: string
     ...(loginIdentifier === undefined ? {} : { params: { login_identifier: loginIdentifier } }),
   }).then(({ data, status, headers }) => {
     if (status === 401) return null;
-    if (!data?.user || typeof data.user.id !== "number") throw new Error("Invalid current-session response.");
+    if (!data?.user || typeof data.user.id !== "number") throw new Error("Could not check whether you are signed in. Refresh the page, then try again.");
     if (loginIdentifier !== undefined && data.matches_login_identifier !== true) {
       throw accountError({ detail: "You are already signed in with another account. Sign out before switching accounts." }, 409, headers?.["x-request-id"]);
     }

@@ -21,6 +21,7 @@ import { fieldErrorId, fieldErrorProps } from "@/lib/fieldErrorProps";
 import { FormErrorSummary } from "@/components/FormErrorSummary";
 import { useFormProblems, type FormProblem } from "@/hooks/useFormProblems";
 import { sortServerFieldErrors } from "@/lib/serverFieldErrors";
+import { requestMessage } from "@/lib/requestMessage";
 import { focusTargetWithin } from "@/lib/focusTarget";
 import { workingButtonProps } from "@/lib/workingButton";
 import { SEND_BUSY_LABEL, sendActionFor, type SendAction } from "@/lib/sendAction";
@@ -1445,7 +1446,7 @@ function CoverEditForm() {
               notice: {
                 title: asDraft ? "Could not save draft" : "Could not submit cover",
                 description:
-                  unknown.length > 0 ? unknown.join(" ") : err instanceof Error ? err.message : "Request failed.",
+                  unknown.length > 0 ? unknown.join(" ") : err instanceof Error ? err.message : requestMessage(),
               },
             },
       );

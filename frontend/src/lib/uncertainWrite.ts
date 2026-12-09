@@ -27,6 +27,18 @@ export const SEND_UNCERTAIN_NOTICE = {
     "Look in your Dashboard under My Submissions before sending it again.",
 } as const;
 
+/**
+ * An editor's decision on a Cover (approve, reject, return) that got no
+ * answer. Worded like the review screens' own unanswered decision
+ * (lib/reviewDecision.ts); the Cover page itself shows whether it was saved.
+ */
+export const COVER_DECISION_UNCERTAIN_NOTICE = {
+  title: "Decision not confirmed",
+  description:
+    "The server did not answer, so this decision may or may not have been saved. " +
+    "Reload this page to check before deciding again.",
+} as const;
+
 /** Submit & Approve: the submission went in, the approval got no answer. */
 export const APPROVAL_UNCERTAIN_NOTICE = {
   title: "Submitted; approval not confirmed",

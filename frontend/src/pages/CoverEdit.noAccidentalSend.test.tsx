@@ -10,6 +10,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import CoverEdit from "./CoverEdit";
 import { createSubmission } from "@/services/submissions";
 import { resolveMarkingRoutingState, routingStateFromMarkingRecord } from "@/services/markings";
+import { REQUEST_MESSAGES } from "@/lib/requestMessage";
 import { UNCERTAIN_WRITE_CODE } from "@/lib/uncertainWrite";
 
 const mockToast = jest.fn();
@@ -101,7 +102,7 @@ it("sends once when a second click comes while the first is still being prepared
 
 it("says so when preparing the send fails, and lets the person try again", async () => {
   (routingStateFromMarkingRecord as jest.Mock).mockReturnValue("");
-  (resolveMarkingRoutingState as jest.Mock).mockRejectedValueOnce(new Error("Network Error")).mockResolvedValue("VA");
+  (resolveMarkingRoutingState as jest.Mock).mockRejectedValueOnce(new Error(REQUEST_MESSAGES.noConnection)).mockResolvedValue("VA");
   const { draft } = await openCover();
   fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Front of envelope" } });
 
@@ -109,7 +110,9 @@ it("says so when preparing the send fails, and lets the person try again", async
   // In the summary at the top of the form (Trello T136); a toast was the only place before.
   const failed = (await screen.findByTestId("form-error-summary")).textContent ?? "";
   expect(failed).toContain("Could not save draft");
-  expect(failed).toContain("Network Error");
+  // The reason the failed call gave is shown as it is; the stub borrows the
+  // shared client's no-connection sentence (Trello T139).
+  expect(failed).toContain(REQUEST_MESSAGES.noConnection);
   expect(createSubmission).not.toHaveBeenCalled();
 
   await waitFor(() => expect((draft as HTMLButtonElement).disabled).toBe(false));

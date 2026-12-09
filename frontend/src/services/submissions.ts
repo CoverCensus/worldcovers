@@ -16,6 +16,7 @@ import { readSubmittedData, SubmissionFormData, type SubmittedData, type Submiss
  */
 import apiClient, { ensureCsrfToken } from "@/lib/api";
 import { DEFAULT_DASHBOARD_SORT, editorOrderingParam } from "@/lib/dashboardParams";
+import { requestMessage } from "@/lib/requestMessage";
 import { isUncertainWrite } from "@/lib/uncertainWrite";
 import type { AuthUser } from "@/lib/auth";
 import { countyIntentFromApi, type CountyIntent } from "@/lib/submissionDisplay";
@@ -600,7 +601,7 @@ export async function bulkReviewSubmissions(
       const detail =
         (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
         (err as Error)?.message ??
-        "Request failed.";
+        requestMessage();
       for (const id of slice) failed.push({ id, reason: detail });
     }
     options?.onProgress?.(attempted, ids.length);

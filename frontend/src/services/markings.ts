@@ -1,6 +1,8 @@
 import { type SubmittedData } from "@/lib/submission";
 import apiClient, { ensureCsrfToken } from "@/lib/api";
 import { httpStatusOf } from "@/lib/httpStatus";
+import { requestMessage } from "@/lib/requestMessage";
+import { isUncertainWrite } from "@/lib/uncertainWrite";
 import { getActiveSiteInfo } from "@/services/site";
 import { sortCoversEarliestFirst } from "@/lib/associatedCoverSort";
 import type { ComparisonRow } from "@/lib/editComparison";
@@ -1783,7 +1785,7 @@ export async function postCoverMarkingReview(
   coverMarkingId: number,
   action: CoverMarkingReviewActionApi,
   reviewNotes?: string,
-): Promise<{ ok: true } | { ok: false; message: string }> {
+): Promise<{ ok: true } | { ok: false; message: string; uncertain: boolean }> {
   await ensureCsrfToken();
   try {
     await apiClient.post(`/cover-markings/${coverMarkingId}/${action}/`, {
@@ -1793,7 +1795,12 @@ export async function postCoverMarkingReview(
   } catch (err: unknown) {
     const ax = err as { response?: { data?: { detail?: string } } };
     const d = ax.response?.data?.detail;
-    return { ok: false, message: typeof d === "string" ? d : "Request failed." };
+    // Without a sentence from the server, the shared client's own says more
+    // than a general one (no connection, too large, the support reference).
+    const message = typeof d === "string" ? d : err instanceof Error && err.message ? err.message : requestMessage();
+    // No answer is not a refusal: the decision may have been saved, and the
+    // caller must not word it as "try again".
+    return { ok: false, message, uncertain: isUncertainWrite(err) };
   }
 }
 

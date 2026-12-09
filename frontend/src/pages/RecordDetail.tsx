@@ -796,7 +796,7 @@ const RecordDetail = () => {
         // Said beside the pictures and kept there (Trello T136): the dialog
         // that asked has closed by now, and a toast was the only place.
         setPictureActionError(
-          `Picture ${index + 1} was not deleted. ${"message" in res ? res.message : "Please try again."}`,
+          `Picture ${index + 1} was not deleted. ${"message" in res ? res.message : "Try again."}`,
         );
       }
     } finally {

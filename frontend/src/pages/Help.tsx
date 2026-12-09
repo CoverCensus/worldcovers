@@ -90,7 +90,7 @@ const Help = ({ singleDocSlug }: { singleDocSlug?: string }) => {
       try {
         const response = await fetch("/api/v2/help-docs/");
         if (!response.ok) {
-          throw new Error(`Failed to load help docs (${response.status})`);
+          throw new Error("The help documents could not be loaded.");
         }
         const data = (await response.json()) as { results?: unknown[] } | unknown[];
         const rawItems = Array.isArray(data) ? data : data.results || [];

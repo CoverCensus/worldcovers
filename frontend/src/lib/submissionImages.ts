@@ -113,7 +113,7 @@ export async function fileFromSubmissionDraftImage(img: {
   }
   const res = await fetch(url, { credentials: "include" });
   if (!res.ok) {
-    throw new Error(`Could not read draft image (${res.status}).`);
+    throw new Error("The picture saved with this draft could not be loaded. Try again.");
   }
   const blob = await res.blob();
   const name =

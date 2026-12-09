@@ -98,6 +98,8 @@ import { ENTRY_LABELS } from "@/labels/entry";
 import { SUBMISSION_LABELS } from "@/labels/submission";
 import { dashboardHrefForTab } from "@/lib/dashboardParams";
 import { catalogHref } from "@/lib/catalogParams";
+import { requestMessage } from "@/lib/requestMessage";
+import { COVER_DECISION_UNCERTAIN_NOTICE } from "@/lib/uncertainWrite";
 
 const EMPTY = "-";
 /** The history load failed (as opposed to "no history kept for this record"). */
@@ -319,9 +321,12 @@ const CoverDetailPage = () => {
         coverReviewNotes.trim() || undefined,
       );
       if (!res.ok) {
+        const failed = "message" in res ? res : { message: requestMessage(), uncertain: false };
         toast({
-          title: "Could not update cover",
-          description: "message" in res ? res.message : "Request failed.",
+          // The decision may have been saved: not worded as a plain failure.
+          ...(failed.uncertain
+            ? COVER_DECISION_UNCERTAIN_NOTICE
+            : { title: "Could not update cover", description: failed.message }),
           variant: "destructive",
         });
         return;

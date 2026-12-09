@@ -10,6 +10,7 @@ import { Formik, Form, Field, FormikHelpers } from "formik";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useEffect, useMemo } from "react";
 import { syncCurrentUser } from "@/lib/auth";
+import { requestMessage } from "@/lib/requestMessage";
 import { passwordPost } from "@/services/account";
 import { useSiteInfo } from "@/hooks/useSiteInfo";
 import { resolveSiteBrand } from "@/services/site";
@@ -98,7 +99,7 @@ const ResetPassword = () => {
     } catch (err) {
       toast({
         title: "Unable to reset password",
-        description: err instanceof Error ? err.message : "Network error",
+        description: err instanceof Error ? err.message : requestMessage(),
         variant: "destructive",
       });
     } finally {

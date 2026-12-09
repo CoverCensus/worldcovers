@@ -5,12 +5,14 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import CoverDetailPage from "./CoverDetail";
 import { useAuth } from "@/hooks/useAuth";
-import { getMarkingsPage, getCoverMarkingsByCover } from "@/services/markings";
+import { getMarkingsPage, getCoverMarkingsByCover, postCoverMarkingReview } from "@/services/markings";
+import { COVER_DECISION_UNCERTAIN_NOTICE } from "@/lib/uncertainWrite";
 import { createCoverMarking, getCoverById } from "@/services/covers";
 
 jest.mock("@/assets/image-not-available.jpg", () => "image-not-available.jpg");
 jest.mock("@/hooks/useAuth", () => ({ useAuth: jest.fn() }));
-jest.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: jest.fn() }) }));
+const mockToast = jest.fn();
+jest.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: mockToast }) }));
 jest.mock("@/components/Navigation", () => ({ Navigation: () => null }));
 jest.mock("@/components/Footer", () => ({ Footer: () => null }));
 jest.mock("@/components/entry-detail/EntryImageGalleryCard", () => ({
@@ -36,6 +38,7 @@ jest.mock("@/services/markings", () => ({
   getCoverMarkingsByCover: jest.fn(),
   loadAssociatedMarkingsForCover: jest.fn().mockResolvedValue([]),
   getMarkingsPage: jest.fn(),
+  postCoverMarkingReview: jest.fn(),
   getMarkingListImageUrl: () => null,
   normalizeImageUrl: (value: string) => value,
 }));
@@ -121,6 +124,18 @@ describe("Cover linking search", () => {
     const gallery = screen.getByRole("heading", { name: "Cover image gallery" });
     expect(title.compareDocumentPosition(review)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(review.compareDocumentPosition(gallery)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("does not call a decision the server never answered a plain failure", async () => {
+    links.mockResolvedValue({ links: [{ id: 2, coverId: 7, markingId: 42, reviewStatus: "pending" }], error: null });
+    (postCoverMarkingReview as jest.Mock).mockResolvedValue({ ok: false, message: "The server did not answer.", uncertain: true });
+    openPage();
+    await screen.findByRole("heading", { name: "Review this cover" });
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    // It may have been saved (Trello T139): told to check, not to try again.
+    await waitFor(() => expect(mockToast).toHaveBeenCalledWith({ ...COVER_DECISION_UNCERTAIN_NOTICE, variant: "destructive" }));
+    expect(COVER_DECISION_UNCERTAIN_NOTICE.description).toMatch(/may or may not have been saved/);
+    expect(JSON.stringify(mockToast.mock.calls)).not.toMatch(/try again|Could not update cover/i);
   });
 
   it("blocks linking when association loading fails", async () => {

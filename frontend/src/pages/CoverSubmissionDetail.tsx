@@ -497,7 +497,7 @@ export default function CoverSubmissionDetail({ initialSubmission = null }: Cove
       );
     } catch (err) {
       // Said in the dialog that asked, which stays open (Trello T136).
-      setDeleteError(`Could not delete submission. ${err instanceof Error ? err.message : "Please try again."}`);
+      setDeleteError(`Could not delete submission. ${err instanceof Error ? err.message : "Try again."}`);
       setDeleting(false);
     }
   };

@@ -397,7 +397,7 @@ const SubmissionDetail = () => {
       navigate(returnTo ?? dashboardHref());
     } catch (err) {
       // Said in the dialog that asked, which stays open (Trello T136).
-      setDeleteError(`Could not delete. ${err instanceof Error ? err.message : "Please try again."}`);
+      setDeleteError(`Could not delete. ${err instanceof Error ? err.message : "Try again."}`);
     } finally {
       setDeleting(false);
     }

@@ -4,6 +4,7 @@
 // "try again": the server may have saved it.
 import { AxiosError, type AxiosAdapter, type InternalAxiosRequestConfig } from "axios";
 import apiClient, { READ_TIMEOUT_MS, WRITE_TIMEOUT_MS } from "./api";
+import { REQUEST_MESSAGES } from "./requestMessage";
 import { isUncertainWrite, UNCERTAIN_WRITE_MESSAGE } from "./uncertainWrite";
 
 // Answers at once and hands back the config the request went out with.
@@ -52,7 +53,8 @@ it("treats a 502 or 504 answer to a write the same way, and a 500 or 400 as a pl
 it("leaves a read that timed out, and a write that failed another way, as they were", async () => {
   const read = await apiClient.get("/markings/", { adapter: timesOut }).catch((e: unknown) => e);
   expect(isUncertainWrite(read)).toBe(false);
-  expect((read as Error).message).toBe(`timeout of ${READ_TIMEOUT_MS}ms exceeded`);
+  // Worded plainly, not in the library's words (Trello T139); a read is safe to ask for again.
+  expect((read as Error).message).toBe(REQUEST_MESSAGES.tookTooLong);
 
   const aborted: AxiosAdapter = async (config) => {
     throw new AxiosError("Request aborted", AxiosError.ECONNABORTED, config as InternalAxiosRequestConfig);

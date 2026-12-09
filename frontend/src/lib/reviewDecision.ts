@@ -32,6 +32,6 @@ export function decisionFailureMessage(err: unknown): string {
       "Check the review queue before deciding again."
     );
   }
-  const reason = err instanceof Error && err.message ? ` ${err.message}` : " Please try again.";
+  const reason = err instanceof Error && err.message ? ` ${err.message}` : " Try again.";
   return `The decision was not saved.${reason}`;
 }

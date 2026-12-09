@@ -17,6 +17,7 @@ import { useAuthState } from "@/hooks/useAuth";
 import { signOut, syncCurrentUser } from "@/lib/auth";
 import { signIn } from "@/services/account";
 import { getRedirectPath } from "@/lib/authRedirect";
+import { requestMessage } from "@/lib/requestMessage";
 import { useSiteInfo } from "@/hooks/useSiteInfo";
 import { resolveSiteBrand } from "@/services/site";
 
@@ -85,11 +86,11 @@ const Auth = () => {
       });
       navigate(redirectPath, { replace: true });
     } catch (err) {
-      setLoginError(err instanceof Error ? err.message : "Network error");
+      setLoginError(err instanceof Error ? err.message : requestMessage());
       setAccountConflict((err as { status?: number }).status === 409);
       toast({
         title: "Sign in failed",
-        description: err instanceof Error ? err.message : "Network error",
+        description: err instanceof Error ? err.message : requestMessage(),
         variant: "destructive",
       });
     } finally {
@@ -132,7 +133,7 @@ const Auth = () => {
                   setAccountConflict(false);
                   setLoginError(null);
                 } catch (error) {
-                  setLoginError(error instanceof Error ? error.message : "Sign out failed. Please retry.");
+                  setLoginError(error instanceof Error ? error.message : "Could not sign out. Try again.");
                 } finally {
                   setLoginBusy(false);
                 }

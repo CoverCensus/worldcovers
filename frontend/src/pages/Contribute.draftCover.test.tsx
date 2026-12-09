@@ -8,6 +8,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import Contribute from "./Contribute";
 import { createSubmission } from "@/services/submissions";
 import { getMarkingByIdRaw } from "@/services/markings";
+import { REQUEST_MESSAGES } from "@/lib/requestMessage";
 
 // Unmocked, this hook asks the real API which site it is on, and the open request keeps Jest alive.
 jest.mock("@/hooks/useSiteInfo", () => ({ useSiteInfo: () => null }));
@@ -134,7 +135,7 @@ it("turns the upload into a Cover draft for the Marking and drops it from the ed
 });
 
 it("keeps the upload on the edit when the draft cannot be saved", async () => {
-  (createSubmission as jest.Mock).mockRejectedValue(new Error("Request failed with status code 500"));
+  (createSubmission as jest.Mock).mockRejectedValue(new Error(REQUEST_MESSAGES.serverProblem));
   open("/edit/7", "/edit/:id");
   await screen.findByRole("button", { name: /save as draft/i });
   await uploadWholeCover();
@@ -144,6 +145,8 @@ it("keeps the upload on the edit when the draft cannot be saved", async () => {
   // Beside the pictures, and it stays until dismissed (Trello T136); a toast was the only place before.
   const problem = await screen.findByTestId("draft-cover-problem");
   expect(problem.textContent).toContain("Could not save the Cover draft");
+  // The reason is the shared client's plain sentence (Trello T139).
+  expect(problem.textContent).toContain(REQUEST_MESSAGES.serverProblem);
   expect(screen.getByAltText(/ image 1$/)).toBeTruthy();
   expect(screen.getByText(/may show a whole Cover/)).toBeTruthy();
   expect(screen.queryByRole("link", { name: /Finish the Cover draft/ })).toBeNull();

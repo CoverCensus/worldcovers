@@ -1,4 +1,5 @@
 import axios, { AxiosError, AxiosHeaders } from 'axios';
+import { referenceSentence, requestMessage } from "@/lib/requestMessage";
 import { UNCERTAIN_WRITE_CODE, UNCERTAIN_WRITE_MESSAGE } from "@/lib/uncertainWrite";
 
 // API base URL from environment variable (prefer VITE_API_URL so login and data share one base).
@@ -77,13 +78,19 @@ apiClient.interceptors.request.use((config) => {
   return config;
 });
 
+/** A body that opens with a tag is an error page (Django's or the proxy's), not a sentence. */
+const MARKUP_START = /^<[!?a-z]/i;
+
+/**
+ * The sentence the server wrote for a failed request, or null when it wrote
+ * none (an empty body, an error page). Server sentences are shown as they
+ * are; their wording is the backend's.
+ */
 function extractErrorMessage(data: unknown): string | null {
   if (!data) return null;
   if (typeof data === 'string') {
     const trimmed = data.trim();
-    if (/^<!doctype html/i.test(trimmed) || /^<html[\s>]/i.test(trimmed)) {
-      return 'The server returned an unexpected error page. Please try again.';
-    }
+    if (MARKUP_START.test(trimmed)) return null;
     return trimmed.length > 500 ? `${trimmed.slice(0, 500)}...` : trimmed;
   }
   if (Array.isArray(data)) {
@@ -143,16 +150,20 @@ function extractFieldErrors(data: unknown): Record<string, string> | undefined {
   return Object.keys(fields).length > 0 ? fields : undefined;
 }
 
+/**
+ * The Error every failed request is rejected with. Its message is the
+ * server's own sentence when the answer has one, and otherwise a plain
+ * sentence chosen from the status and axios's `code` (lib/requestMessage.ts),
+ * never axios's own message text (Trello T139).
+ */
 export function accountError(
   data: unknown,
   status?: number,
   requestId?: string,
+  code?: string,
 ): Error & { status?: number; fieldErrors?: Record<string, string> } {
-  const message = extractErrorMessage(data) || (status === 429
-    ? "Too many attempts. Please wait before trying again."
-    : `The request could not be completed${status ? ` (HTTP ${status})` : ""}. Please try again.`);
-  const reference = requestId && /^[a-f0-9]{32}$/.test(requestId) ? ` Reference: ${requestId}.` : "";
-  return Object.assign(new Error(message + reference), { status, fieldErrors: extractFieldErrors(data) });
+  const message = extractErrorMessage(data) || requestMessage({ code, status });
+  return Object.assign(new Error(message + referenceSentence(requestId)), { status, fieldErrors: extractFieldErrors(data) });
 }
 
 // Response interceptor for error handling
@@ -174,7 +185,7 @@ apiClient.interceptors.response.use(
         Object.assign(new Error(UNCERTAIN_WRITE_MESSAGE), { code: UNCERTAIN_WRITE_CODE, status }),
       );
     }
-    const normalizedError = accountError(error.response?.data || error.message, status, error.response?.headers["x-request-id"]);
+    const normalizedError = accountError(error.response?.data, status, error.response?.headers["x-request-id"], error.code);
     // Callers across services/ and pages/ read `err.response?.data?.detail` and
     // `err.response?.status`, as on a raw axios error. This rejection is a plain
     // Error, so those reads never matched and each fell back to a guessed

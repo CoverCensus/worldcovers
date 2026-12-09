@@ -424,7 +424,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
         setArchiveReason("");
         setSubmissionsRefetchKey((k) => k + 1);
       } else {
-        setArchiveError(`Could not archive. ${"message" in res ? res.message : "Please try again."}`);
+        setArchiveError(`Could not archive. ${"message" in res ? res.message : "Try again."}`);
       }
     } finally {
       setArchiving(false);
