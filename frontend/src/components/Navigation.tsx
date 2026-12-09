@@ -183,6 +183,16 @@ export const Navigation = () => {
             >
               Catalog
             </NavLink>
+            {/* T140: the contribute form is one click away on every page once signed in. */}
+            {user && (
+              <NavLink
+                to="/contribute"
+                className="px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground transition-colors"
+                activeClassName="text-nav-active font-semibold"
+              >
+                Contribute
+              </NavLink>
+            )}
             <NavLink
               to="/about"
               className="px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground transition-colors"
@@ -286,6 +296,16 @@ export const Navigation = () => {
             >
               Catalog
             </NavLink>
+            {user && (
+              <NavLink
+                to="/contribute"
+                className="block px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted rounded-md"
+                activeClassName="text-primary bg-secondary font-semibold"
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                Contribute
+              </NavLink>
+            )}
             <NavLink
               to="/about"
               className="block px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted rounded-md"
