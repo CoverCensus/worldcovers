@@ -71,6 +71,30 @@ describe("compareMarkingEdit", () => {
     expect(refused.find((r) => r.key === "county")?.note).toMatch(/is not in/);
   });
 
+  it("T145: a picture-only edit, which restates five stored values and names no other field, changes no row", () => {
+    // What "Add a picture" stores: the restated values, the bookkeeping the
+    // server adds, and the picture. The listing has a rate and a date format
+    // on a Townmark, no impression, and a citation detail the form would reword.
+    const listing = {
+      ...marking, catalog_code: "ASCC1-VA-M0001", impression: "", rate_val: "5.00", date_fmt: "MD",
+      reference_work_details: [{ reference_work_id: 11, page_number: "Fig. 3", url: "" }],
+    };
+    const pictureOnly = {
+      edit_marking_id: "7", state: "Virginia", town: "Richmond", type: "TOWNMARK",
+      inscription_txt: "RICHMOND VA", is_manuscript: "false",
+      submission_kind: "marking", marking_image_tags: '["photograph"]',
+      marking_image_metas: [{ storage_filename: "va/new.png" }], image_metas: [{ storage_filename: "va/new.png" }],
+    };
+    const rows = compareMarkingEdit(
+      readSubmittedData(listing).data, readSubmittedData(pictureOnly).data, lookups, [], 1,
+    );
+    expect(changedKeys(rows)).toEqual([]);
+    // The rate the edit never mentions is shown as kept, not as cleared.
+    const rate = rows.find((r) => r.key === "rate");
+    expect(rate?.current).not.toBe("");
+    expect(rate?.proposed).toBe(rate?.current);
+  });
+
   it("clears shape for a manuscript and notes that dates are added", () => {
     const rows = compare({
       edit_marking_id: 7, is_manuscript: "true",

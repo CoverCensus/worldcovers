@@ -145,6 +145,15 @@ import { scrollBehavior } from "@/lib/motion";
 import { SubmissionSent } from "@/pages/SubmissionSent";
 import { SENT_STATE_KEY, readSentSummary, type SubmissionSentSummary } from "@/lib/submissionSent";
 import { useSimilarMarkings } from "@/hooks/useSimilarMarkings";
+import { useOwnWaitingChange } from "@/hooks/useOwnWaitingChange";
+import {
+  ADD_PICTURE_COPY,
+  ADD_PICTURE_OPENED_DRAFT_KEY,
+  addPictureFallbackSentence,
+  isAddPictureRequest,
+  readRestatedListingValues,
+  type AddPictureFallback,
+} from "@/lib/addPicture";
 import { SimilarEntriesPanel } from "@/components/SimilarEntriesPanel";
 import { describeSimilarMarking } from "@/lib/similarEntries";
 import {
@@ -463,6 +472,20 @@ const Contribute = () => {
         : "new";
   const isEditSubmission = mode === "edit-submission";
   const isEditMarking = mode === "edit-marking";
+  // Trello T145: /edit/:id?add=picture asks for the picture-only form, which
+  // is this same form showing the picture, a note and the send buttons.
+  const addPictureRequested = isEditMarking && isAddPictureRequest(searchParams);
+  // Why the whole form is shown instead. Once set it stays: the whole form
+  // never turns back into the short one under the person's hands.
+  const [addPictureFallback, setAddPictureFallback] = useState<AddPictureFallback | null>(null);
+  // True from the request until the whole form takes over.
+  const addPictureQuiet = addPictureRequested && addPictureFallback === null;
+  // The listing as the API returned it. The short form's request restates a
+  // few of its values exactly as stored and leaves every other field out, so
+  // approval (which merges) changes nothing but the pictures.
+  const [addPictureListing, setAddPictureListing] = useState<Record<string, unknown> | null>(null);
+  const ownWaitingChange = useOwnWaitingChange(addPictureRequested ? editMarkingId : null);
+  const addPictureNoticeRef = useRef<HTMLDivElement>(null);
   const [editLoadDone, setEditLoadDone] = useState(!editSubmissionId);
   const [editLoadError, setEditLoadError] = useState<string | null>(null);
   // Status of the submission we are editing (draft / needs_revision /
@@ -1389,6 +1412,7 @@ const Contribute = () => {
           return;
         }
         setDateRecord(mapApiMarkingToRecord(data));
+        setAddPictureListing(data);
 
         const existingRows = Array.isArray(data.images)
           ? (data.images as unknown[])
@@ -1456,7 +1480,12 @@ const Contribute = () => {
           return Number(epi) === Number(editMarkingId);
         });
         if (match && match.id != null) {
-          navigate(`/contribute?edit=${match.id}`, { replace: true });
+          navigate(
+            `/contribute?edit=${match.id}`,
+            addPictureRequested
+              ? { replace: true, state: { [ADD_PICTURE_OPENED_DRAFT_KEY]: true } }
+              : { replace: true },
+          );
           return;
         }
         loadMarking();
@@ -1467,7 +1496,7 @@ const Contribute = () => {
     return () => {
       cancelled = true;
     };
-  }, [isEditMarking, editMarkingId, prefillMarkingFields, navigate]);
+  }, [isEditMarking, editMarkingId, prefillMarkingFields, navigate, addPictureRequested]);
 
   // Create Similar (Trello T44): /contribute?copy=<markingId> starts a NEW
   // submission from an existing Marking's fields and citations. Only the
@@ -1558,8 +1587,10 @@ const Contribute = () => {
     ready: prefillDone,
     description: isPendingEditSubmission
       ? "What you have entered on this form has not been saved and will be lost."
-      : "What you have entered on this form has not been saved and will be lost. " +
-        "To keep it, stay on this page and choose Save as Draft.",
+      : addPictureQuiet
+        ? ADD_PICTURE_COPY.leaveWarning
+        : "What you have entered on this form has not been saved and will be lost. " +
+          "To keep it, stay on this page and choose Save as Draft.",
   });
 
   // Card C8: the contributor's "Add more detail" section. It starts closed on a
@@ -2022,7 +2053,8 @@ const Contribute = () => {
       if (message) list.push({ targetId, message });
     }
     if (oversizedPictureProblem) list.push({ targetId: MARKING_IMAGES_TARGET, message: oversizedPictureProblem });
-    if (citationsProblem) list.push({ targetId: REFERENCE_WORKS_TARGET, message: citationsProblem });
+    // The short form (T145) sends no citation, so their state is not its problem.
+    if (citationsProblem && !addPictureQuiet) list.push({ targetId: REFERENCE_WORKS_TARGET, message: citationsProblem });
     if (pendingCoverErrors.type) list.push({ targetId: "pending-cover-type", message: pendingCoverErrors.type });
     if (pendingCoverErrors.date) list.push({ targetId: "pending-cover-date-month", message: pendingCoverErrors.date });
     if (pendingCoverErrors.images) {
@@ -2038,7 +2070,7 @@ const Contribute = () => {
     return [...list, ...formProblems.extra];
   }, [
     fieldErrors, pendingCoverErrors, referenceDetailErrorsById, selectedReferenceWorks, formProblems.extra,
-    citationsProblem, oversizedPictureProblem,
+    citationsProblem, oversizedPictureProblem, addPictureQuiet,
   ]);
 
   // A Cover-section problem leaves the list, and the section, when it is fixed:
@@ -2084,21 +2116,9 @@ const Contribute = () => {
     }
   }, [formProblems.shown, formProblems.focusKey, summaryProblems]);
 
-  const sendEntry = async (saveAsDraft: boolean, approve: boolean) => {
-    formProblems.clear();
-    if (citationsProblem) {
-      // Listed from `citationsProblem` itself, so the line leaves once the works load.
-      formProblems.show();
-      return;
-    }
-
-    if (!user) {
-      formProblems.show({
-        notice: { title: "Sign in required", description: "Please sign in to submit entries." },
-      });
-      return;
-    }
-
+  // The form's values as a send reads them: trimmed, and with the ids that go
+  // with the chosen names. One place, so the checks and the request agree.
+  const entryValues = () => {
     const stateVal = state.trim();
     const townVal = town.trim();
     // T70: the display name travels with the id so review can print it without a lookup.
@@ -2117,7 +2137,17 @@ const Contribute = () => {
     )?.id;
     const isCircular = isCircularType(shapeVal);
     const rateValueToSend = rateValue.trim();
+    return {
+      stateVal, townVal, countyName, isManuscriptSelected, shapeVal, typeVal,
+      shapeIdVal, colorVal, colorIdVal, isCircular, rateValueToSend,
+    };
+  };
 
+  // Everything in the form's own values that stops a send. It changes nothing
+  // on the page, so the picture-only form (T145) can ask the same question
+  // before it shows itself: a field it hides must not be what blocks a send.
+  const entryProblems = (saveAsDraft: boolean, values = entryValues()) => {
+    const { stateVal, townVal, isManuscriptSelected, shapeVal, typeVal, isCircular, rateValueToSend } = values;
     const errors: typeof fieldErrors = {};
     if (!saveAsDraft) {
       if (!typeVal) {
@@ -2237,7 +2267,6 @@ const Contribute = () => {
         referenceDetailErrors[work.id] = rowErrors;
       }
     }
-    setReferenceDetailErrorsById(referenceDetailErrors);
 
     // Trello T37: the Cover submitted with this marking follows the Cover
     // form's three rules at final submit; a draft may be incomplete.
@@ -2259,6 +2288,105 @@ const Contribute = () => {
         nextPendingCoverErrors.images = "Add at least one cover image or confirm no image is available";
       }
     }
+    return { errors, referenceDetailErrors, pendingCoverErrors: nextPendingCoverErrors };
+  };
+
+  // Trello T145: may the picture-only form be shown? It waits for the Marking,
+  // for the option lists whose arrival makes the form fill itself in again, and
+  // for the check on the person's waiting submissions. Any "no" shows the whole form.
+  const addPictureLoading =
+    addPictureQuiet &&
+    !recordError &&
+    (loadingRecord ||
+      loadingShapes ||
+      (catalogOptionsLoading && dateFormatOptions.length === 0) ||
+      ownWaitingChange.state === "loading");
+  const addPictureRestated = readRestatedListingValues(addPictureListing, regionLabel);
+  const addPictureDecision = ((): AddPictureFallback | null => {
+    if (!addPictureQuiet || addPictureLoading || recordError) return null;
+    if (currentMarkingImages.length > 0) return { reason: "has-picture" };
+    if (ownWaitingChange.state === "found") return { reason: "waiting-change" };
+    if (ownWaitingChange.state !== "clear") return { reason: "check-failed" };
+    const missing = [
+      ...addPictureRestated.missing,
+      // Approval gives a Marking the code its submission carries, or a new one
+      // when it carries none (catalog_codes.final_code_for_submission). An
+      // editor's send restates the listing's code; with none to restate,
+      // approving would assign one, which is more than a picture.
+      ...(canEditCatalogCode && addPictureRestated.values?.code === "" ? ["a Catalog Marking code"] : []),
+    ];
+    if (missing.length > 0) return { reason: "needs-field", detail: `${missing.join("; ")}.` };
+    // A send failed on something this short form does not show (the server
+    // said so): the whole form has the field the message points at.
+    if (formProblems.shown && summaryProblems.some((problem) => problem.targetId !== MARKING_IMAGES_TARGET)) {
+      return { reason: "send-problem" };
+    }
+    return null;
+  })();
+  const addPictureDecisionReason = addPictureDecision?.reason ?? null;
+  const addPictureDecisionDetail = addPictureDecision?.detail;
+  useEffect(() => {
+    if (addPictureDecisionReason) {
+      setAddPictureFallback({ reason: addPictureDecisionReason, detail: addPictureDecisionDetail });
+    }
+  }, [addPictureDecisionReason, addPictureDecisionDetail]);
+  // The reason in effect on this render, before the effect above has kept it.
+  const addPictureWholeForm = addPictureRequested ? addPictureFallback ?? addPictureDecision : null;
+  // The picture-only form is on screen.
+  const addPictureMode = addPictureQuiet && !addPictureLoading && !recordError && addPictureDecision === null;
+  const showWholeFormInstead = () => {
+    setAddPictureFallback({ reason: "chosen" });
+    // "Choose at least one picture" is the short form's rule; an edit on the whole form may add none.
+    setFieldErrors((prev) => (prev.images ? { ...prev, images: undefined } : prev));
+  };
+  // What names the listing on the short form, read from the prefilled fields.
+  const addPictureRegion =
+    stateOptions.find((opt) => opt.value === state.trim() || opt.abbrev === state.trim())?.label ?? state.trim();
+  const addPicturePlace = [town.trim(), addPictureRegion].filter(Boolean).join(", ");
+  const addPictureTypeLabel =
+    MARKING_TYPE_OPTIONS.find((opt) => opt.value === normalizedMarkingType)?.label ?? "Marking";
+  const openedDraftForAddPicture =
+    (location.state as Record<string, unknown> | null)?.[ADD_PICTURE_OPENED_DRAFT_KEY] === true;
+  // The button that was pressed is gone; the sentence that replaces it takes focus.
+  const addPictureChoseWholeForm = addPictureFallback?.reason === "chosen";
+  useEffect(() => {
+    if (addPictureChoseWholeForm) addPictureNoticeRef.current?.focus();
+  }, [addPictureChoseWholeForm]);
+
+  const sendEntry = async (saveAsDraft: boolean, approve: boolean) => {
+    formProblems.clear();
+    // The short form's request (T145): what the listing holds, restated, and the picture.
+    const pictureOnly = addPictureMode && !saveAsDraft ? addPictureRestated.values : null;
+    // The short form sends no citation, so the state of the list is not its concern.
+    if (citationsProblem && !pictureOnly) {
+      // Listed from `citationsProblem` itself, so the line leaves once the works load.
+      formProblems.show();
+      return;
+    }
+
+    if (!user) {
+      formProblems.show({
+        notice: { title: "Sign in required", description: "Please sign in to submit entries." },
+      });
+      return;
+    }
+
+    const values = entryValues();
+    const {
+      stateVal, townVal, countyName, isManuscriptSelected, shapeVal, typeVal,
+      shapeIdVal, colorVal, colorIdVal, rateValueToSend,
+    } = values;
+    const {
+      errors, referenceDetailErrors, pendingCoverErrors: nextPendingCoverErrors,
+    }: ReturnType<typeof entryProblems> = pictureOnly
+      // None of the whole form's fields is sent, so none of its rules applies; a picture is the one thing needed.
+      ? {
+          errors: gallery.length === 0 ? { images: ADD_PICTURE_COPY.pictureRequired } : {},
+          referenceDetailErrors: {},
+          pendingCoverErrors: {},
+        }
+      : entryProblems(saveAsDraft, values);
+    setReferenceDetailErrorsById(referenceDetailErrors);
     setPendingCoverErrors(nextPendingCoverErrors);
     // Every problem is listed at once, at the top of the form, each one a link
     // to its field (Trello T136). Before, the form stopped at the first group
@@ -2340,7 +2468,7 @@ const Contribute = () => {
       })();
       const inscriptionToSend = inscriptionText.trim();
       let catalogCodeToSend = catalogCode.trim();
-      if (canEditCatalogCode && !catalogCodeToSend) {
+      if (canEditCatalogCode && !catalogCodeToSend && !pictureOnly) {
         catalogCodeToSend = await fetchCatalogCodeSuggestion(true);
         if (!catalogCodeToSend) {
           return;
@@ -2373,7 +2501,46 @@ const Contribute = () => {
       // as form data, but there is nothing to wait for.
       const carriesPictures = allImageFiles.length > 0 || (sendPendingCover && pendingCoverFiles.length > 0);
       const dropPendingCover = showPendingCoverSection && !pendingCoverOn && isEditSubmission;
-      if (allImageFiles.length > 0 || isEditMarking || sendPendingCover) {
+      // The new pictures, with their tags, captions and order, and the note
+      // for the editor: the same keys from the short form and the whole one.
+      const appendPicturesAndComment = (form: SubmissionFormData) => {
+        for (const file of allImageFiles) {
+          form.append("marking_image", file, file.name);
+        }
+        form.append("marking_image_tags", JSON.stringify(orderedNewTags));
+        if (orderedNewDescriptions.some(Boolean)) {
+          form.append("marking_image_descriptions", JSON.stringify(orderedNewDescriptions));
+        }
+        if (imageOrder.length > 0) {
+          form.append("image_order", JSON.stringify(imageOrder));
+        }
+        const trimmedComment = contributorComment.trim();
+        if (trimmedComment) {
+          form.append("contributor_comment", trimmedComment);
+          form.append("comment_for_editor", trimmedComment);
+        }
+      };
+      if (pictureOnly && editMarkingId != null) {
+        // Trello T145. Approval merges an edit into the Marking: a key the
+        // edit never mentions keeps its stored value, and "" clears it
+        // (submission_apply._apply_marking_edit). So this names only what the
+        // server makes every edit restate, as the listing holds it, and adds
+        // the pictures; shape, colour, sizes, rate, date format, impression,
+        // description, county, citations and dates are left out and so kept.
+        const form = new SubmissionFormData();
+        form.append("edit_marking_id", String(editMarkingId));
+        form.append("state", pictureOnly.state);
+        form.append("town", pictureOnly.town);
+        form.append("type", pictureOnly.type);
+        form.append("inscription_txt", pictureOnly.inscription_txt);
+        form.append("is_manuscript", String(pictureOnly.is_manuscript));
+        // An editor's send restates the code too: with none in the edit,
+        // approval gives the Marking a new one (final_code_for_submission).
+        // The server drops this key from anyone who is not a reviewer.
+        if (canEditCatalogCode) form.append("catalog_code", pictureOnly.code);
+        appendPicturesAndComment(form);
+        body = form;
+      } else if (allImageFiles.length > 0 || isEditMarking || sendPendingCover) {
         const form = new SubmissionFormData();
         if (isStateEditor && !isMarkingEditAction) {
           form.append("marking_dates_seen", JSON.stringify(datesToSend));
@@ -2439,21 +2606,7 @@ const Contribute = () => {
         if (isStateEditor && lrdToSend) {
           appendMarkingBoundaryDate(form, "marking_lrd", lrdToSend);
         }
-        for (const file of allImageFiles) {
-          form.append("marking_image", file, file.name);
-        }
-        form.append("marking_image_tags", JSON.stringify(orderedNewTags));
-        if (orderedNewDescriptions.some(Boolean)) {
-          form.append("marking_image_descriptions", JSON.stringify(orderedNewDescriptions));
-        }
-        if (imageOrder.length > 0) {
-          form.append("image_order", JSON.stringify(imageOrder));
-        }
-        const trimmedComment = contributorComment.trim();
-        if (trimmedComment) {
-          form.append("contributor_comment", trimmedComment);
-          form.append("comment_for_editor", trimmedComment);
-        }
+        appendPicturesAndComment(form);
         if ((isEditMarking || isEditSubmission) && removedExistingImageKeys.length > 0) {
           form.append("removed_existing_image_keys", JSON.stringify(removedExistingImageKeys));
         }
@@ -4173,9 +4326,11 @@ const Contribute = () => {
   const pictureField = (
     <>
       {renderImageUploader(
-        isMarkingEditAction ? "Add Marking Images" : "Marking Images",
+        addPictureMode
+          ? ADD_PICTURE_COPY.pictureLabel
+          : isMarkingEditAction ? "Add Marking Images" : "Marking Images",
         `PNG or JPG up to ${MAX_IMAGE_SIZE_MB}MB each`,
-        !isMarkingEditAction,
+        !isMarkingEditAction || addPictureMode,
       )}
     </>
   );
@@ -4292,12 +4447,16 @@ const Contribute = () => {
 
           <div className="mb-8">
             <h1 className="font-heading text-3xl md:text-4xl font-bold text-foreground mb-2">
-              {copy.h1}
+              {addPictureMode
+                ? ADD_PICTURE_COPY.heading(addPicturePlace)
+                : addPictureLoading ? ADD_PICTURE_COPY.action : copy.h1}
             </h1>
-            <p className="text-muted-foreground">{copy.intro}</p>
+            <p className="text-muted-foreground">
+              {addPictureMode || addPictureLoading ? ADD_PICTURE_COPY.intro : copy.intro}
+            </p>
           </div>
 
-          {((isEditSubmission && !editLoadDone) || (isEditMarking && loadingRecord)) && (
+          {((isEditSubmission && !editLoadDone) || (isEditMarking && (loadingRecord || addPictureLoading))) && (
             <div className="flex items-center justify-center py-12 gap-2 text-muted-foreground">
               <Loader2 className="h-6 w-6 animate-spin" />
               <span>Loading record...</span>
@@ -4318,7 +4477,7 @@ const Contribute = () => {
 
           {(mode === "new" ||
             (isEditSubmission && editLoadDone && !editLoadError) ||
-            (isEditMarking && !loadingRecord && !recordError)) && (
+            (isEditMarking && !loadingRecord && !recordError && !addPictureLoading)) && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
             {/* grid-cols-1 and min-w-0: a grid column otherwise grows to its widest
                 unbreakable child, which pushed the form past a 320 px screen
@@ -4327,7 +4486,9 @@ const Contribute = () => {
               <Card className="shadow-archival-lg">
                 <CardHeader className="p-4 sm:p-6">
                   {/* h2, not CardTitle (an h3): the level under the page's h1. */}
-                  <h2 className="font-heading text-xl font-semibold leading-snug">{copy.card}</h2>
+                  <h2 className="font-heading text-xl font-semibold leading-snug">
+                    {addPictureMode ? ADD_PICTURE_COPY.listingHeading : copy.card}
+                  </h2>
                 </CardHeader>
                 <CardContent className="space-y-6 p-4 pt-0 sm:p-6 sm:pt-0">
                   {copySourceId != null && (
@@ -4390,6 +4551,64 @@ const Contribute = () => {
                     </div>
                   )}
 
+                  {addPictureWholeForm && (
+                    // Trello T145: why the whole form is here when the short one was
+                    // asked for. Information, not an error; it takes focus only when
+                    // the person chose the whole form, because their button is gone.
+                    <div
+                      ref={addPictureNoticeRef}
+                      tabIndex={-1}
+                      data-testid="add-picture-notice"
+                      className="rounded-lg border border-border bg-muted/40 p-4 text-sm text-foreground"
+                    >
+                      <p>{addPictureFallbackSentence(addPictureWholeForm)}</p>
+                      {addPictureWholeForm.reason === "waiting-change" && ownWaitingChange.state === "found" && (
+                        <Link
+                          className="mt-2 inline-block underline"
+                          to={`/contribute?edit=${ownWaitingChange.submissionId}`}
+                        >
+                          {ADD_PICTURE_COPY.openWaitingChange}
+                        </Link>
+                      )}
+                    </div>
+                  )}
+                  {isEditSubmission && openedDraftForAddPicture && (
+                    <div
+                      data-testid="add-picture-notice"
+                      className="rounded-lg border border-border bg-muted/40 p-4 text-sm text-foreground"
+                    >
+                      <p>{ADD_PICTURE_COPY.openedDraft}</p>
+                    </div>
+                  )}
+                  {addPictureMode && (
+                    <div className="space-y-2" data-testid="add-picture-listing">
+                      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-base">
+                        <dt className="text-muted-foreground">Place</dt>
+                        <dd className="min-w-0 break-words font-medium text-foreground">{addPicturePlace}</dd>
+                        <dt className="text-muted-foreground">Type</dt>
+                        <dd className="min-w-0 break-words font-medium text-foreground">
+                          {addPictureTypeLabel}{isManuscript ? ", manuscript" : ""}
+                        </dd>
+                        <dt className="text-muted-foreground">{inscriptionLabel}</dt>
+                        <dd className="min-w-0 whitespace-pre-line break-words font-medium text-foreground">
+                          {inscriptionText.trim()}
+                        </dd>
+                      </dl>
+                      <p className="text-sm text-muted-foreground">
+                        {ADD_PICTURE_COPY.wholeFormQuestion}{" "}
+                        <Button
+                          type="button"
+                          variant="link"
+                          className="h-auto min-h-11 p-0 text-sm"
+                          disabled={submitting}
+                          onClick={showWholeFormInstead}
+                        >
+                          {ADD_PICTURE_COPY.wholeFormAction}
+                        </Button>
+                      </p>
+                    </div>
+                  )}
+
                     <form
                       onSubmit={(e) => {
                         handleSubmit(e, false);
@@ -4407,7 +4626,14 @@ const Contribute = () => {
                       onDismiss={formProblems.clear}
                     />
                     {reviewBanner}
-                    {isStateEditor ? (
+                    {addPictureMode ? (
+                      // Trello T145: the picture, then a note. No other field is shown, and
+                      // none is sent: see the short form's request in sendEntry.
+                      <>
+                        {pictureField}
+                        {commentField}
+                      </>
+                    ) : isStateEditor ? (
                       // Editors see the full form in its long-standing order.
                       <>
                         <p id="required-fields-note" className="text-sm text-muted-foreground">
@@ -4497,7 +4723,7 @@ const Contribute = () => {
 
                     <UploadProgress percent={uploadPercent} />
                     <div className="flex flex-col sm:flex-row gap-3">
-                      {!isPendingEditSubmission && (
+                      {!isPendingEditSubmission && !addPictureMode && (
                         <Button
                           type="button"
                           variant="outline"
@@ -4512,20 +4738,16 @@ const Contribute = () => {
                       )}
                       <Button
                         type="submit"
-                        className={
-                          showSubmitAndApprove
-                            ? "w-full sm:flex-1"
-                            : isMarkingEditAction
-                              ? "w-full sm:flex-1"
-                              : "w-full sm:flex-1 bg-primary text-primary-foreground hover:bg-primary/90"
-                        }
+                        className="w-full sm:flex-1"
                         {...workingButtonProps(busyWith === "submit", submitting || noAssignedStates)}
                       >
                         {busyWith === "submit"
                           ? SEND_BUSY_LABEL.submit
                           : showSubmitAndApprove
                             ? SUBMISSION_LABELS.action.submitForReview
-                            : copy.button}
+                            : addPictureMode
+                              ? ADD_PICTURE_COPY.submit
+                              : copy.button}
                       </Button>
                       {showSubmitAndApprove && (
                         <Button
@@ -4578,7 +4800,7 @@ const Contribute = () => {
                     </span>
                   </form>
 
-                  {isStateEditor && (
+                  {isStateEditor && !addPictureMode && (
                     <p className="text-sm text-muted-foreground">
                       Required: Marking Type, Manuscript, State, Town/City, Inscription Text, Shape (when not Manuscript), and at least one image.
                     </p>
