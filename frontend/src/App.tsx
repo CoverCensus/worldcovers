@@ -1,6 +1,7 @@
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createQueryClient } from "@/lib/queryClient";
 import { AccountCacheGuard } from "@/components/AccountCacheGuard";
 import {
   createBrowserRouter,
@@ -41,7 +42,7 @@ const Dashboard = lazy(() => import("./pages/Dashboard"));
 const PostOfficeDetail = lazy(() => import("./pages/PostOfficeDetail"));
 const ReferenceWorks = lazy(() => import("./pages/ReferenceWorks"));
 
-const queryClient = new QueryClient();
+const queryClient = createQueryClient();
 // Redirects the pre-rename Submission URL to the current one.
 // Example: /contribution/42?tab=review -> /submission/42?tab=review
 // Decision: keep this route until no stored link (email, Trello card,
