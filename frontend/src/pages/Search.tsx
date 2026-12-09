@@ -1345,7 +1345,7 @@ const Search = () => {
                         state: { from: catalogHref(searchParams.toString()) },
                       })
                     }
-                    className="shrink-0 bg-green-800 hover:bg-green-900 text-white"
+                    className="shrink-0"
                   >
                     <Plus className="mr-2 h-4 w-4" />
                     Submit New Marking
@@ -1418,7 +1418,7 @@ const Search = () => {
                             </div>
                             <div className="flex-1 min-w-0">
                               <div className="flex items-start justify-between gap-3 mb-2">
-                                <h3 className="font-heading text-xl font-semibold text-foreground min-w-0 break-words">
+                                <h3 className="text-xl font-semibold text-foreground min-w-0 break-words">
                                   <ResultTitleLink
                                     recordId={record.id}
                                     onOpen={() => rememberCatalogRow(catalogSearchString, record.id)}
@@ -1487,7 +1487,7 @@ const Search = () => {
                         )}
                         <CardContent className="p-4">
                           <div className="flex items-start justify-between gap-2 mb-2">
-                            <h3 className="font-heading text-lg font-semibold text-foreground min-w-0 break-words">
+                            <h3 className="text-lg font-semibold text-foreground min-w-0 break-words">
                               <ResultTitleLink
                                 recordId={record.id}
                                 onOpen={() => rememberCatalogRow(catalogSearchString, record.id)}

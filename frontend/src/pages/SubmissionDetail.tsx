@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import { FieldError } from "@/components/FieldError";
 import { workingButtonProps } from "@/lib/workingButton";
 import { fieldErrorProps } from "@/lib/fieldErrorProps";
+import { prefersReducedMotion } from "@/lib/motion";
 import { DECISION_BUSY_LABEL, decisionFailureMessage, decisionSavedDescription, type ReviewDecision } from "@/lib/reviewDecision";
 import { Navigation } from "@/components/Navigation";
 import { PageTitle } from "@/components/PageTitle";
@@ -63,6 +64,7 @@ import { ImageFigcaption } from "@/components/entry-detail/ImageFigcaption";
 import { EditComparisonCard } from "@/components/entry-detail/EditComparisonCard";
 import { compareMarkingEdit, type ComparisonRow } from "@/lib/editComparison";
 import { submissionCitations } from "@/lib/submissionCitations";
+import { getStatusBadge } from "@/lib/statusBadge";
 import { getReferenceWorks, type ReferenceWorkRecord } from "@/services/referenceWorks";
 import type { MarkingFieldInput } from "@/lib/markingFields";
 import {
@@ -496,24 +498,6 @@ const SubmissionDetail = () => {
   }
   const images = imageMetaList;
 
-  const normalizedStatus = String(submission.status || "").toLowerCase();
-  const statusLabel =
-    normalizedStatus === "approved"
-      ? "Approved"
-      : normalizedStatus === "rejected"
-        ? "Rejected"
-        : normalizedStatus === "needs_revision"
-          ? "Needs Revision"
-          : "Pending";
-  const statusBadgeClassName =
-    normalizedStatus === "approved"
-      ? "rounded-full border border-green-800 bg-green-700 px-3 py-1 text-xs font-semibold text-white shadow-sm hover:bg-green-700"
-      : normalizedStatus === "rejected"
-        ? "rounded-full border border-red-700 bg-red-600 px-3 py-1 text-xs font-semibold text-white shadow-sm hover:bg-red-600"
-        : normalizedStatus === "needs_revision"
-          ? "rounded-full border border-orange-600 bg-orange-500 px-3 py-1 text-xs font-semibold text-white shadow-sm hover:bg-orange-500"
-          : "rounded-full border border-yellow-600 bg-yellow-500 px-3 py-1 text-xs font-semibold text-black shadow-sm hover:bg-yellow-500";
-
   // Build the catalog-search-style field block from submitted_data. The review
   // header/details intentionally mirror Catalog Search cards so the same entry
   // is recognizable before and after approval.
@@ -602,7 +586,7 @@ const SubmissionDetail = () => {
               <Badge variant="outline" className="rounded-full px-2.5 py-0.5 text-xs">
                 {entryKindForSubmission(sd)}
               </Badge>
-              <Badge className={statusBadgeClassName}>{statusLabel}</Badge>
+              {getStatusBadge(submission.status)}
               {markingId != null && (
                 <Button variant="outline" size="sm" asChild>
                   <Link to={`/record/${markingId}`} state={{ fromDashboard: true, dashboardTab }}>
@@ -695,19 +679,22 @@ const SubmissionDetail = () => {
                     )}
                   </Carousel>
                   {images.length > 1 && (
-                    <div className="flex justify-center gap-2 mt-4 mb-4">
+                    <div className="flex flex-wrap justify-center gap-1">
                       {images.map((_, index) => (
+                        // The dot stays small; the button around it is the target: h-11 is 44 px at a 16 px root, 48.4 px at ours.
                         <button
                           key={index}
                           type="button"
-                          onClick={() => carouselApi?.scrollTo(index)}
-                          className={`h-2 rounded-full transition-all ${
-                            index === carouselCurrent
-                              ? "w-6 bg-primary"
-                              : "w-2 bg-muted-foreground/30 hover:bg-muted-foreground/50"
-                          }`}
+                          onClick={() => carouselApi?.scrollTo(index, prefersReducedMotion())}
+                          className="flex h-11 min-w-11 items-center justify-center rounded-full"
                           aria-label={`Go to image ${index + 1}`}
-                        />
+                          aria-current={index === carouselCurrent ? "true" : undefined}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`h-2 rounded-full transition-all ${index === carouselCurrent ? "w-6 bg-primary" : "w-2 bg-muted-foreground"}`}
+                          />
+                        </button>
                       ))}
                     </div>
                   )}
@@ -784,7 +771,7 @@ const SubmissionDetail = () => {
                           deciding === "approve",
                           submitting || unsupportedFields.length > 0 || (sd.requires_catalog_office && !officeCode.trim()),
                         )}
-                        className="bg-green-700 hover:bg-green-800"
+                        className="bg-green-700 hover:bg-green-800 active:bg-green-900"
                       >
                         <CheckCircle className="mr-2 h-4 w-4" />
                         {deciding === "approve" ? DECISION_BUSY_LABEL.approve : "Approve"}

@@ -1717,7 +1717,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                   <Button
                     size="sm"
                     onClick={() => navigate("/contribute", { state: { from: dashboardFrom() } })}
-                    className="shrink-0 bg-green-800 hover:bg-green-900 text-white"
+                    className="shrink-0"
                   >
                     <Plus className="mr-2 h-4 w-4" />
                     Submit New Marking
@@ -2518,7 +2518,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                   <ul className="space-y-3">
                     {editorHistoryItems.map((item) => {
                       const displayLabel = item.presentation.title;
-                      const statusClassName = statusColorClass(item.status);
+                      const statusClassName = statusColorClass(item.status, { clickable: true });
                       const target = openTarget(item);
                       return (
                         <li

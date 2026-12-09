@@ -1,7 +1,7 @@
-// T129, T133: guards on src/index.css and the shared primitives that jsdom cannot observe by rendering
-// (it applies neither cascade layers nor colours). Run from frontend/:
+// T129, T133, T144: guards on src/index.css, the shared primitives and the screens' colour classes
+// that jsdom cannot observe by rendering (it applies neither cascade layers nor colours). Run from frontend/:
 // `npx jest src/themeGuards.test.ts` (expected exit code 0).
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { buttonVariants } from "@/components/ui/button-variants";
 
@@ -182,5 +182,99 @@ describe('"reduce motion" is honoured', () => {
       expect(source).toContain("dialog-fits-window");
     }
     expect(css).toMatch(/\.dialog-fits-window\s*\{[^}]*max-height:\s*calc\(100dvh - 1rem\);[^}]*overflow-y:\s*auto;/);
+  });
+});
+
+// T144: one main-action colour. A main action is the default (burgundy) Button; green is kept for
+// an approval, where it carries meaning beside a red Reject. jsdom draws no colour, so this reads
+// the source of every screen and component.
+const screenSources = readdirSync(__dirname, { recursive: true, encoding: "utf8" }).filter(
+  (file) => /\.tsx?$/.test(file) && !/\.test\./.test(file),
+);
+
+describe("burgundy is the one main-action colour", () => {
+  it("a solid green fill is an approval or the Approved badge, once per file, and nothing else", () => {
+    const greenFills: Record<string, number> = {};
+    for (const file of screenSources) {
+      // Solid and unprefixed only: `hover:bg-green-800` is the hover of a fill already counted,
+      // and a tint (`bg-green-50`, `bg-green-500/10`) is a message background, not a button.
+      const fills = read(file).match(/(?<![:\w-])bg-(?:green|emerald)-(?:[5-9]00|950)(?![\d/])/g);
+      if (fills) greenFills[file] = fills.length;
+    }
+    expect(greenFills).toEqual({
+      "lib/statusBadge.tsx": 1, // the Approved badge
+      "pages/SubmissionDetail.tsx": 1, // Approve
+      "pages/CoverSubmissionDetail.tsx": 1, // Approve
+      "pages/CoverDetail.tsx": 1, // Approve
+      "pages/Contribute.tsx": 1, // Submit & Approve (editors)
+      "pages/CoverEdit.tsx": 1, // Submit & Approve (editors)
+    });
+  });
+
+  it("a green button stays green while it is pressed", () => {
+    // A `bg-green-*` class replaces the default variant's fill but not its `active:bg-primary/80`.
+    const greenButtons = screenSources
+      .filter((file) => file.startsWith("pages/"))
+      .flatMap((file) => read(file).split("\n"))
+      .filter((line) => /(?<![:\w-])bg-green-\d+/.test(line));
+    expect(greenButtons).toHaveLength(5);
+    for (const line of greenButtons) expect(line).toMatch(/hover:bg-green-\d+ active:bg-green-\d+"/);
+  });
+});
+
+// T144: the display serif is for page and section titles; a catalog result title is an item title.
+describe("catalog result titles use the body typeface", () => {
+  it("h3 takes the body face in index.css and neither result title overrides it", () => {
+    expect(css).toMatch(/h3, h4, h5, h6 \{\s*font-family:\s*var\(--site-font-body\);/);
+    const titles = read("pages/Search.tsx").match(/<h3 className="[^"]*">\s*<ResultTitleLink/g) ?? [];
+    expect(titles).toHaveLength(2); // the list view and the gallery view
+    for (const title of titles) expect(title).not.toContain("font-heading");
+  });
+});
+
+// T144: carousel controls are 44 by 44 CSS px targets (WCAG 2.5.5, the bar set for this audience).
+// h-11 is 2.75rem: 44 px at a 16 px root and 48.4 px at the 110% root size index.css sets.
+describe("carousel dots and arrows are 44 px targets", () => {
+  it("both arrows are h-11 w-11", () => {
+    const arrows = read("components/ui/carousel.tsx").match(/"absolute h-\d+ w-\d+ rounded-full"/g);
+    expect(arrows).toEqual(['"absolute h-11 w-11 rounded-full"', '"absolute h-11 w-11 rounded-full"']);
+  });
+
+  it("every dot is a small mark inside an h-11 min-w-11 button that says which is current, in a row that wraps", () => {
+    const dotLabel = "aria-label={`Go to image ${index + 1}`}";
+    const dotButton = new RegExp(
+      [
+        /onClick=\{\(\) => \w+\?\.scrollTo\(index, prefersReducedMotion\(\)\)\}/,
+        /className="flex h-11 min-w-11 items-center justify-center rounded-full"/,
+        /aria-label=\{`Go to image \$\{index \+ 1\}`\}/,
+        /aria-current=\{index === \w+ \? "true" : undefined\}/,
+      ]
+        .map((line) => line.source)
+        .join("\\n"),
+    );
+    const dotRow = /<div className="flex flex-wrap justify-center gap-1[^"]*">\s*\{\w+\.map\(\(_, index\) => \(/;
+    const withDots = screenSources.filter((file) => read(file).includes(dotLabel)).sort();
+    expect(withDots).toEqual([
+      "components/entry-detail/EntryImageGalleryCard.tsx",
+      "pages/RecordDetail.tsx",
+      "pages/SubmissionDetail.tsx",
+    ]);
+    for (const file of withDots) {
+      const source = read(file).replace(/^ +/gm, ""); // indentation aside, one shape
+      expect(source).toMatch(dotButton);
+      expect(source).toMatch(dotRow);
+      // The resting dot is the full muted-foreground: at /60 it was under 3:1 against the card.
+      expect(source).toMatch(/\? "w-6 bg-primary" : "w-2 bg-muted-foreground"\}/);
+    }
+  });
+
+  it.each([
+    ["APMC", "  :root"],
+    ["BPMC", '  :root[data-site="bpmc"]'],
+  ])("%s: the resting dot and the current dot are 3:1 against the card (WCAG 1.4.11)", (_site, selector) => {
+    const block = ruleBody(selector);
+    const card = hslToken(block, "card");
+    expect(contrast(hslToken(block, "muted-foreground"), card)).toBeGreaterThanOrEqual(3);
+    expect(contrast(hslToken(block, "primary"), card)).toBeGreaterThanOrEqual(3);
   });
 });

@@ -113,7 +113,11 @@ const forms = [
 it.each(forms)("%s form: contributors keep the old label and get no approve button", async (_kind, path, oldLabel) => {
   mockUser.role = "contributor";
   openForm(path);
-  expect(await screen.findByRole("button", { name: oldLabel })).toBeTruthy();
+  // T144: the send is the one burgundy main action; Cancel Editing beside it is outline.
+  const send = await screen.findByRole("button", { name: oldLabel });
+  expect(send.className).toContain("bg-primary");
+  expect(send.className).not.toMatch(/bg-(green|emerald)-/);
+  expect(screen.getByRole("button", { name: "Cancel Editing" }).className).not.toContain("bg-primary");
   expect(screen.queryByRole("button", { name: "Submit & Approve" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Submit for Review" })).toBeNull();
 });
@@ -122,8 +126,13 @@ it.each(forms)("%s form: editors see Submit for Review and Submit & Approve", as
   openForm(path);
   const submitForReview = await screen.findByRole("button", { name: "Submit for Review" });
   expect(submitForReview).toBeTruthy();
-  expect(submitForReview.className).toContain("bg-yellow-500");
-  expect(screen.getByRole("button", { name: "Submit & Approve" })).toBeTruthy();
+  // T144: the plain send is the burgundy main action here too; the approval keeps its green,
+  // pressed as well (the default Button's active:bg-primary would otherwise show through).
+  expect(submitForReview.className).toContain("bg-primary");
+  expect(submitForReview.className).not.toMatch(/bg-(yellow|green)-/);
+  const approve = screen.getByRole("button", { name: "Submit & Approve" });
+  expect(approve.className).toContain("bg-green-800");
+  expect(approve.className).toContain("active:bg-green-950");
   expect(screen.queryByRole("button", { name: oldLabel })).toBeNull();
 });
 

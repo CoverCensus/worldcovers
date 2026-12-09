@@ -79,6 +79,11 @@ it("shows the working label on the button that was pressed, and leaves the other
   expect(decide).toHaveBeenCalledTimes(1);
 });
 
+it("shows the status with the shared badge (T144)", async () => {
+  await openPendingSubmission();
+  expect(screen.getByText("Pending").className).toContain("text-blue-900");
+});
+
 it("asks for a comment beside the comment box, and puts focus there", async () => {
   await openPendingSubmission();
   fireEvent.click(button("Reject"));

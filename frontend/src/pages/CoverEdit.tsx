@@ -2144,13 +2144,7 @@ function CoverEditForm() {
                       </Button>
                       <Button
                         type="submit"
-                        className={
-                          showSubmitAndApprove
-                            ? "w-full sm:flex-1 bg-yellow-500 text-black hover:bg-yellow-600"
-                            : mode === "edit"
-                              ? "w-full sm:flex-1 bg-green-800 text-white hover:bg-green-900"
-                              : "w-full sm:flex-1"
-                        }
+                        className="w-full sm:flex-1"
                         {...workingButtonProps(busyWith === "submit", submitting)}
                       >
                         {busyWith === "submit"
@@ -2162,7 +2156,7 @@ function CoverEditForm() {
                       {showSubmitAndApprove && (
                         <Button
                           type="button"
-                          className="w-full sm:flex-1 bg-green-800 text-white hover:bg-green-900"
+                          className="w-full sm:flex-1 bg-green-800 text-white hover:bg-green-900 active:bg-green-950"
                           {...workingButtonProps(busyWith === "approve", submitting)}
                           onClick={() => void submitCoverSubmission(false, true)}
                         >
@@ -2172,7 +2166,8 @@ function CoverEditForm() {
                       {mode === "edit" && (
                         <Button
                           type="button"
-                          className="w-full sm:flex-1 bg-primary text-primary-foreground hover:bg-primary/90"
+                          variant="outline"
+                          className="w-full sm:flex-1"
                           disabled={submitting}
                           onClick={handleCancelEditing}
                         >

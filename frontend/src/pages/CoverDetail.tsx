@@ -1063,7 +1063,7 @@ const CoverDetailPage = () => {
                   type="button"
                   onClick={() => void submitCoverReview("approve")}
                   disabled={coverReviewBusy}
-                  className="bg-green-700 hover:bg-green-800"
+                  className="bg-green-700 hover:bg-green-800 active:bg-green-900"
                 >
                   <CheckCircle className="mr-2 h-4 w-4" />
                   {coverReviewBusy ? "Submitting..." : "Approve"}

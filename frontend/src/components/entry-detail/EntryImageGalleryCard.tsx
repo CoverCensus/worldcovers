@@ -171,20 +171,20 @@ export function EntryImageGalleryCard({
           )}
         </Carousel>
         {images.length > 1 && (
-          <div className="flex justify-center gap-1 mt-4">
+          <div className="flex flex-wrap justify-center gap-1 mt-2">
             {images.map((_, index) => (
-              // The dot stays small; the button around it is the 24 px target WCAG 2.5.8 asks for.
+              // The dot stays small; the button around it is the target: h-11 is 44 px at a 16 px root, 48.4 px at ours.
               <button
                 key={index}
                 type="button"
                 onClick={() => carouselApi?.scrollTo(index, prefersReducedMotion())}
-                className="flex h-6 min-w-6 items-center justify-center rounded-full"
+                className="flex h-11 min-w-11 items-center justify-center rounded-full"
                 aria-label={`Go to image ${index + 1}`}
                 aria-current={index === currentIndex ? "true" : undefined}
               >
                 <span
                   aria-hidden="true"
-                  className={`h-2 rounded-full transition-all ${index === currentIndex ? "w-6 bg-primary" : "w-2 bg-muted-foreground/60"}`}
+                  className={`h-2 rounded-full transition-all ${index === currentIndex ? "w-6 bg-primary" : "w-2 bg-muted-foreground"}`}
                 />
               </button>
             ))}

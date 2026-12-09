@@ -25,7 +25,6 @@ import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { EntryImageGalleryCard } from "@/components/entry-detail/EntryImageGalleryCard";
 import { CoverRecordDetailFields } from "@/components/entry-detail/CoverRecordDetailFields";
 import type { EntryGalleryImage } from "@/components/entry-detail/types";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { type CarouselApi } from "@/components/ui/carousel";
@@ -71,6 +70,7 @@ import { getMarkingById, type MarkingRecord } from "@/services/markings";
 import { getReferenceWorks, type ReferenceWorkRecord } from "@/services/referenceWorks";
 
 import { submissionCitations } from "@/lib/submissionCitations";
+import { getStatusBadge } from "@/lib/statusBadge";
 import { compareCoverEdit } from "@/lib/editComparison";
 import { EditComparisonCard } from "@/components/entry-detail/EditComparisonCard";
 
@@ -454,27 +454,6 @@ export default function CoverSubmissionDetail({ initialSubmission = null }: Cove
   }
 
   const normalizedStatus = String(submission.status || "").toLowerCase();
-  const statusLabel =
-    normalizedStatus === "approved"
-      ? "Approved"
-      : normalizedStatus === "rejected"
-        ? "Rejected"
-        : normalizedStatus === "needs_revision"
-          ? "Needs Revision"
-          : normalizedStatus === "draft"
-            ? "Draft"
-            : "Pending";
-  const statusBadgeClassName =
-    normalizedStatus === "approved"
-      ? "rounded-full border border-green-800 bg-green-700 px-3 py-1 text-xs font-semibold text-white shadow-sm hover:bg-green-700"
-      : normalizedStatus === "rejected"
-        ? "rounded-full border border-red-700 bg-red-600 px-3 py-1 text-xs font-semibold text-white shadow-sm hover:bg-red-600"
-        : normalizedStatus === "needs_revision"
-          ? "rounded-full border border-orange-600 bg-orange-500 px-3 py-1 text-xs font-semibold text-white shadow-sm hover:bg-orange-500"
-          : normalizedStatus === "draft"
-            ? "rounded-full border border-amber-900 bg-amber-800 px-3 py-1 text-xs font-semibold text-white shadow-sm hover:bg-amber-800"
-            : "rounded-full border border-yellow-600 bg-yellow-500 px-3 py-1 text-xs font-semibold text-black shadow-sm hover:bg-yellow-500";
-
   const canContributorEdit =
     isContributor &&
     (normalizedStatus === "pending" ||
@@ -626,7 +605,7 @@ export default function CoverSubmissionDetail({ initialSubmission = null }: Cove
                       deciding === "approve",
                       submitting || unsupportedFields.length > 0 || (sd.requires_catalog_marking && !markingCode.trim()),
                     )}
-                    className="bg-green-700 hover:bg-green-800"
+                    className="bg-green-700 hover:bg-green-800 active:bg-green-900"
                   >
                     <CheckCircle className="mr-2 h-4 w-4" />
                     {deciding === "approve" ? DECISION_BUSY_LABEL.approve : "Approve"}
@@ -736,7 +715,7 @@ export default function CoverSubmissionDetail({ initialSubmission = null }: Cove
             </CardHeader>
             <CardContent>
               <div className="mb-4 flex flex-wrap items-center gap-2">
-                <Badge className={statusBadgeClassName}>{statusLabel}</Badge>
+                {getStatusBadge(submission.status)}
               </div>
               <CoverRecordDetailFields
                 type={coverTypeLabel(typeCode)}

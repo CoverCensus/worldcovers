@@ -4514,9 +4514,9 @@ const Contribute = () => {
                         type="submit"
                         className={
                           showSubmitAndApprove
-                            ? "w-full sm:flex-1 bg-yellow-500 text-black hover:bg-yellow-600"
+                            ? "w-full sm:flex-1"
                             : isMarkingEditAction
-                              ? "w-full sm:flex-1 bg-green-800 text-white hover:bg-green-900"
+                              ? "w-full sm:flex-1"
                               : "w-full sm:flex-1 bg-primary text-primary-foreground hover:bg-primary/90"
                         }
                         {...workingButtonProps(busyWith === "submit", submitting || noAssignedStates)}
@@ -4530,7 +4530,7 @@ const Contribute = () => {
                       {showSubmitAndApprove && (
                         <Button
                           type="button"
-                          className="w-full sm:flex-1 bg-green-800 text-white hover:bg-green-900"
+                          className="w-full sm:flex-1 bg-green-800 text-white hover:bg-green-900 active:bg-green-950"
                           {...workingButtonProps(busyWith === "approve", submitting || noAssignedStates)}
                           onClick={(e) => {
                             handleSubmit(e, false, true);
@@ -4542,7 +4542,8 @@ const Contribute = () => {
                       {isMarkingEditAction && (
                         <Button
                           type="button"
-                          className="w-full sm:flex-1 bg-primary text-primary-foreground hover:bg-primary/90"
+                          variant="outline"
+                          className="w-full sm:flex-1"
                           disabled={submitting}
                           onClick={handleCancelEditing}
                         >
