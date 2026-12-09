@@ -8,7 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/
 import { RequestLoginForm } from "@/components/RequestLoginForm";
 import { ForgotPasswordForm } from "@/components/ForgotPasswordForm";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { Formik, Form, Field, FormikHelpers } from "formik";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -18,6 +18,7 @@ import { signOut, syncCurrentUser } from "@/lib/auth";
 import { signIn } from "@/services/account";
 import { getRedirectPath } from "@/lib/authRedirect";
 import { requestMessage } from "@/lib/requestMessage";
+import { rememberReturnPath, takeSignInDestination } from "@/lib/returnPath";
 import { useSiteInfo } from "@/hooks/useSiteInfo";
 import { resolveSiteBrand } from "@/services/site";
 
@@ -54,16 +55,39 @@ const Auth = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { toast } = useToast();
-  const redirectPath = getRedirectPath(location.state);
+  // T142: the page the person was heading for, as the router handed it over
+  // (RequireAuth, the menu's Login link, a Contribute button). Null when none.
+  const routerPath = getRedirectPath(location.state);
+  const destinationRef = useRef<string | null>(null);
   const site = useSiteInfo(siteRetry);
   const brand = resolveSiteBrand(site);
   const onTestSite = site !== null && !site.isProduction;
 
+  // An emailed link opens in another tab, with no router state. So the
+  // destination is remembered (lib/returnPath) at the three moments this page
+  // sends the person to their email (a new account, a sign-in held back until
+  // the email is confirmed, a password reset), and only then: opening this page
+  // is not enough, because RequireAuth also passes through here on a sign-out.
+  // With no destination from the router there is nothing to remember, and an
+  // earlier remembered page is left as it is.
+  const rememberDestinationForEmailStep = useCallback(() => {
+    if (routerPath !== null) rememberReturnPath(routerPath);
+  }, [routerPath]);
+
+  // Leaves for the router's page, else the remembered page (only when this
+  // page was reached from an emailed-link page), else home. The choice removes
+  // the remembered page, so it is made once per visit: this can run from the
+  // form and again from the effect below before the page is gone.
+  const leaveForDestination = useCallback(() => {
+    destinationRef.current ??= takeSignInDestination(location.state);
+    navigate(destinationRef.current, { replace: true });
+  }, [location.state, navigate]);
+
   useEffect(() => {
     if (status === "authenticated" && user && !loginBusy && !loginError) {
-      navigate(redirectPath, { replace: true });
+      leaveForDestination();
     }
-  }, [user, status, loginBusy, loginError, navigate, redirectPath]);
+  }, [user, status, loginBusy, loginError, leaveForDestination]);
 
   const handleSubmit = async (
     values: AuthValues,
@@ -76,6 +100,7 @@ const Auth = () => {
     try {
       const signedIn = await signIn(values.email.trim(), values.password);
       if (!signedIn) {
+        rememberDestinationForEmailStep();
         setVerificationPending(true);
         return;
       }
@@ -84,7 +109,7 @@ const Auth = () => {
         title: "Welcome back!",
         description: "You have successfully signed in.",
       });
-      navigate(redirectPath, { replace: true });
+      leaveForDestination();
     } catch (err) {
       setLoginError(err instanceof Error ? err.message : requestMessage());
       setAccountConflict((err as { status?: number }).status === 409);
@@ -274,11 +299,13 @@ const Auth = () => {
       <RequestLoginForm
         open={requestDialogOpen}
         onOpenChange={setRequestDialogOpen}
+        onSent={rememberDestinationForEmailStep}
       />
 
       <ForgotPasswordForm
         open={forgotPasswordOpen}
         onOpenChange={setForgotPasswordOpen}
+        onSent={rememberDestinationForEmailStep}
       />
 
       <Footer />

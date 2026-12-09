@@ -167,7 +167,8 @@ const Index = () => {
     if (user) {
       navigate('/contribute', { state: { from: '/' } });
     } else {
-      navigate('/auth');
+      // T142: say where the person was heading, so sign-in takes them there.
+      navigate('/auth', { state: { from: '/contribute' } });
     }
   };
 

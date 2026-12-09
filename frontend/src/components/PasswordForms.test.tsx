@@ -37,13 +37,16 @@ it("clears the account and returns to sign in after a password change", async ()
 it("uses shared recovery handling and keeps failures visible without claiming mail was sent", async () => {
   (passwordPost as jest.Mock).mockRejectedValue(new Error("Mail unavailable. Reference: 1234."));
   const close = jest.fn();
-  render(<ForgotPasswordForm open onOpenChange={close} />);
+  const sent = jest.fn();
+  render(<ForgotPasswordForm open onOpenChange={close} onSent={sent} />);
   const user = userEvent.setup();
   await user.type(screen.getByLabelText("Email"), "member@example.com");
   await user.click(screen.getByRole("button", { name: "Send reset link" }));
   await waitFor(() => expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ description: "Mail unavailable. Reference: 1234.", variant: "destructive" })));
   expect(passwordPost).toHaveBeenCalledWith("forgot-password", { email: "member@example.com" });
   expect(close).not.toHaveBeenCalled();
+  // T142: the sign-in page remembers the destination only once the email is on its way.
+  expect(sent).not.toHaveBeenCalled();
 });
 
 it("sends an exact reset password through the shared client and checks the session", async () => {

@@ -4513,7 +4513,7 @@ const Contribute = () => {
                   {!user && (
                     <div className="rounded-lg border border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30 p-4 text-sm text-amber-800 dark:text-amber-200">
                       Sign in to add your name to the submission.{" "}
-                      <Button variant="link" className="p-0 h-auto text-amber-700 dark:text-amber-300" onClick={() => navigate("/auth")}>
+                      <Button variant="link" className="p-0 h-auto text-amber-700 dark:text-amber-300" onClick={() => navigate("/auth", { state: { from: location } })}>
                         Sign in
                       </Button>
                     </div>

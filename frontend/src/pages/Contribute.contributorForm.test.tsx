@@ -4,7 +4,7 @@
 // submission, and a "Sent" page after Submit.
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Route, Routes } from "react-router-dom";
+import { Route, Routes, useLocation } from "react-router-dom";
 import { TestRouter } from "@/test/TestRouter";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import Contribute from "./Contribute";
@@ -12,11 +12,12 @@ import { createSubmission, getSubmission } from "@/services/submissions";
 import { getColors } from "@/services/colors";
 
 const mockUser = { id: 1, role: "contributor" };
+let mockSignedOut = false;
 // Unmocked, this hook asks the real API which site it is on, and the open request keeps Jest alive.
 jest.mock("@/hooks/useSiteInfo", () => ({ useSiteInfo: () => null }));
 jest.mock("@/components/Navigation", () => ({ Navigation: () => null }));
 jest.mock("@/components/Footer", () => ({ Footer: () => null }));
-jest.mock("@/hooks/useAuth", () => ({ useAuth: () => mockUser }));
+jest.mock("@/hooks/useAuth", () => ({ useAuth: () => (mockSignedOut ? null : mockUser) }));
 jest.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: jest.fn() }) }));
 jest.mock("@/services/colors", () => ({ getColors: jest.fn().mockResolvedValue([]) }));
 jest.mock("@/services/similarEntries", () => ({ getSimilarMarkings: jest.fn().mockResolvedValue({ rows: [], matchCount: 0, relatedCount: 0 }) }));
@@ -45,6 +46,7 @@ beforeAll(() => {
 beforeEach(() => {
   jest.clearAllMocks();
   mockUser.role = "contributor";
+  mockSignedOut = false;
 });
 
 function open(path: string) {
@@ -170,4 +172,23 @@ it("ties a field's error to the field, so a screen reader hears it on focus", as
   // Every id it names is on the page.
   for (const id of describedBy) expect(document.getElementById(id)).toBeTruthy();
   expect(byId("town-error").textContent).toBe("Town/City is required");
+});
+
+// T142: the form can outlive the session (the gate keeps it while a check is in
+// flight). Its own sign-in prompt must say which page to come back to.
+it("the form's own Sign in prompt hands the sign-in page this page as the destination", async () => {
+  mockSignedOut = true;
+  function SignInPage() {
+    const from = (useLocation().state as { from?: { pathname?: string } } | null)?.from;
+    return <p>Sign in page, from {from?.pathname}</p>;
+  }
+  const user = userEvent.setup();
+  render(<TooltipProvider><TestRouter initialEntries={["/contribute"]}><Routes>
+    <Route path="/contribute" element={<Contribute />} />
+    <Route path="/auth" element={<SignInPage />} />
+  </Routes></TestRouter></TooltipProvider>);
+
+  await user.click(await screen.findByRole("button", { name: "Sign in" }, { timeout: 5000 }));
+
+  expect(await screen.findByText("Sign in page, from /contribute")).toBeTruthy();
 });

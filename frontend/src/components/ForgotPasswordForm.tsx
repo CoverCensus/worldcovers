@@ -27,9 +27,11 @@ const validateForgotPassword = (
 interface ForgotPasswordFormProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Called once the reset email has been asked for and the server accepted the request. */
+  onSent?: () => void;
 }
 
-export const ForgotPasswordForm = ({ open, onOpenChange }: ForgotPasswordFormProps) => {
+export const ForgotPasswordForm = ({ open, onOpenChange, onSent }: ForgotPasswordFormProps) => {
   const { toast } = useToast();
 
   const handleSubmit = async (
@@ -39,6 +41,7 @@ export const ForgotPasswordForm = ({ open, onOpenChange }: ForgotPasswordFormPro
     try {
       const data = await passwordPost("forgot-password", { email: values.email.trim().toLowerCase() });
       toast({ title: "Check your email", description: data.detail });
+      onSent?.();
 
       resetForm();
       onOpenChange(false);

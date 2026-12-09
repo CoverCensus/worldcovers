@@ -11,6 +11,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useEffect, useMemo } from "react";
 import { syncCurrentUser } from "@/lib/auth";
 import { requestMessage } from "@/lib/requestMessage";
+import { AFTER_EMAIL_STATE } from "@/lib/returnPath";
 import { passwordPost } from "@/services/account";
 import { useSiteInfo } from "@/hooks/useSiteInfo";
 import { resolveSiteBrand } from "@/services/site";
@@ -94,7 +95,9 @@ const ResetPassword = () => {
       const data = await passwordPost("reset-password", { uid, token, password: values.password });
       await syncCurrentUser().catch(() => {});
       toast({ title: "Password updated", description: data.detail });
-      navigate("/auth", { replace: true });
+      // T142: this tab was opened from the reset email. Say so, so the sign-in
+      // that follows may use the page remembered before the email was sent.
+      navigate("/auth", { replace: true, state: AFTER_EMAIL_STATE });
 
     } catch (err) {
       toast({

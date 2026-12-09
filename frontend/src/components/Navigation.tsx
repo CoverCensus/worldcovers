@@ -15,6 +15,8 @@ import { runWhenSafeToLeave } from "@/lib/leaveGuard";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { signOut } from "@/lib/auth";
+import { isEmailedLinkPath, isSignInPath } from "@/lib/authRedirect";
+import { AFTER_EMAIL_STATE } from "@/lib/returnPath";
 import { capitalizeFirst } from "@/lib/utils";
 import { ChangePasswordForm } from "@/components/ChangePasswordForm";
 import { useSiteInfo } from "@/hooks/useSiteInfo";
@@ -42,7 +44,17 @@ export const Navigation = () => {
   const navigate = useNavigate();
   // T108: on the home page the seal is large and hangs below the bar over the hero;
   // on inner pages it stays inside the bar so it never covers page content.
-  const isHome = useLocation().pathname === "/";
+  const location = useLocation();
+  const isHome = location.pathname === "/";
+  // T142: Login returns the person to the page they pressed it on. A sign-in
+  // page is never that page. From a page an emailed link opened, Login says
+  // so, as that page's own Sign in link does; from the sign-in page it hands on
+  // whatever that page was given.
+  const loginState: unknown = isEmailedLinkPath(location.pathname)
+    ? AFTER_EMAIL_STATE
+    : isSignInPath(location.pathname)
+      ? location.state
+      : { from: location };
   const { toast } = useToast();
 
   const hasEditorAccess =
@@ -212,6 +224,7 @@ export const Navigation = () => {
             {!user && (
               <NavLink
                 to="/auth"
+                state={loginState}
                 className="px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground transition-colors"
                 activeClassName="text-nav-active font-semibold"
               >
@@ -327,6 +340,7 @@ export const Navigation = () => {
             {!user && (
               <NavLink
                 to="/auth"
+                state={loginState}
                 className="block px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted rounded-md"
                 activeClassName="text-primary bg-secondary font-semibold"
                 onClick={() => setMobileMenuOpen(false)}
