@@ -32,8 +32,10 @@ describe("townDroppedMessage", () => {
     expect(townDroppedMessage([])).toBe("");
   });
 
-  it("names each character and gives the reason", () => {
-    expect(townDroppedMessage([".", "2"])).toMatch(/^Left out: period \(\.\), 2\. .*listed twice/);
+  it("names each character and says what the box accepts", () => {
+    expect(townDroppedMessage([".", "2"])).toBe(
+      "Left out: period (.), 2. Town names here use only letters, spaces, hyphens and apostrophes.",
+    );
   });
 
   // Wrapped in quotes, a dropped double quote read as three quote marks in a row.

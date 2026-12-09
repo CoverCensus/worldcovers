@@ -1,7 +1,10 @@
 /**
- * The Town/City box keeps letters, spaces, hyphens and apostrophes only. The
- * server matches a typed town against the stored ones character for character,
- * so a stray period or comma would list the same town twice.
+ * The Town/City box keeps letters, spaces, hyphens and apostrophes only. That
+ * is a naming convention for new towns, not a safeguard: the server matches a
+ * town name ignoring case, spacing and punctuation within a state
+ * (backend/common/submission_apply.py _find_post_office), so a period cannot
+ * list the same town twice. Whether the box should accept periods is a
+ * question for the editors.
  *
  * The filter applies to what is typed or pasted, never to text that was
  * already in the box: a stored name such as "St. Louis" is shown, and sent
@@ -68,7 +71,6 @@ export function townDroppedMessage(dropped: readonly string[]): string {
   if (dropped.length === 0) return "";
   const list = dropped.map(describeCharacter).join(", ");
   return (
-    `Left out: ${list}. Town names here use only letters, spaces, hyphens and apostrophes, ` +
-    "so that one town is not listed twice under two spellings."
+    `Left out: ${list}. Town names here use only letters, spaces, hyphens and apostrophes.`
   );
 }
