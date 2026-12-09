@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious, PaginationEllipsis } from "@/components/ui/pagination";
-import { Grid3x3, List, Search as SearchIcon, SlidersHorizontal, Loader2, Plus, ArrowUp, ArrowDown, ChevronDown } from "lucide-react";
+import { Grid3x3, List, Search as SearchIcon, SlidersHorizontal, Loader2, Plus, ChevronDown } from "lucide-react";
 import { useState, useEffect, useRef, useMemo, useCallback, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useNavigationType, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -25,6 +25,7 @@ import { buildCatalogSearchRow } from "@/lib/catalogRecordDisplay";
 import { CatalogRecordFields } from "@/components/CatalogRecordFields";
 import { AdminEditLink } from "@/components/AdminEditLink";
 import { ActiveFilterChips, type ActiveFilterChip } from "@/components/ActiveFilterChips";
+import { CatalogSortSelect } from "@/components/CatalogSortSelect";
 import { LoadFailed } from "@/components/LoadFailed";
 import { useFilterOptions } from "@/hooks/useFilterOptions";
 import { useFlushableDebounce } from "@/hooks/useDebounce";
@@ -33,9 +34,9 @@ import { useAuth } from "@/hooks/useAuth";
 import { useSiteInfo } from "@/hooks/useSiteInfo";
 import { pluralizeLabel, resolveSiteBrand } from "@/services/site";
 import { cn } from "@/lib/utils";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isTrueCircleShapeName } from "@/lib/shapeDisplay";
 import { catalogHref, rememberCatalogLocation } from "@/lib/catalogParams";
+import { isDefaultSort, orderingParamForSort, parseSortParam, serializeSort, type SortEntry } from "@/lib/catalogSort";
 import { rememberCatalogQuery, rememberCatalogRow, rememberedRowPage, takeCatalogRow, takeLeftMarking } from "@/lib/catalogCursor";
 
 // How long typing may pause before the catalog searches on its own. Enter skips the wait.
@@ -44,6 +45,7 @@ const DEBOUNCE_MS = 800;
 const POST_OFFICE_LABEL_STALE_MS = 5 * 60 * 1000;
 
 const FILTER_PANEL_ID = "catalog-filters";
+const MORE_FILTERS_ID = "catalog-more-filters";
 // While a new search runs the rows on screen are the old ones. Only their pictures are dimmed:
 // fading the whole row took the secondary text under 4.5:1 at any opacity low enough to notice
 // (0.9 already gives 4.46:1 on the BPMC muted surface), and the rows stay readable and clickable.
@@ -58,92 +60,6 @@ const MARK_TYPE_LABELS: Record<string, string> = {
 };
 
 type SubmissionQueueSortOption = "newest" | "oldest";
-
-/**
- * Catalog sort is an ordered list of (field, direction) entries. Insertion
- * order = priority: the first entry is the primary sort, the second is the
- * tiebreaker, and so on. Clicking an arrow on a filter label appends/modifies
- * the entry for that field; clicking the same-direction arrow again removes
- * the entry (toggle off).
- */
-type SortField = "state" | "town" | "type" | "shape" | "color" | "earliest" | "latest";
-type SortDir = "asc" | "desc";
-type SortEntry = { field: SortField; dir: SortDir };
-
-const SORT_FIELD_COLUMN: Record<SortField, string> = {
-  // Not the post_office_regions path: ordering across that junction fans a
-  // marking out once per region link and LIMIT/OFFSET then drops an equal
-  // number of other markings off the end. The backend exposes a
-  // primary_region_name annotation instead. Old bookmarked URLs carrying the
-  // junction spelling are rewritten server-side. (issue #103)
-  state: "primary_region_name",
-  town: "post_office__name",
-  type: "type",
-  shape: "shape__name",
-  color: "color__name",
-  earliest: "earliest_seen",
-  latest: "latest_seen",
-};
-
-const DEFAULT_SORT: SortEntry[] = [
-  { field: "state", dir: "asc" },
-  { field: "town", dir: "asc" },
-  { field: "earliest", dir: "asc" },
-];
-
-function parseSortParam(raw: string | null): SortEntry[] {
-  if (raw === null) return [...DEFAULT_SORT];
-  if (raw === "none" || raw === "") return [];
-  const entries: SortEntry[] = [];
-  const seen = new Set<SortField>();
-  for (const token of raw.split(",")) {
-    const t = token.trim();
-    if (!t) continue;
-    const m = t.match(/^(state|town|type|shape|color|earliest|latest)_(asc|desc)$/);
-    if (!m) continue;
-    const field = m[1] as SortField;
-    if (seen.has(field)) continue;
-    seen.add(field);
-    entries.push({ field, dir: m[2] as SortDir });
-  }
-  return entries;
-}
-
-function serializeSort(entries: SortEntry[]): string {
-  return entries.map((e) => `${e.field}_${e.dir}`).join(",");
-}
-
-function isDefaultSort(entries: SortEntry[]): boolean {
-  return (
-    entries.length === DEFAULT_SORT.length &&
-    entries.every((e, i) => e.field === DEFAULT_SORT[i].field && e.dir === DEFAULT_SORT[i].dir)
-  );
-}
-
-/**
- * Build the DRF `?ordering=` value from the entries. Appends sensible
- * tiebreakers (region, post office name) and finally `id` for determinism,
- * skipping any that the user already explicitly picked.
- */
-function orderingParamForSort(entries: SortEntry[]): string {
-  if (entries.length === 0) return "id";
-  if (isDefaultSort(entries)) {
-    return [
-      "primary_region_name",
-      "is_manuscript",
-      "post_office__name",
-      "earliest_seen",
-      "id",
-    ].join(",");
-  }
-  const cols: string[] = [];
-  for (const e of entries) {
-    const col = SORT_FIELD_COLUMN[e.field];
-    cols.push((e.dir === "desc" ? "-" : "") + col);
-  }
-  cols.push("id");
-  return cols.join(",");
-}
 
 function validateYearString(raw: string, minYear: number, maxYear: number): string | null {
   const v = raw.trim();
@@ -269,74 +185,6 @@ function getPaginationPages(currentPage: number, totalPages: number): (number | 
   return pages;
 }
 
-/**
- * Filter label with hover-revealed up/down arrows that drive the multi-column
- * catalogSort list. The active direction is visible but inert; clicking the
- * opposite arrow flips the direction and makes this field primary.
- */
-function SortableLabel({
-  htmlFor,
-  label,
-  field,
-  currentSort,
-  onToggle,
-}: {
-  htmlFor?: string;
-  label: string;
-  field: SortField;
-  currentSort: SortEntry[];
-  onToggle: (field: SortField, dir: SortDir) => void;
-}) {
-  const entry = currentSort.find((e) => e.field === field) ?? null;
-  const isAsc = entry?.dir === "asc";
-  const isDesc = entry?.dir === "desc";
-  return (
-    <div className="group flex items-center gap-1">
-      <Label htmlFor={htmlFor}>{label}</Label>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            aria-label={`Sort by ${label} ascending`}
-            aria-pressed={isAsc}
-            disabled={isAsc}
-            onClick={() => onToggle(field, "asc")}
-            className={cn(
-              "p-0.5 rounded transition-opacity disabled:cursor-default disabled:hover:bg-transparent",
-              isAsc
-                ? "text-foreground opacity-100"
-                : "text-muted-foreground opacity-0 hover:bg-muted group-hover:opacity-100 focus:opacity-100",
-            )}
-          >
-            <ArrowUp className="h-3 w-3" />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent>Sort by Ascending</TooltipContent>
-      </Tooltip>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            aria-label={`Sort by ${label} descending`}
-            aria-pressed={isDesc}
-            disabled={isDesc}
-            onClick={() => onToggle(field, "desc")}
-            className={cn(
-              "p-0.5 rounded transition-opacity disabled:cursor-default disabled:hover:bg-transparent",
-              isDesc
-                ? "text-foreground opacity-100"
-                : "text-muted-foreground opacity-0 hover:bg-muted group-hover:opacity-100 focus:opacity-100",
-            )}
-          >
-            <ArrowDown className="h-3 w-3" />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent>Sort by Descending</TooltipContent>
-      </Tooltip>
-    </div>
-  );
-}
-
 const Search = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   // In the URL so Back and a reload bring the same view back (Trello T134).
@@ -344,6 +192,13 @@ const Search = () => {
     getSearchParam(searchParams, "view", "") === "gallery" ? "gallery" : "list",
   );
   const [filtersOpen, setFiltersOpen] = useState(false);
+  // Trello T143: the panel opens with the search box, State and Town; the other filters sit
+  // under "More filters". `moreFiltersSeen` is how many of those were set at the last render,
+  // so a rise can open the section (see where the chips are built).
+  const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
+  const [moreFiltersSeen, setMoreFiltersSeen] = useState(0);
+  const beginYearInputRef = useRef<HTMLInputElement>(null);
+  const endYearInputRef = useRef<HTMLInputElement>(null);
   const filtersToggleRef = useRef<HTMLButtonElement>(null);
   const resultsHeadingRef = useRef<HTMLHeadingElement>(null);
   const focusResultsWhenSettledRef = useRef(false);
@@ -410,17 +265,6 @@ const Search = () => {
   const [catalogSort, setCatalogSort] = useState<SortEntry[]>(() =>
     parseSortParam(searchParams.get("order")),
   );
-
-  // Apply an up/down arrow click on a filter label. The clicked field becomes
-  // the primary sort; clicking the already-active direction leaves it alone.
-  const toggleSort = (field: SortField, dir: SortDir) => {
-    setCatalogSort((prev) => {
-      const idx = prev.findIndex((e) => e.field === field);
-      if (idx === -1) return [{ field, dir }, ...prev];
-      if (prev[idx].dir === dir) return prev;
-      return [{ field, dir }, ...prev.filter((_, i) => i !== idx)];
-    });
-  };
 
   const catalogSortKey = useMemo(() => serializeSort(catalogSort), [catalogSort]);
 
@@ -785,7 +629,7 @@ const Search = () => {
     if (institutionalOnly) params.set("institutional", "true");
     if (reviewedFilter !== "all") params.set("reviewed", reviewedFilter);
     if (submissionQueueSort !== "newest") params.set("sort", submissionQueueSort);
-    // Empty list (user toggled off all sorts) -> persist as the sentinel
+    // Empty list (an address that says `order=none`) -> persist as the sentinel
     // "none" so a page reload distinguishes that intent from "no param".
     if (!isDefaultSort(catalogSort)) params.set("order", catalogSortKey || "none");
     if (itemsPerPage !== 25) params.set("pageSize", String(itemsPerPage));
@@ -829,24 +673,28 @@ const Search = () => {
     return () => window.cancelAnimationFrame(frame);
   }, [catalogRecords, catalogSearchString, focusResultsHeading]);
 
-  // Say the new count once each search settles. Keyed on the filters and sort,
-  // not the page: a page change moves focus to the results heading instead,
-  // which reads the new range. Emptied while a new search runs so the same
-  // count for a different search is still spoken.
+  // Say the new count once each search settles. Keyed on the filters, not the
+  // page: a page change moves focus to the results heading instead, which reads
+  // the new range. Not on the order either: a new order finds the same markings,
+  // the "Sort by" menu speaks its own new value, and a closed native select on
+  // Windows changes on every arrow key, so the count would be repeated per press.
+  // Emptied while a new search runs so the same count for a different search is
+  // still spoken.
   const filterSignature = useMemo(() => JSON.stringify(listOptions), [listOptions]);
+  const countSignature = useMemo(() => JSON.stringify({ ...listOptions, ordering: undefined }), [listOptions]);
   const [resultsAnnouncement, setResultsAnnouncement] = useState("");
   const announcedSignatureRef = useRef<string | null>(null);
   useEffect(() => {
-    if (announcedSignatureRef.current === filterSignature) return;
+    if (announcedSignatureRef.current === countSignature) return;
     if (queryFetching) {
       setResultsAnnouncement("");
       return;
     }
     // A failed search is announced by its own message in the results area.
     if (queryError || !queryData) return;
-    announcedSignatureRef.current = filterSignature;
+    announcedSignatureRef.current = countSignature;
     setResultsAnnouncement(describeResultCount(queryData.count, queryData.count_capped ?? false));
-  }, [filterSignature, queryFetching, queryError, queryData]);
+  }, [countSignature, queryFetching, queryError, queryData]);
 
   // A page change leaves focus on the pager at the foot of the list while the
   // page scrolls to the top. Once the new rows are in, move focus up with it,
@@ -906,12 +754,12 @@ const Search = () => {
     setCoversOnly(false);
     setInstitutionalOnly(false);
     setReviewedFilter("all");
-    // Clear also puts the order back to the default. The arrows on the filter labels can only
-    // add a sort or flip one, never take it off, so this is the one way back to the default order.
+    // `sort` is a leftover address parameter with no control on this page and no effect on the
+    // list; Clear still drops it so it cannot linger in the address.
     setSubmissionQueueSort("newest");
-    setCatalogSort([...DEFAULT_SORT]);
     setCurrentPage(1);
-    // The page size and the list/gallery view are not filters, so they stay.
+    // The order, the page size and the list/gallery view are not filters, so they stay. The
+    // "Sort by" menu has its own "Default order" choice (Trello T143).
     // The typed filters are applied now rather than after the typing pause.
     applyKeywordSearch("");
     applyTownFilter("");
@@ -944,6 +792,13 @@ const Search = () => {
   const activeFilterChips: ActiveFilterChip[] = [];
   const addChip = (key: string, label: string, value: string, onRemove: () => void) =>
     activeFilterChips.push({ key, label, value, onRemove });
+  // A filter whose control sits under "More filters". Counted, so the button can say how many
+  // are set and the section can open when one is.
+  let moreFiltersSet = 0;
+  const addMoreChip: typeof addChip = (...chip) => {
+    moreFiltersSet += 1;
+    return addChip(...chip);
+  };
   if (debouncedKeywordSearch.trim()) {
     addChip("q", "Search", debouncedKeywordSearch.trim(), () => { setKeywordSearch(""); applyKeywordSearch(""); });
   }
@@ -958,40 +813,63 @@ const Search = () => {
     addChip("post_office", "Post office", postOfficeChipValue, () => { setPostOfficeId(null); setCurrentPage(1); });
   }
   if (referenceWorkFilter !== "all") {
-    addChip("referenceWork", "Citation", optionLabel(referenceWorkOptions, referenceWorkFilter), () => setReferenceWorkFilter("all"));
+    addMoreChip("referenceWork", "Citation", optionLabel(referenceWorkOptions, referenceWorkFilter), () => setReferenceWorkFilter("all"));
   }
   if (normalizedBeginYear) {
-    addChip("from", "Begin Year", normalizedBeginYear, () => { setBeginYear(""); applyBeginYear(""); });
+    addMoreChip("from", "Begin Year", normalizedBeginYear, () => { setBeginYear(""); applyBeginYear(""); });
   }
   if (normalizedEndYear) {
-    addChip("to", "End Year", normalizedEndYear, () => { setEndYear(""); applyEndYear(""); });
+    addMoreChip("to", "End Year", normalizedEndYear, () => { setEndYear(""); applyEndYear(""); });
   }
   if (manuscriptFilter !== "only" && shapeFilter !== "all") {
-    addChip("shape", "Shape", optionLabel(shapeOptions, shapeFilter), () => setShapeFilter("all"));
+    addMoreChip("shape", "Shape", optionLabel(shapeOptions, shapeFilter), () => setShapeFilter("all"));
   }
   const removeHeight = () => { setHeightFilter(""); applyHeightFilter(""); };
   const removeWidth = () => { setWidthFilter(""); applyWidthFilter(""); };
   if (isCircleShape && normalizedHeight) {
-    addChip("diameter", "Diameter", `${normalizedHeight} mm`, () => { removeHeight(); removeWidth(); });
+    addMoreChip("diameter", "Diameter", `${normalizedHeight} mm`, () => { removeHeight(); removeWidth(); });
   } else {
-    if (normalizedHeight) addChip("height", "Height", `${normalizedHeight} mm`, removeHeight);
-    if (normalizedWidth) addChip("width", "Width", `${normalizedWidth} mm`, removeWidth);
+    if (normalizedHeight) addMoreChip("height", "Height", `${normalizedHeight} mm`, removeHeight);
+    if (normalizedWidth) addMoreChip("width", "Width", `${normalizedWidth} mm`, removeWidth);
   }
   if (typeFilter !== "all") {
-    addChip("markType", "Type", MARK_TYPE_LABELS[typeFilter] ?? typeFilter, () => setTypeFilter("all"));
+    addMoreChip("markType", "Type", MARK_TYPE_LABELS[typeFilter] ?? typeFilter, () => setTypeFilter("all"));
   }
   if (colorFilter !== "all") {
-    addChip("color", "Color", optionLabel(colorOptions, colorFilter), () => setColorFilter("all"));
+    addMoreChip("color", "Color", optionLabel(colorOptions, colorFilter), () => setColorFilter("all"));
   }
   if (manuscriptFilter !== "both") {
-    addChip("manuscripts", "Manuscripts", manuscriptFilter === "only" ? "Only" : "None", () => setManuscriptFilter("both"));
+    addMoreChip("manuscripts", "Manuscripts", manuscriptFilter === "only" ? "Only" : "None", () => setManuscriptFilter("both"));
   }
   if (reviewedFilter !== "all") {
-    addChip("reviewed", "Review Status", reviewedFilter === "reviewed" ? "Reviewed" : "Unreviewed", () => setReviewedFilter("all"));
+    // Only editors have the Review Status control; for anyone else the chip alone shows it.
+    (isEditor ? addMoreChip : addChip)("reviewed", "Review Status", reviewedFilter === "reviewed" ? "Reviewed" : "Unreviewed", () => setReviewedFilter("all"));
   }
-  if (imagesOnly) addChip("images", "Images Only", "", () => setImagesOnly(false));
-  if (coversOnly) addChip("covers", "Has Covers", "", () => setCoversOnly(false));
-  if (institutionalOnly) addChip("institutional", "Institutional Only", "", () => setInstitutionalOnly(false));
+  if (imagesOnly) addMoreChip("images", "Images Only", "", () => setImagesOnly(false));
+  if (coversOnly) addMoreChip("covers", "Has Covers", "", () => setCoversOnly(false));
+  if (institutionalOnly) addMoreChip("institutional", "Institutional Only", "", () => setInstitutionalOnly(false));
+
+  // A filter that is set is never hidden: when one under "More filters" becomes set (an address
+  // that carries it, Back from a Marking), the section opens. Adjusted during render, React's
+  // pattern for state that follows other state, so the page is never painted with it closed.
+  // The viewer may close it again: the chips and the count on the button still show what is set.
+  if (moreFiltersSet !== moreFiltersSeen) {
+    setMoreFiltersSeen(moreFiltersSet);
+    if (moreFiltersSet > moreFiltersSeen) setMoreFiltersOpen(true);
+  }
+  // Nor is an error message. A year that is out of range makes no chip and is not counted, so
+  // with the section closed nothing would say why the list did not change: while one shows,
+  // the section is open (an address can carry such a year) and its button will not close it.
+  const moreFiltersHasError = !!beginYearError || !!endYearError;
+  if (moreFiltersHasError && !moreFiltersOpen) setMoreFiltersOpen(true);
+  const toggleMoreFilters = () => {
+    if (moreFiltersHasError) {
+      // The press is answered, not ignored: it goes to the field that needs correcting.
+      (beginYearError ? beginYearInputRef : endYearInputRef).current?.focus();
+      return;
+    }
+    setMoreFiltersOpen((open) => !open);
+  };
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -1081,13 +959,7 @@ const Search = () => {
                   </div>
 
                   <div className="space-y-2">
-                    <SortableLabel
-                      htmlFor="state"
-                      label={regionLabel}
-                      field="state"
-                      currentSort={catalogSort}
-                      onToggle={toggleSort}
-                    />
+                    <Label htmlFor="state">{regionLabel}</Label>
                     <SearchableSelect
                       id="state"
                       value={stateFilter}
@@ -1105,13 +977,7 @@ const Search = () => {
                   </div>
 
                   <div className="space-y-2">
-                    <SortableLabel
-                      htmlFor="town"
-                      label="Town"
-                      field="town"
-                      currentSort={catalogSort}
-                      onToggle={toggleSort}
-                    />
+                    <Label htmlFor="town">Town</Label>
                     <Input
                       id="town"
                       placeholder="Enter town name..."
@@ -1120,297 +986,288 @@ const Search = () => {
                     />
                   </div>
 
-                  <div className="space-y-2">
-                    <Label htmlFor="citation-reference">Citation</Label>
-                    <SearchableSelect
-                      id="citation-reference"
-                      value={referenceWorkFilter}
-                      onValueChange={setReferenceWorkFilter}
-                      placeholder="All References"
-                      allOption={{ value: "all", label: "All References" }}
-                      options={referenceWorkOptions}
-                      loading={referenceWorkOptionsLoading}
-                      error={!!referenceWorkOptionsError}
-                      errorMessage="Failed to load references"
-                      searchPlaceholder="Search reference code or name..."
-                      emptyMessage="No reference found."
-                      aria-label="Filter by citation reference work"
-                    />
-                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-full justify-between"
+                    aria-expanded={moreFiltersOpen}
+                    aria-controls={MORE_FILTERS_ID}
+                    onClick={toggleMoreFilters}
+                  >
+                    {moreFiltersSet > 0 ? `More filters (${moreFiltersSet} set)` : "More filters"}
+                    <ChevronDown className={cn("h-4 w-4", moreFiltersOpen && "rotate-180")} aria-hidden="true" />
+                  </Button>
+                  {/* Always in the page, so the button has something to point at; empty and `hidden`
+                      while closed, so its filters are out of the Tab order and unseen by screen readers. */}
+                  <div id={MORE_FILTERS_ID} hidden={!moreFiltersOpen} className="space-y-4">
+                    {moreFiltersOpen && (
+                      <>
+                        <div className="space-y-2">
+                          <Label htmlFor="citation-reference">Citation</Label>
+                          <SearchableSelect
+                            id="citation-reference"
+                            value={referenceWorkFilter}
+                            onValueChange={setReferenceWorkFilter}
+                            placeholder="All References"
+                            allOption={{ value: "all", label: "All References" }}
+                            options={referenceWorkOptions}
+                            loading={referenceWorkOptionsLoading}
+                            error={!!referenceWorkOptionsError}
+                            errorMessage="Failed to load references"
+                            searchPlaceholder="Search reference code or name..."
+                            emptyMessage="No reference found."
+                            aria-label="Filter by citation reference work"
+                          />
+                        </div>
 
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <SortableLabel
-                        htmlFor="beginYear"
-                        label="Begin Year"
-                        field="earliest"
-                        currentSort={catalogSort}
-                        onToggle={toggleSort}
-                      />
-                      <Input
-                        id="beginYear"
-                        type="number"
-                        placeholder={String(minYear)}
-                        inputMode="numeric"
-                        value={beginYear}
-                        onChange={(e) => {
-                          const v = e.target.value.replace(/\D/g, "").slice(0, 4);
-                          setBeginYear(v);
-                        }}
-                        className={cn(
-                          "[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none",
-                          beginYearError ? "border-destructive" : ""
+                        <div className="grid grid-cols-2 gap-4">
+                          <div className="space-y-2">
+                            <Label htmlFor="beginYear">Begin Year</Label>
+                            <Input
+                              ref={beginYearInputRef}
+                              id="beginYear"
+                              type="number"
+                              placeholder={String(minYear)}
+                              inputMode="numeric"
+                              value={beginYear}
+                              onChange={(e) => {
+                                const v = e.target.value.replace(/\D/g, "").slice(0, 4);
+                                setBeginYear(v);
+                              }}
+                              className={cn(
+                                "[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none",
+                                beginYearError ? "border-destructive" : ""
+                              )}
+                            />
+                            {beginYearError && (
+                              <p className="text-sm text-destructive">{beginYearError}</p>
+                            )}
+                          </div>
+                          <div className="space-y-2">
+                            <Label htmlFor="endYear">End Year</Label>
+                            <Input
+                              ref={endYearInputRef}
+                              id="endYear"
+                              type="number"
+                              placeholder={String(maxYear)}
+                              inputMode="numeric"
+                              value={endYear}
+                              onChange={(e) => {
+                                const v = e.target.value.replace(/\D/g, "").slice(0, 4);
+                                setEndYear(v);
+                              }}
+                              className={cn(
+                                "[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none",
+                                endYearError ? "border-destructive" : ""
+                              )}
+                            />
+                            {endYearError && (
+                              <p className="text-sm text-destructive">{endYearError}</p>
+                            )}
+                          </div>
+                        </div>
+
+                        {manuscriptFilter !== "only" && (
+                          <div className="space-y-2">
+                            <Label htmlFor="shape">Shape</Label>
+                            <SearchableSelect
+                              id="shape"
+                              value={shapeFilter}
+                              onValueChange={setShapeFilter}
+                              placeholder="All Shapes"
+                              allOption={{ value: "all", label: "All Shapes" }}
+                              options={Array.isArray(shapeOptions) ? shapeOptions : []}
+                              loading={isLoadingFilters}
+                              error={!!filterError}
+                              errorMessage="Failed to load shapes"
+                              searchPlaceholder="Search shapes..."
+                              emptyMessage="No shape found."
+                              aria-label="Filter by shape"
+                            />
+                          </div>
                         )}
-                      />
-                      {beginYearError && (
-                        <p className="text-sm text-destructive">{beginYearError}</p>
-                      )}
-                    </div>
-                    <div className="space-y-2">
-                      <SortableLabel
-                        htmlFor="endYear"
-                        label="End Year"
-                        field="latest"
-                        currentSort={catalogSort}
-                        onToggle={toggleSort}
-                      />
-                      <Input
-                        id="endYear"
-                        type="number"
-                        placeholder={String(maxYear)}
-                        inputMode="numeric"
-                        value={endYear}
-                        onChange={(e) => {
-                          const v = e.target.value.replace(/\D/g, "").slice(0, 4);
-                          setEndYear(v);
-                        }}
-                        className={cn(
-                          "[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none",
-                          endYearError ? "border-destructive" : ""
+
+                        {manuscriptFilter !== "only" && (isCircleShape ? (
+                          <div className="space-y-2">
+                            <Label htmlFor="diameterFilter">Diameter (mm)</Label>
+                            <Input
+                              id="diameterFilter"
+                              type="text"
+                              placeholder="Any"
+                              inputMode="decimal"
+                              value={heightFilter}
+                              onChange={(e) => {
+                                let v = e.target.value.replace(/[^0-9.]/g, "");
+                                const firstDot = v.indexOf(".");
+                                if (firstDot !== -1) {
+                                  v = v.slice(0, firstDot + 1) + v.slice(firstDot + 1).replace(/\./g, "");
+                                }
+                                setHeightFilter(v);
+                                setWidthFilter(v);
+                              }}
+                              className="[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                              aria-label="Filter by diameter in millimeters"
+                            />
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-2 gap-4">
+                            <div className="space-y-2">
+                              <Label htmlFor="heightFilter">Height (mm)</Label>
+                              <Input
+                                id="heightFilter"
+                                type="text"
+                                placeholder="Any"
+                                inputMode="decimal"
+                                value={heightFilter}
+                                onChange={(e) => {
+                                  let v = e.target.value.replace(/[^0-9.]/g, "");
+                                  const firstDot = v.indexOf(".");
+                                  if (firstDot !== -1) {
+                                    v = v.slice(0, firstDot + 1) + v.slice(firstDot + 1).replace(/\./g, "");
+                                  }
+                                  setHeightFilter(v);
+                                }}
+                                className="[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                aria-label="Filter by height in millimeters"
+                              />
+                            </div>
+                            <div className="space-y-2">
+                              <Label htmlFor="widthFilter">Width (mm)</Label>
+                              <Input
+                                id="widthFilter"
+                                type="text"
+                                placeholder="Any"
+                                inputMode="decimal"
+                                value={widthFilter}
+                                onChange={(e) => {
+                                  let v = e.target.value.replace(/[^0-9.]/g, "");
+                                  const firstDot = v.indexOf(".");
+                                  if (firstDot !== -1) {
+                                    v = v.slice(0, firstDot + 1) + v.slice(firstDot + 1).replace(/\./g, "");
+                                  }
+                                  setWidthFilter(v);
+                                }}
+                                className="[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                aria-label="Filter by width in millimeters"
+                              />
+                            </div>
+                          </div>
+                        ))}
+
+                        <div className="space-y-2">
+                          <Label htmlFor="mark-type">Type</Label>
+                          <Select value={typeFilter} onValueChange={setTypeFilter}>
+                            <SelectTrigger id="mark-type">
+                              <SelectValue placeholder="All Types" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="all">All Types</SelectItem>
+                              <SelectItem value="townmark">Townmark</SelectItem>
+                              <SelectItem value="ratemark">Ratemark</SelectItem>
+                              <SelectItem value="auxmark">Auxmark</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        <div className="space-y-2">
+                          <Label htmlFor="color">Color</Label>
+                          <SearchableSelect
+                            id="color"
+                            value={colorFilter}
+                            onValueChange={setColorFilter}
+                            placeholder="All Colors"
+                            allOption={{ value: "all", label: "All Colors" }}
+                            options={Array.isArray(colorOptions) ? colorOptions : []}
+                            loading={isLoadingFilters}
+                            error={!!filterError}
+                            errorMessage="Failed to load colors"
+                            searchPlaceholder="Search colors..."
+                            emptyMessage="No color found."
+                            aria-label="Filter by color"
+                          />
+                        </div>
+
+                        <div className="space-y-2">
+                          <Label htmlFor="manuscripts">Show Manuscripts</Label>
+                          <Select
+                            value={manuscriptFilter}
+                            onValueChange={(v) => setManuscriptFilter(v as "both" | "only" | "none")}
+                          >
+                            <SelectTrigger id="manuscripts" aria-label="Show manuscripts">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="both">Both (Default)</SelectItem>
+                              <SelectItem value="only">Only</SelectItem>
+                              <SelectItem value="none">None</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        {isEditor && (
+                          <div className="space-y-2">
+                            <Label htmlFor="reviewed">Review Status</Label>
+                            <Select
+                              value={reviewedFilter}
+                              onValueChange={(v) =>
+                                setReviewedFilter(v as "all" | "reviewed" | "unreviewed")
+                              }
+                            >
+                              <SelectTrigger id="reviewed" aria-label="Filter by review status">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="all">All (Default)</SelectItem>
+                                <SelectItem value="reviewed">Reviewed</SelectItem>
+                                <SelectItem value="unreviewed">Unreviewed</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
                         )}
-                      />
-                      {endYearError && (
-                        <p className="text-sm text-destructive">{endYearError}</p>
-                      )}
-                    </div>
-                  </div>
 
-                  {manuscriptFilter !== "only" && (
-                    <div className="space-y-2">
-                      <SortableLabel
-                        htmlFor="shape"
-                        label="Shape"
-                        field="shape"
-                        currentSort={catalogSort}
-                        onToggle={toggleSort}
-                      />
-                      <SearchableSelect
-                        id="shape"
-                        value={shapeFilter}
-                        onValueChange={setShapeFilter}
-                        placeholder="All Shapes"
-                        allOption={{ value: "all", label: "All Shapes" }}
-                        options={Array.isArray(shapeOptions) ? shapeOptions : []}
-                        loading={isLoadingFilters}
-                        error={!!filterError}
-                        errorMessage="Failed to load shapes"
-                        searchPlaceholder="Search shapes..."
-                        emptyMessage="No shape found."
-                        aria-label="Filter by shape"
-                      />
-                    </div>
-                  )}
-
-                  {manuscriptFilter !== "only" && (isCircleShape ? (
-                    <div className="space-y-2">
-                      <Label htmlFor="diameterFilter">Diameter (mm)</Label>
-                      <Input
-                        id="diameterFilter"
-                        type="text"
-                        placeholder="Any"
-                        inputMode="decimal"
-                        value={heightFilter}
-                        onChange={(e) => {
-                          let v = e.target.value.replace(/[^0-9.]/g, "");
-                          const firstDot = v.indexOf(".");
-                          if (firstDot !== -1) {
-                            v = v.slice(0, firstDot + 1) + v.slice(firstDot + 1).replace(/\./g, "");
-                          }
-                          setHeightFilter(v);
-                          setWidthFilter(v);
-                        }}
-                        className="[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                        aria-label="Filter by diameter in millimeters"
-                      />
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="space-y-2">
-                        <Label htmlFor="heightFilter">Height (mm)</Label>
-                        <Input
-                          id="heightFilter"
-                          type="text"
-                          placeholder="Any"
-                          inputMode="decimal"
-                          value={heightFilter}
-                          onChange={(e) => {
-                            let v = e.target.value.replace(/[^0-9.]/g, "");
-                            const firstDot = v.indexOf(".");
-                            if (firstDot !== -1) {
-                              v = v.slice(0, firstDot + 1) + v.slice(firstDot + 1).replace(/\./g, "");
-                            }
-                            setHeightFilter(v);
-                          }}
-                          className="[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                          aria-label="Filter by height in millimeters"
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="widthFilter">Width (mm)</Label>
-                        <Input
-                          id="widthFilter"
-                          type="text"
-                          placeholder="Any"
-                          inputMode="decimal"
-                          value={widthFilter}
-                          onChange={(e) => {
-                            let v = e.target.value.replace(/[^0-9.]/g, "");
-                            const firstDot = v.indexOf(".");
-                            if (firstDot !== -1) {
-                              v = v.slice(0, firstDot + 1) + v.slice(firstDot + 1).replace(/\./g, "");
-                            }
-                            setWidthFilter(v);
-                          }}
-                          className="[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                          aria-label="Filter by width in millimeters"
-                        />
-                      </div>
-                    </div>
-                  ))}
-
-                  <div className="space-y-2">
-                    <SortableLabel
-                      htmlFor="mark-type"
-                      label="Type"
-                      field="type"
-                      currentSort={catalogSort}
-                      onToggle={toggleSort}
-                    />
-                    <Select value={typeFilter} onValueChange={setTypeFilter}>
-                      <SelectTrigger id="mark-type">
-                        <SelectValue placeholder="All Types" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">All Types</SelectItem>
-                        <SelectItem value="townmark">Townmark</SelectItem>
-                        <SelectItem value="ratemark">Ratemark</SelectItem>
-                        <SelectItem value="auxmark">Auxmark</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <div className="space-y-2">
-                    <SortableLabel
-                      htmlFor="color"
-                      label="Color"
-                      field="color"
-                      currentSort={catalogSort}
-                      onToggle={toggleSort}
-                    />
-                    <SearchableSelect
-                      id="color"
-                      value={colorFilter}
-                      onValueChange={setColorFilter}
-                      placeholder="All Colors"
-                      allOption={{ value: "all", label: "All Colors" }}
-                      options={Array.isArray(colorOptions) ? colorOptions : []}
-                      loading={isLoadingFilters}
-                      error={!!filterError}
-                      errorMessage="Failed to load colors"
-                      searchPlaceholder="Search colors..."
-                      emptyMessage="No color found."
-                      aria-label="Filter by color"
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="manuscripts">Show Manuscripts</Label>
-                    <Select
-                      value={manuscriptFilter}
-                      onValueChange={(v) => setManuscriptFilter(v as "both" | "only" | "none")}
-                    >
-                      <SelectTrigger id="manuscripts" aria-label="Show manuscripts">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="both">Both (Default)</SelectItem>
-                        <SelectItem value="only">Only</SelectItem>
-                        <SelectItem value="none">None</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  {isEditor && (
-                    <div className="space-y-2">
-                      <Label htmlFor="reviewed">Review Status</Label>
-                      <Select
-                        value={reviewedFilter}
-                        onValueChange={(v) =>
-                          setReviewedFilter(v as "all" | "reviewed" | "unreviewed")
-                        }
-                      >
-                        <SelectTrigger id="reviewed" aria-label="Filter by review status">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="all">All (Default)</SelectItem>
-                          <SelectItem value="reviewed">Reviewed</SelectItem>
-                          <SelectItem value="unreviewed">Unreviewed</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  )}
-
-                  <div className="space-y-3 pt-2">
-                    <div className="flex items-center space-x-2">
-                      <Checkbox
-                        id="imagesOnly"
-                        checked={imagesOnly}
-                        onCheckedChange={(checked) => setImagesOnly(checked as boolean)}
-                      />
-                      <label
-                        htmlFor="imagesOnly"
-                        className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
-                      >
-                        Images Only
-                      </label>
-                    </div>
-                    <div className="flex items-center space-x-2">
-                      <Checkbox
-                        id="coversOnly"
-                        checked={coversOnly}
-                        onCheckedChange={(checked) => setCoversOnly(checked as boolean)}
-                      />
-                      <label
-                        htmlFor="coversOnly"
-                        className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
-                      >
-                        Has Covers
-                      </label>
-                    </div>
-                    <div className="flex items-center space-x-2">
-                      <Checkbox
-                        id="institutionalOnly"
-                        checked={institutionalOnly}
-                        onCheckedChange={(checked) => setInstitutionalOnly(checked as boolean)}
-                      />
-                      <label
-                        htmlFor="institutionalOnly"
-                        className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
-                      >
-                        Institutional Only
-                      </label>
-                    </div>
+                        <div className="space-y-3 pt-2">
+                          <div className="flex items-center space-x-2">
+                            <Checkbox
+                              id="imagesOnly"
+                              checked={imagesOnly}
+                              onCheckedChange={(checked) => setImagesOnly(checked as boolean)}
+                            />
+                            <label
+                              htmlFor="imagesOnly"
+                              className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
+                            >
+                              Images Only
+                            </label>
+                          </div>
+                          <div className="flex items-center space-x-2">
+                            <Checkbox
+                              id="coversOnly"
+                              checked={coversOnly}
+                              onCheckedChange={(checked) => setCoversOnly(checked as boolean)}
+                            />
+                            <label
+                              htmlFor="coversOnly"
+                              className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
+                            >
+                              Has Covers
+                            </label>
+                          </div>
+                          <div className="flex items-center space-x-2">
+                            <Checkbox
+                              id="institutionalOnly"
+                              checked={institutionalOnly}
+                              onCheckedChange={(checked) => setInstitutionalOnly(checked as boolean)}
+                            />
+                            <label
+                              htmlFor="institutionalOnly"
+                              className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
+                            >
+                              Institutional Only
+                            </label>
+                          </div>
+                        </div>
+                      </>
+                    )}
                   </div>
                   {/* Enter needs a submit button to act through; the filters also apply as they
                       change, so it is kept out of sight and out of the Tab order. */}
@@ -1447,15 +1304,16 @@ const Search = () => {
                   {/* In the page before its text changes, so the new count is announced (ARIA22). */}
                   <p role="status" className="sr-only">{resultsAnnouncement}</p>
                 </div>
-                {/* flex-wrap: at 320 px (400 % zoom) Submit New Marking moves under the view toggles
-                    instead of pushing the page sideways (WCAG 1.4.10). */}
-                <div className="flex flex-wrap items-center gap-2">
+                {/* flex-wrap: at 320 px (400 % zoom) the view toggles and Submit New Marking move
+                    under the Sort menu instead of pushing the page sideways (WCAG 1.4.10). */}
+                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                   {refreshing && (
                     <div className="flex items-center gap-1 text-xs text-muted-foreground">
                       <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                       Updating...
                     </div>
                   )}
+                  <CatalogSortSelect sort={catalogSort} onChange={setCatalogSort} regionLabel={regionLabel} />
                   <div className="flex border border-border rounded-md" aria-label="Catalog result view mode">
                     <Button
                       type="button"
