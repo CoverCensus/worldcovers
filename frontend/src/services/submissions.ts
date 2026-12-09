@@ -363,6 +363,17 @@ function mapWriteResult(raw: unknown): SubmissionWriteResult {
   };
 }
 
+export interface SubmissionSendOptions {
+  /**
+   * Called as the request body goes up, with a whole percentage from 0 to
+   * 100. Only a form-data send reports, and the caller passes this only when
+   * a picture file is in the request: the pictures travel in the same request
+   * as the form, so this is the progress of the whole send, not of one
+   * picture.
+   */
+  onUploadProgress?: (percent: number) => void;
+}
+
 /**
  * POST /submissions/ -- submit a submission (new, draft, edit, or abandon).
  *
@@ -374,13 +385,28 @@ function mapWriteResult(raw: unknown): SubmissionWriteResult {
  */
 export async function createSubmission(
   body: SubmissionFormData | SubmissionRequest,
+  options?: SubmissionSendOptions,
 ): Promise<SubmissionWriteResult> {
   await ensureCsrfToken();
   const isMultipart = typeof FormData !== "undefined" && body instanceof FormData;
+  const report = options?.onUploadProgress;
   const res = await apiClient.post(
     "/submissions/",
     body,
-    isMultipart ? { timeout: SUBMISSION_UPLOAD_TIMEOUT_MS } : undefined,
+    isMultipart
+      ? {
+          timeout: SUBMISSION_UPLOAD_TIMEOUT_MS,
+          ...(report
+            ? {
+                onUploadProgress: (event: { loaded: number; total?: number }) => {
+                  // No total: the browser cannot say how far along it is.
+                  if (!event.total) return;
+                  report(Math.min(100, Math.max(0, Math.round((event.loaded / event.total) * 100))));
+                },
+              }
+            : {}),
+        }
+      : undefined,
   );
   return mapWriteResult(res.data);
 }

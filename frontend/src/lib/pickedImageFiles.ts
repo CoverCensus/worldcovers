@@ -6,6 +6,10 @@
 export const MAX_IMAGE_SIZE_MB = 100;
 export const ALLOWED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/jpg"];
 
+/** Said next to every "Choose pictures" button: what is accepted, and the other way in. */
+export const PICTURE_PICKER_HINT =
+  `PNG or JPG, up to ${MAX_IMAGE_SIZE_MB}MB each. You can also drag pictures onto this box.`;
+
 /** How many refused file names a message lists before it says "and N more". */
 const MAX_NAMES_LISTED = 5;
 

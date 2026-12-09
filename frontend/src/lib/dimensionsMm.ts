@@ -39,9 +39,31 @@ function legacyDimensionTextToWidthHeight(text: string): { width: string; height
   return null;
 }
 
-/** Allow digits and one decimal point; cap integer part at 6 digits, fractional at 2. */
-export function sanitizeMmInput(raw: string): string {
-  let s = raw.replace(/[^\d.]/g, "");
+/** Shown under a size box when what was entered cannot be read without guessing. */
+export const MM_DECIMAL_MARK_MESSAGE =
+  "Write the size with a point as the decimal mark, for example 34.5.";
+
+/** A full-width comma, as an East Asian keyboard types it. */
+const FULL_WIDTH_COMMA = /\uFF0C/g;
+
+/**
+ * What a size box holds after a keystroke or a paste, or null when the text
+ * cannot be read without guessing (the caller keeps the old value and shows
+ * MM_DECIMAL_MARK_MESSAGE).
+ *
+ * Digits and one decimal point; the whole part is capped at 6 digits and the
+ * fraction at 2. One comma with no point is a decimal comma, however many
+ * digits follow it: "34,5" is 34.5 and "34,500" is 34.50, typed or pasted. No
+ * marking or cover is a thousand millimetres across, so a comma is never read
+ * as a thousands mark (dropping it, as this once did, turned 34,5 into 345).
+ * More than one comma, or a comma together with a point ("1.234,5"), is
+ * refused.
+ */
+export function sanitizeMmInput(raw: string): string | null {
+  const text = raw.replace(FULL_WIDTH_COMMA, ",");
+  const commas = text.split(",").length - 1;
+  if (commas > 1 || (commas === 1 && text.includes("."))) return null;
+  let s = text.replace(",", ".").replace(/[^\d.]/g, "");
   const dot = s.indexOf(".");
   if (dot !== -1) {
     s = s.slice(0, dot + 1) + s.slice(dot + 1).replace(/\./g, "");

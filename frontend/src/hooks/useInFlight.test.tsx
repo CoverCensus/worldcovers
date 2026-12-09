@@ -16,9 +16,11 @@ it("refuses a second run while the first is going, even before a redraw", async 
   expect(task).toHaveBeenCalledTimes(1);
   expect(second).toBeUndefined();
   expect(result.current.inFlight).toBe(true);
+  expect(result.current.isRunning()).toBe(true);
 
   await act(async () => { finish(); });
   expect(result.current.inFlight).toBe(false);
+  expect(result.current.isRunning()).toBe(false);
 });
 
 it("lets go when the task throws, so the person can try again", async () => {

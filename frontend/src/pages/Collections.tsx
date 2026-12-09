@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
+import { useConfirmDialog } from "@/hooks/useConfirmDialog";
 import {
   listCollections,
   createCollection,
@@ -28,6 +29,8 @@ interface RegionOption {
 
 const Collections = () => {
   const { toast } = useToast();
+  // Asks before a Collection is removed, with worded buttons.
+  const { confirm: askFirst, dialog: confirmDialog } = useConfirmDialog();
   const [collections, setCollections] = useState<CollectionRecord[]>([]);
   const [regions, setRegions] = useState<RegionOption[]>([]);
   const [loading, setLoading] = useState(true);
@@ -131,9 +134,14 @@ const Collections = () => {
   };
 
   const onDelete = async (id: number, name: string) => {
-    if (!confirm(`Remove Collection "${name}"? Submissions referencing it will block removal.`)) {
-      return;
-    }
+    const confirmed = await askFirst({
+      title: `Remove the Collection "${name}"?`,
+      description:
+        "The Collection is removed for good. If any submission still refers to it, the server refuses and nothing changes.",
+      confirmLabel: "Remove Collection",
+      cancelLabel: "Keep Collection",
+    });
+    if (!confirmed) return;
     try {
       await deleteCollection(id);
       toast({ title: "Collection removed." });
@@ -191,6 +199,7 @@ const Collections = () => {
   return (
     <div className="min-h-screen flex flex-col">
       <Navigation />
+      {confirmDialog}
       <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 bg-background focus:outline-none">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           <div className="flex items-center justify-between mb-6">

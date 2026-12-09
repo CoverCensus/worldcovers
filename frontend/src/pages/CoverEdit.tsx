@@ -17,7 +17,7 @@ import {
   normalizeCoverType,
 } from "@/lib/coverTypes";
 import { FieldError } from "@/components/FieldError";
-import { fieldErrorProps } from "@/lib/fieldErrorProps";
+import { fieldErrorId, fieldErrorProps } from "@/lib/fieldErrorProps";
 import { useLocation, useNavigate, useParams, useSearchParams, type NavigateOptions, type To } from "react-router-dom";
 import { ArrowLeft, ChevronDown, Loader2, Upload } from "lucide-react";
 import { OpenFullSizeLink } from "@/components/OpenFullSizeLink";
@@ -59,6 +59,7 @@ import {
 import {
   ALLOWED_IMAGE_TYPES,
   MAX_IMAGE_SIZE_MB,
+  PICTURE_PICKER_HINT,
   refusedImagesMessage,
   sortPickedImageFiles,
 } from "@/lib/pickedImageFiles";
@@ -66,6 +67,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
 import { PartialDateFields } from "@/components/PartialDateFields";
+import { UploadProgress } from "@/components/UploadProgress";
 import { SimilarEntriesPanel } from "@/components/SimilarEntriesPanel";
 import { findSimilarCovers } from "@/lib/similarEntries";
 import { WrongImageKindWarning } from "@/components/WrongImageKindWarning";
@@ -225,7 +227,8 @@ type FieldErrorsShape = {
 const COVER_FIELD_SCROLL_ORDER: Array<{ key: keyof FieldErrorsShape; id: string }> = [
   { key: "type", id: "cover-type" },
   { key: "date", id: "cover-date" },
-  { key: "images", id: "cover-images-zone" },
+  // The button that opens the file picker: the hidden file input cannot take focus.
+  { key: "images", id: "cover-images-button" },
   { key: "referenceWorks", id: "cover-reference-works" },
   { key: "contributorComment", id: "contributor-comment" },
 ];
@@ -423,6 +426,8 @@ function CoverEditForm() {
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [dropActive, setDropActive] = useState(false);
+  // How far a send that carries pictures has got, 0 to 100; null between sends.
+  const [uploadPercent, setUploadPercent] = useState<number | null>(null);
 
   const [referenceWorks, setReferenceWorks] = useState<ReferenceWorkRecord[]>([]);
   const [referenceWorksLoading, setReferenceWorksLoading] = useState(true);
@@ -1333,7 +1338,13 @@ function CoverEditForm() {
         }
       }
 
-      const writeResult = await createSubmission(form);
+      // The Cover always goes as form data; it is big enough to report
+      // progress only when a new picture file is in it.
+      const carriesPictures = gallery.some((item) => item.kind === "pending");
+      const writeResult = await (carriesPictures
+        ? createSubmission(form, { onUploadProgress: setUploadPercent })
+        : createSubmission(form)
+      ).finally(() => setUploadPercent(null));
       // Saved on the server: each navigation below must not ask about unsaved
       // input. Leaving is allowed right before navigating (not here), so the
       // catch below can protect the input again if a later step throws.
@@ -1572,6 +1583,11 @@ function CoverEditForm() {
                   )}
 
                   <form onSubmit={handleFormSubmit} onKeyDownCapture={keepEnterFromSubmitting} className="space-y-6" noValidate>
+                    <p id="cover-required-fields-note" className="text-sm text-muted-foreground">
+                      Fields marked <span className="text-destructive" aria-hidden="true">*</span>
+                      <span className="sr-only">with a star</span> are required: Type, Date (or tick &ldquo;Date
+                      unknown&rdquo;), and a picture (or tick &ldquo;No image is available to upload&rdquo;).
+                    </p>
                     <div className="space-y-2">
                       <div className="flex items-center gap-1">
                         <Label htmlFor="cover-type">
@@ -1588,6 +1604,7 @@ function CoverEditForm() {
                       >
                         <SelectTrigger
                           id="cover-type"
+                          aria-required="true"
                           className={cn(fieldErrors.type && "border-destructive")}
                           {...fieldErrorProps("cover-type", fieldErrors.type)}
                         >
@@ -1606,13 +1623,15 @@ function CoverEditForm() {
 
                     <div className="space-y-3" id="cover-date">
                       <div className="flex items-center gap-1">
-                        <Label>
+                        <Label id="cover-date-label">
                           Date <span className="text-destructive" aria-hidden="true">*</span>
+                          <span className="sr-only"> (required)</span>
                         </Label>
                         <FieldHelp label="Date">{COVER_DATE_HELP}</FieldHelp>
                       </div>
                       <PartialDateFields
                         idPrefix="cover-date"
+                        labelledBy="cover-date-label"
                         value={coverDate}
                         onChange={(next) => {
                           setCoverDate(next);
@@ -1636,8 +1655,9 @@ function CoverEditForm() {
                     />
 
                     <div className="space-y-2" id="cover-images-zone">
-                      <Label>
+                      <Label id="cover-images-label">
                         Cover images <span className="text-destructive" aria-hidden="true">*</span>
+                        <span className="sr-only"> (required)</span>
                       </Label>
                       <input
                         ref={inputRef}
@@ -1647,20 +1667,11 @@ function CoverEditForm() {
                         className="hidden"
                         onChange={(e) => mergePickedFiles(e.target.files)}
                       />
+                      {/* The box only takes dropped files. It used to open the
+                          file picker on any click or key press inside it, with
+                          no button to say so; the picker now opens from the real
+                          button (WCAG 4.1.2, 2.1.1). */}
                       <div
-                        role="presentation"
-                        tabIndex={0}
-                        {...fieldErrorProps("cover-images", fieldErrors.images)}
-                        onKeyDown={(ev) => {
-                          // Only the zone's own key presses: a space typed in a
-                          // caption box inside it must not open the file picker.
-                          if (ev.target !== ev.currentTarget) return;
-                          if (ev.key === "Enter" || ev.key === " ") {
-                            ev.preventDefault();
-                            inputRef.current?.click();
-                          }
-                        }}
-                        onClick={() => inputRef.current?.click()}
                         onDragEnter={(e) => {
                           e.preventDefault();
                           setDropActive(true);
@@ -1679,29 +1690,40 @@ function CoverEditForm() {
                           mergePickedFiles(e.dataTransfer.files);
                         }}
                         className={cn(
-                          "rounded-lg border-2 border-dashed border-border bg-muted/20 px-3 py-6 sm:px-4 cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          "rounded-lg border-2 border-dashed border-border bg-muted/20 px-3 py-6 sm:px-4 transition-colors",
                           dropActive && "border-primary bg-muted/40",
                           fieldErrors.images && "border-destructive",
                         )}
                       >
-                        <div className="pointer-events-none flex flex-col items-center gap-2 text-center select-none">
+                        <div className="flex flex-col items-center gap-2 text-center">
                           <Upload className="h-10 w-10 text-muted-foreground" aria-hidden />
-                          <p className="text-sm text-muted-foreground">
-                            Click or drag images here (PNG or JPG -- max {MAX_IMAGE_SIZE_MB}MB each).
-                          </p>
+                          <Button
+                            id="cover-images-button"
+                            type="button"
+                            variant="outline"
+                            className="min-h-11"
+                            disabled={submitting}
+                            aria-invalid={fieldErrors.images ? true : undefined}
+                            aria-describedby={[
+                              "cover-images-label",
+                              "cover-images-hint",
+                              fieldErrors.images && fieldErrorId("cover-images"),
+                            ].filter(Boolean).join(" ")}
+                            onClick={() => inputRef.current?.click()}
+                          >
+                            {gallery.length > 0 ? "Add more pictures" : "Choose pictures"}
+                          </Button>
+                          <p id="cover-images-hint" className="text-sm text-muted-foreground">{PICTURE_PICKER_HINT}</p>
                         </div>
 
                         {imagesLoading ? (
-                          <div className="pointer-events-none flex items-center gap-2 text-sm text-muted-foreground mt-4 justify-center">
+                          <div className="flex items-center gap-2 text-sm text-muted-foreground mt-4 justify-center">
                             <Loader2 className="h-4 w-4 animate-spin" />
                             Loading images...
                           </div>
                         ) : (
                           gallery.length > 0 && (
-                            <div
-                              className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-6 pointer-events-auto"
-                              onClick={(ev) => ev.stopPropagation()}
-                            >
+                            <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-6">
                               {gallery.map((item, idx) => {
                                 const isDefault = idx === 0;
                                 const url =
@@ -2089,6 +2111,7 @@ function CoverEditForm() {
                       <FieldError fieldId="contributor-comment" message={fieldErrors.contributorComment} />
                     </div>
 
+                    <UploadProgress percent={uploadPercent} />
                     <div className="flex flex-col sm:flex-row gap-3 pt-2">
                       <Button
                         type="button"

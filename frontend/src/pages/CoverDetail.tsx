@@ -35,6 +35,7 @@ import { CoverRecordDetailFields } from "@/components/entry-detail/CoverRecordDe
 import { AssociatedMarkingPreviewCard } from "@/components/entry-detail/AssociatedMarkingPreviewCard";
 import type { EntryGalleryImage } from "@/components/entry-detail/types";
 import { useToast } from "@/hooks/use-toast";
+import { useConfirmDialog } from "@/hooks/useConfirmDialog";
 import { useAuth } from "@/hooks/useAuth";
 import {
   getImagesForSubject,
@@ -156,6 +157,8 @@ const CoverDetailPage = () => {
   const state = location.state as CoverDetailLocationState | undefined;
   const user = useAuth();
   const { toast } = useToast();
+  // Asks before a picture is deleted, with worded buttons.
+  const { confirm: askFirst, dialog: confirmDialog } = useConfirmDialog();
 
   const markingIdFromRoute = useMemo(() => {
     if (!markingIdParam) return null;
@@ -587,10 +590,14 @@ const CoverDetailPage = () => {
       if (coverPk == null) return;
       const image = images[index];
       if (!image || image.imageId <= 0) return;
-      const label = image.originalFilename || `image ${index + 1}`;
-      const confirmed = window.confirm(
-        `Delete ${label}? This removes the image from this cover.`,
-      );
+      const confirmed = await askFirst({
+        title: `Delete picture ${index + 1} from this Cover?`,
+        description: image.originalFilename
+          ? `"${image.originalFilename}" is removed from this Cover. This cannot be undone.`
+          : "The picture is removed from this Cover. This cannot be undone.",
+        confirmLabel: "Delete picture",
+        cancelLabel: "Keep picture",
+      });
       if (!confirmed) return;
       setDeletingImageId(image.imageId);
       try {
@@ -614,7 +621,7 @@ const CoverDetailPage = () => {
         setDeletingImageId(null);
       }
     },
-    [coverPk, images, toast],
+    [coverPk, images, toast, askFirst],
   );
 
   const requireAuth = (): boolean => {
@@ -990,6 +997,7 @@ const CoverDetailPage = () => {
   return (
     <>
       <PageTitle title={pageTitle} />
+      {confirmDialog}
       <EntryDetailLayout
         onBack={handleBack}
         eyebrow={originPlace ? `Cover - #${cover.id}` : `#${cover.id}`}

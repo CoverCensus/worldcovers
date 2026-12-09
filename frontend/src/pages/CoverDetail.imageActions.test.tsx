@@ -14,8 +14,8 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import CoverDetailPage from "./CoverDetail";
 import { useAuth } from "@/hooks/useAuth";
 import {
-  getCoverChangelog, getCoverMarkingsByCover, getImagesForSubject, loadAssociatedMarkingsForCover, rotateImage,
-  updateImageCaption,
+  deleteImage, getCoverChangelog, getCoverMarkingsByCover, getImagesForSubject, loadAssociatedMarkingsForCover,
+  rotateImage, updateImageCaption,
 } from "@/services/markings";
 
 jest.mock("@/assets/image-not-available.jpg", () => "image-not-available.jpg");
@@ -48,6 +48,7 @@ jest.mock("@/services/markings", () => ({
   getCoverChangelog: jest.fn().mockResolvedValue({ id: 7, events: [], versions: [] }),
   updateImageCaption: jest.fn().mockResolvedValue({ ok: true }),
   rotateImage: jest.fn().mockResolvedValue({ ok: true }),
+  deleteImage: jest.fn().mockResolvedValue({ ok: true }),
   getImagesForSubject: jest.fn().mockResolvedValue([
     {
       imageId: 10916,
@@ -177,5 +178,24 @@ describe("Cover page image actions", () => {
     await waitFor(() => expect(getCoverChangelog).toHaveBeenCalledTimes(2));
     expect(getImagesForSubject).toHaveBeenLastCalledWith({ subjectType: "COVER", subjectId: 7 });
     expect((getImagesForSubject as jest.Mock).mock.calls.length).toBeGreaterThan(1);
+  });
+
+  // Trello T137: a permanent delete asks in words, not with the browser's OK / Cancel.
+  it("asks before deleting a picture, and deletes only on the worded yes", async () => {
+    links.mockResolvedValue({ links: [], error: null });
+    markings.mockResolvedValue([]);
+    openPage();
+    fireEvent.click(await screen.findByRole("button", { name: /^Delete/ }));
+    const question = await screen.findByRole("alertdialog", { name: "Delete picture 1 from this Cover?" });
+    expect(question.textContent).toMatch(/"scan.jpg" is removed from this Cover/);
+
+    fireEvent.click(screen.getByRole("button", { name: "Keep picture" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(deleteImage).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Delete/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete picture" }));
+    await waitFor(() => expect(deleteImage).toHaveBeenCalledWith(10916));
+    expect(deleteImage).toHaveBeenCalledTimes(1);
   });
 });

@@ -29,6 +29,7 @@ import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import type { FormEvent, MouseEvent } from "react";
 import { FieldError } from "@/components/FieldError";
 import { fieldErrorId, fieldErrorProps } from "@/lib/fieldErrorProps";
+import { applyTownEdit, townDroppedMessage } from "@/lib/townInput";
 import { Link, useNavigate, useLocation, useSearchParams, useParams, type NavigateOptions, type To } from "react-router-dom";
 import { getColors, type ColorOption } from "@/services/colors";
 import { getShapes, type ShapeOption } from "@/services/shapes";
@@ -109,6 +110,7 @@ import { catalogHref } from "@/lib/catalogParams";
 import { withReturnTo } from "@/lib/returnTo";
 import { useAuth } from "@/hooks/useAuth";
 import {
+  MM_DECIMAL_MARK_MESSAGE,
   sanitizeMmInput,
   validateMmPair,
   submittedDataToWidthHeightStrings,
@@ -126,6 +128,8 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
 import { useInFlight } from "@/hooks/useInFlight";
+import { useConfirmDialog } from "@/hooks/useConfirmDialog";
+import { UploadProgress } from "@/components/UploadProgress";
 import { keepEnterFromSubmitting } from "@/lib/formKeys";
 import { APPROVAL_UNCERTAIN_NOTICE, isUncertainWrite, SEND_UNCERTAIN_NOTICE } from "@/lib/uncertainWrite";
 import { PictureTileActions } from "@/components/PictureTileActions";
@@ -137,7 +141,12 @@ import { SENT_STATE_KEY, readSentSummary, type SubmissionSentSummary } from "@/l
 import { useSimilarMarkings } from "@/hooks/useSimilarMarkings";
 import { SimilarEntriesPanel } from "@/components/SimilarEntriesPanel";
 import { describeSimilarMarking } from "@/lib/similarEntries";
-import { ALLOWED_IMAGE_TYPES, MAX_IMAGE_SIZE_MB, sortPickedImageFiles } from "@/lib/pickedImageFiles";
+import {
+  ALLOWED_IMAGE_TYPES,
+  MAX_IMAGE_SIZE_MB,
+  PICTURE_PICKER_HINT,
+  sortPickedImageFiles,
+} from "@/lib/pickedImageFiles";
 
 const SUBMISSION_IMAGES_BUCKET = "submission-images";
 /** Shown when the list loaded but a cited Reference Work is not in it; trying again cannot fix that. */
@@ -524,12 +533,19 @@ const Contribute = () => {
   const [townOptionsError, setTownOptionsError] = useState<string | null>(null);
   // One send at a time for every send button (Submit, Save as Draft, Submit &
   // Approve): the lock is taken before anything is awaited.
-  const { inFlight: submitting, run: runSend } = useInFlight();
+  const { inFlight: submitting, run: runSend, isRunning: sendIsRunning } = useInFlight();
+  // Asks before the draft is deleted or thrown away, with worded buttons.
+  const { confirm: askFirst, dialog: confirmDialog } = useConfirmDialog();
 
   // Form state - all fields shown on Submission Detail
   const [state, setState] = useState("");
 
   const [town, setTown] = useState("");
+  // Characters the Town/City box left out of what was typed since it last
+  // took focus; the line under the box names them.
+  const [townDropped, setTownDropped] = useState<string[]>([]);
+  // How far a send that carries pictures has got, 0 to 100; null between sends.
+  const [uploadPercent, setUploadPercent] = useState<number | null>(null);
   const [markingType, setMarkingType] = useState("");
   const [rateValue, setRateValue] = useState("");
   const [description, setDescription] = useState("");
@@ -700,8 +716,6 @@ const Contribute = () => {
   // Same roles canReviewSubmission accepts; see approveSubmittedEntry.
   const showSubmitAndApprove = isStateEditor;
 
-  /** Town/City: letters, spaces, hyphens, apostrophes only */
-  const sanitizeTown = (v: string) => v.replace(/[^a-zA-Z\s\-']/g, "");
   useEffect(() => {
     getColors()
       .then(setColorOptions)
@@ -1036,6 +1050,7 @@ const Contribute = () => {
         );
         setState(stateVal);
         setTown(townVal);
+        setTownDropped([]);
         setCountyId(getStr(sd.county_id));
         setCountyLabel(getStr(sd.county));
         setCountyProposed(getStr(sd.county_proposed));
@@ -1269,7 +1284,11 @@ const Contribute = () => {
     else if (typeRaw === "TOWNMARK") setMarkingType("TOWNMARK");
 
     setState(typeof data.state === "string" ? data.state : "");
-    setTown(sanitizeTown(typeof data.town === "string" ? data.town : ""));
+    // The stored name as it is: the Town/City filter applies to what is typed
+    // from here on, never to a name the catalog already holds.
+    setTown(typeof data.town === "string" ? data.town : "");
+    // The box was filled from the record, not typed: nothing was left out.
+    setTownDropped([]);
     // T70: the town's subregion county, when COUNTY is a subregion tier.
     const regionRows = Array.isArray(data.regions) ? (data.regions as Array<Record<string, unknown>>) : [];
     const countyRegion = showSubregionCounty
@@ -2285,6 +2304,10 @@ const Contribute = () => {
       }));
 
       const sendPendingCover = showPendingCoverSection && pendingCoverOn;
+      // A send is big enough to report progress only when a picture file is
+      // in it; an edit or a Cover section with no new picture is still sent
+      // as form data, but there is nothing to wait for.
+      const carriesPictures = allImageFiles.length > 0 || (sendPendingCover && pendingCoverFiles.length > 0);
       const dropPendingCover = showPendingCoverSection && !pendingCoverOn && isEditSubmission;
       if (allImageFiles.length > 0 || isEditMarking || sendPendingCover) {
         const form = new SubmissionFormData();
@@ -2501,7 +2524,10 @@ const Contribute = () => {
         };
       }
 
-      const result = await createSubmission(body);
+      const result = await (carriesPictures
+        ? createSubmission(body, { onUploadProgress: setUploadPercent })
+        : createSubmission(body)
+      ).finally(() => setUploadPercent(null));
       // Saved on the server: each navigation below must not ask about unsaved
       // input. Leaving is allowed right before navigating (not here), so the
       // catch below can protect the input again if a later step throws.
@@ -2682,14 +2708,21 @@ const Contribute = () => {
 
   // Discarding or deleting the draft being edited writes to that same draft,
   // so both take the send lock: neither can start while a save or submit is
-  // going, and no save or submit can start while one of them is.
-  const discardDraftAndStartFresh = () =>
-    runSend(async () => {
-      if (editSubmissionId == null || resumedEditMarkingId == null) return;
-      const ok = window.confirm(
-        "Discard this draft and start over from the current marking? Your saved draft will be deleted.",
-      );
-      if (!ok) return;
+  // going, and no save or submit can start while one of them is. The question
+  // comes first and the lock is taken on "yes", so the buttons are not shown
+  // as busy while the person is still deciding.
+  const discardDraftAndStartFresh = async () => {
+    if (editSubmissionId == null || resumedEditMarkingId == null || sendIsRunning()) return;
+    const ok = await askFirst({
+      title: "Discard this draft and start over?",
+      description:
+        "Your saved draft is deleted, and the form starts again from the Marking as it is in the catalog. " +
+        "This cannot be undone.",
+      confirmLabel: "Discard draft",
+      cancelLabel: "Keep draft",
+    });
+    if (!ok) return;
+    await runSend(async () => {
       setDiscardingDraft(true);
       try {
         await createSubmission({
@@ -2708,12 +2741,18 @@ const Contribute = () => {
         setDiscardingDraft(false);
       }
     });
+  };
 
-  const deleteDraft = () =>
-    runSend(async () => {
-      if (editSubmissionId == null) return;
-      const ok = window.confirm("Delete this draft? This can't be undone.");
-      if (!ok) return;
+  const deleteDraft = async () => {
+    if (editSubmissionId == null || sendIsRunning()) return;
+    const ok = await askFirst({
+      title: "Delete this draft?",
+      description: "The draft and everything entered in it are removed. This cannot be undone.",
+      confirmLabel: "Delete draft",
+      cancelLabel: "Keep draft",
+    });
+    if (!ok) return;
+    await runSend(async () => {
       setDeletingDraft(true);
       try {
         await deleteOwnSubmission(editSubmissionId);
@@ -2729,9 +2768,25 @@ const Contribute = () => {
         setDeletingDraft(false);
       }
     });
+  };
 
   const effectiveShapeLabel = String(shape ?? "").trim();
   const isCircularShape = isCircularType(effectiveShapeLabel);
+
+  // A keystroke or paste in a size box. Text that cannot be read without
+  // guessing (two commas, or a comma with a point) leaves the box as it was
+  // and says how to write it; anything else clears both size errors.
+  const enterMm = (raw: string, setValue: (next: string) => void, field: "widthMm" | "heightMm") => {
+    const next = sanitizeMmInput(raw);
+    if (next == null) {
+      setFieldErrors((prev) => ({ ...prev, [field]: MM_DECIMAL_MARK_MESSAGE }));
+      return;
+    }
+    setValue(next);
+    if (fieldErrors.widthMm || fieldErrors.heightMm) {
+      setFieldErrors((prev) => ({ ...prev, widthMm: undefined, heightMm: undefined }));
+    }
+  };
 
   const renderImageUploader = (label: string, helperText: string, required = false) => {
     const inputRef = markingFileInputRef;
@@ -2751,6 +2806,17 @@ const Contribute = () => {
     // never become the catalog Default from here.
     const currentImagesLead = isMarkingEditAction && currentMarkingImages.length > 0;
     const markingEditTargetId = isEditMarking ? editMarkingId : resumedEditMarkingId;
+    // The button that opens the file picker speaks for the whole picture
+    // field: its label, the accepted files, and any error.
+    const pickerButtonAria = {
+      "aria-invalid": (required && fieldErrors.images) || fieldErrors.imageTags ? (true as const) : undefined,
+      "aria-describedby": [
+        "marking-images-label",
+        "marking-images-hint",
+        required && fieldErrors.images && fieldErrorId("marking-images"),
+        fieldErrors.imageTags && fieldErrorId("marking-image-tags"),
+      ].filter(Boolean).join(" "),
+    };
     return (
       <div className="space-y-2">
         {currentImagesLead && (
@@ -2786,9 +2852,10 @@ const Contribute = () => {
             </p>
           </div>
         )}
-        <Label>
+        <Label id="marking-images-label">
           {label}
           {required ? <span className="text-destructive" aria-hidden="true"> *</span> : null}
+          {required ? <span className="sr-only"> (required)</span> : null}
         </Label>
         <FieldError fieldId="marking-images" message={required ? fieldErrors.images : undefined} />
         <FieldError fieldId="marking-image-tags" message={fieldErrors.imageTags} />
@@ -2801,34 +2868,19 @@ const Contribute = () => {
           className="hidden"
           onChange={handleImageChange}
         />
+        {/* The box only takes dropped files. It used to be one big button
+            holding the captions, tick-boxes and picture buttons, so a click in
+            any gap opened the file picker; the picker now opens from the real
+            button inside it (WCAG 4.1.2: no control nested in a control). */}
         <div
           id="marking-images-zone"
-          role="button"
-          tabIndex={0}
-          aria-invalid={(required && fieldErrors.images) || fieldErrors.imageTags ? true : undefined}
-          aria-describedby={
-            [
-              required && fieldErrors.images && fieldErrorId("marking-images"),
-              fieldErrors.imageTags && fieldErrorId("marking-image-tags"),
-            ].filter(Boolean).join(" ") || undefined
-          }
-          onClick={() => inputRef.current?.click()}
-          onKeyDown={(e) => {
-            // Only the zone's own key presses: Enter in a caption box or on a
-            // picture button inside it must not open the file picker.
-            if (e.target !== e.currentTarget) return;
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              inputRef.current?.click();
-            }
-          }}
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
             const dropped = Array.from(e.dataTransfer.files);
             if (dropped.length) processImageFiles(dropped);
           }}
-          className="border-2 border-dashed border-border rounded-lg p-3 sm:p-6 text-center hover:border-primary/50 transition-colors cursor-pointer"
+          className="border-2 border-dashed border-border rounded-lg p-3 sm:p-6 text-center"
         >
           {hasAnyImage ? (
             <div className="space-y-4">
@@ -2889,13 +2941,11 @@ const Contribute = () => {
                           type="checkbox"
                           className="h-4 w-4 accent-primary cursor-pointer"
                           checked={item.tracing}
-                          onClick={(e) => e.stopPropagation()}
                           onChange={(e) => setGalleryTracingAt(i, e.target.checked)}
                         />
                         <Label
                           htmlFor={`gallery-tracing-${item.key}`}
                           className="text-xs cursor-pointer"
-                          onClick={(e) => e.stopPropagation()}
                         >
                           Tracing
                         </Label>
@@ -2925,23 +2975,31 @@ const Contribute = () => {
                 (everything else is treated as a photograph).
               </p>
               <Button
+                id="marking-images-button"
                 type="button"
                 variant="outline"
                 className="min-h-11"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  inputRef.current?.click();
-                }}
+                {...pickerButtonAria}
+                onClick={() => inputRef.current?.click()}
               >
-                Add more images
+                Add more pictures
               </Button>
+              <p id="marking-images-hint" className="text-sm text-muted-foreground">{PICTURE_PICKER_HINT}</p>
             </div>
           ) : (
             <>
-              <Upload className="mx-auto h-10 w-10 text-muted-foreground mb-3" />
-              <p className="text-sm text-muted-foreground mb-2">
-                Click to upload or drag and drop (multiple allowed)
-              </p>
+              <Upload className="mx-auto h-10 w-10 text-muted-foreground mb-3" aria-hidden="true" />
+              <Button
+                id="marking-images-button"
+                type="button"
+                variant="outline"
+                className="min-h-11 mb-2"
+                {...pickerButtonAria}
+                onClick={() => inputRef.current?.click()}
+              >
+                Choose pictures
+              </Button>
+              <p id="marking-images-hint" className="text-sm text-muted-foreground mb-2">{PICTURE_PICKER_HINT}</p>
               <p className="text-sm text-muted-foreground">{helperText}</p>
             </>
           )}
@@ -3040,9 +3098,12 @@ const Contribute = () => {
     error: string | undefined,
   ) => (
     <div id={baseId} className="space-y-2">
-      <Label className="text-sm font-normal">{title}</Label>
+      {/* Names the three boxes below: two dates on one form are otherwise six
+          boxes called only Month, Day and Year. */}
+      <Label id={`${baseId}-label`} className="text-sm font-normal">{title}</Label>
       <PartialDateFields
         idPrefix={baseId}
+        labelledBy={`${baseId}-label`}
         value={value}
         onChange={(next) => {
           setValue(next);
@@ -3083,6 +3144,7 @@ const Contribute = () => {
       >
         <SelectTrigger
           id="marking-type"
+          aria-required="true"
           className={fieldErrors.markingType ? "border-destructive" : ""}
           {...fieldErrorProps("marking-type", fieldErrors.markingType)}
         >
@@ -3176,6 +3238,7 @@ const Contribute = () => {
         searchPlaceholder={`Search ${regionPluralLower}...`}
         emptyMessage={`No ${regionLower} found.`}
         aria-label={regionLabel}
+        aria-required
         triggerClassName={fieldErrors.state ? "border-destructive" : ""}
         {...fieldErrorProps("state", fieldErrors.state)}
       />
@@ -3247,15 +3310,26 @@ const Contribute = () => {
         list="town-suggestions"
         autoComplete="off"
         value={town}
+        onFocus={() => setTownDropped([])}
         onChange={(e) => {
-          setTown(sanitizeTown(e.target.value));
+          const edit = applyTownEdit(town, e.target.value);
+          setTown(edit.value);
+          if (edit.dropped.length > 0) {
+            setTownDropped((prev) => [...prev, ...edit.dropped.filter((char) => !prev.includes(char))]);
+          }
           if (fieldErrors.town) {
             setFieldErrors((prev) => ({ ...prev, town: undefined }));
           }
         }}
         placeholder={state ? "Type a town or pick a suggestion" : `Select ${regionLower} first`}
+        aria-required="true"
         // Only name the hint while it is on the page: a town-list error replaces it.
-        {...fieldErrorProps("town", fieldErrors.town, townOptionsError && state ? "town-list-error" : "town-hint")}
+        {...fieldErrorProps(
+          "town",
+          fieldErrors.town,
+          townOptionsError && state ? "town-list-error" : "town-hint",
+          townDropped.length > 0 && "town-dropped",
+        )}
         disabled={!state}
         className={fieldErrors.town ? "border-destructive" : ""}
       />
@@ -3272,6 +3346,15 @@ const Contribute = () => {
           Start typing to see suggestions for the selected state. Unrecognized names are accepted as new towns.
         </p>
       )}
+      {/* Always on the page, so a screen reader hears the line when it fills. */}
+      <p
+        id="town-dropped"
+        aria-live="polite"
+        aria-atomic="true"
+        className={townDropped.length > 0 ? "text-sm text-foreground" : "sr-only"}
+      >
+        {townDroppedMessage(townDropped)}
+      </p>
       <FieldError fieldId="town" message={fieldErrors.town} />
     </div>
   );
@@ -3295,6 +3378,7 @@ const Contribute = () => {
           }
         }}
         rows={3}
+        aria-required="true"
         className={fieldErrors.inscriptionText ? "border-destructive" : ""}
         {...fieldErrorProps("inscription-text", fieldErrors.inscriptionText, "inscription-text-hint")}
       />
@@ -3332,6 +3416,7 @@ const Contribute = () => {
           searchPlaceholder="Search shapes..."
           emptyMessage="No shape found."
           aria-label="Marking shape"
+          aria-required={!isManuscript}
           triggerClassName={fieldErrors.shape ? "border-destructive" : ""}
           {...fieldErrorProps("shape", fieldErrors.shape)}
         />
@@ -3532,6 +3617,7 @@ const Contribute = () => {
           id="rate-value"
           type="text"
           placeholder="e.g. 3 or 3.5"
+          aria-required="true"
           value={rateValue}
           onChange={(e) => {
             setRateValue(e.target.value);
@@ -3597,16 +3683,7 @@ const Contribute = () => {
                 inputMode="decimal"
                 placeholder="e.g. 34"
                 value={widthMm}
-                onChange={(e) => {
-                  setWidthMm(sanitizeMmInput(e.target.value));
-                  if (fieldErrors.widthMm || fieldErrors.heightMm) {
-                    setFieldErrors((prev) => ({
-                      ...prev,
-                      widthMm: undefined,
-                      heightMm: undefined,
-                    }));
-                  }
-                }}
+                onChange={(e) => enterMm(e.target.value, setWidthMm, "widthMm")}
                 className={fieldErrors.widthMm ? "border-destructive" : ""}
                 aria-label={isCircularShape ? "Diameter in millimetres" : "Width in millimetres"}
                 {...fieldErrorProps("width-mm", fieldErrors.widthMm, !isCircularShape && "size-hint")}
@@ -3622,16 +3699,7 @@ const Contribute = () => {
                   inputMode="decimal"
                   placeholder="e.g. 28"
                   value={heightMm}
-                  onChange={(e) => {
-                    setHeightMm(sanitizeMmInput(e.target.value));
-                    if (fieldErrors.widthMm || fieldErrors.heightMm) {
-                      setFieldErrors((prev) => ({
-                        ...prev,
-                        widthMm: undefined,
-                        heightMm: undefined,
-                      }));
-                    }
-                  }}
+                  onChange={(e) => enterMm(e.target.value, setHeightMm, "heightMm")}
                   className={fieldErrors.heightMm ? "border-destructive" : ""}
                   aria-label="Height in millimetres"
                   {...fieldErrorProps("height-mm", fieldErrors.heightMm, "size-hint")}
@@ -4061,6 +4129,7 @@ const Contribute = () => {
     <div className="min-h-screen flex flex-col">
       <Navigation />
       {unsavedGuard.dialog}
+      {confirmDialog}
       <AlertDialog open={confirmRemoveImagesOpen} onOpenChange={setConfirmRemoveImagesOpen}>
         <AlertDialogContent
           onCloseAutoFocus={(event) => {
@@ -4217,6 +4286,10 @@ const Contribute = () => {
                     {isStateEditor ? (
                       // Editors see the full form in its long-standing order.
                       <>
+                        <p id="required-fields-note" className="text-sm text-muted-foreground">
+                          Fields marked <span className="text-destructive" aria-hidden="true">*</span>
+                          <span className="sr-only">with a star</span> are required.
+                        </p>
                         {markingTypeField}
                         {manuscriptField}
                         {stateField}
@@ -4248,8 +4321,9 @@ const Contribute = () => {
                         <p id="required-fields-note" className="text-sm text-muted-foreground">
                           Fields marked <span className="text-destructive" aria-hidden="true">*</span>
                           <span className="sr-only">with a star</span> are required: a picture (or tick &ldquo;No image
-                          is available to upload&rdquo;), Marking Type, {regionLabel}, Town/City, the marking&apos;s text, and
-                          Shape unless the marking is a manuscript. Everything under &ldquo;Add more detail&rdquo; is optional.
+                          is available to upload&rdquo;), Marking Type, {regionLabel}, Town/City, the marking&apos;s text,
+                          Shape unless the marking is a manuscript, and the rate value for a Ratemark. Everything under
+                          &ldquo;Add more detail&rdquo; is optional.
                         </p>
                         {pictureField}
                         {markingTypeField}
@@ -4297,6 +4371,7 @@ const Contribute = () => {
                       </>
                     )}
 
+                    <UploadProgress percent={uploadPercent} />
                     <div className="flex flex-col sm:flex-row gap-3">
                       {!isPendingEditSubmission && (
                         <Button

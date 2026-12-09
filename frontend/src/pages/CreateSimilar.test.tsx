@@ -97,6 +97,21 @@ it("starts a new Marking from another without its identity, dates, or images", a
   expect(screen.queryByTestId("current-marking-images")).toBeNull();
 });
 
+// Trello T137: the Town/City filter applies to what is typed, not to a name the
+// catalog already holds, so a copy keeps the source's town as stored. Stripping
+// it used to send a second spelling of the same town.
+it("keeps the source Marking's town exactly as stored", async () => {
+  (getMarkingByIdRaw as jest.Mock).mockResolvedValue({
+    id: 7, code: "MO-9", type: "TOWNMARK", state: "VA", town: "St. Louis",
+    inscription_txt: "ST. LOUIS", images: [], citations: [],
+  });
+  open("/contribute?copy=7", "/contribute", <Contribute />);
+
+  expect(await screen.findByText(/Started from St\. Louis, VA/)).toBeTruthy();
+  await waitFor(() => expect((document.getElementById("town") as HTMLInputElement).value).toBe("St. Louis"));
+  expect(get(await saveDraft(), "town")).toBe("St. Louis");
+});
+
 it("starts a new Cover under the same Marking without the source's date, comment, or link", async () => {
   (getMarkingCovers as jest.Mock).mockResolvedValue({ covers: [{
     id: 50, isBackstamp: true, contributorComment: "Their note",

@@ -43,6 +43,8 @@ interface SearchableSelectProps {
   /** Set while the field has an error (see lib/fieldErrorProps). */
   "aria-invalid"?: boolean;
   "aria-describedby"?: string;
+  /** Announces the field as required; the visible star is hidden from screen readers. */
+  "aria-required"?: boolean;
 }
 
 /**
@@ -67,6 +69,7 @@ export function SearchableSelect({
   "aria-label": ariaLabel,
   "aria-invalid": ariaInvalid,
   "aria-describedby": ariaDescribedBy,
+  "aria-required": ariaRequired,
 }: SearchableSelectProps) {
   const [open, setOpen] = React.useState(false);
 
@@ -90,6 +93,7 @@ export function SearchableSelect({
           aria-label={ariaLabel ?? placeholder}
           aria-invalid={ariaInvalid}
           aria-describedby={ariaDescribedBy}
+          aria-required={ariaRequired}
            disabled={disabled || loading}
           className={cn(
             "w-full justify-between font-normal h-11 px-3 py-2 text-sm",

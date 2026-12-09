@@ -125,7 +125,7 @@ export function PendingCoverSection({
               onValueChange={(v) => set({ type: v })}
               disabled={disabled}
             >
-              <SelectTrigger id="pending-cover-type" className={cn(errors.type && "border-destructive")}>
+              <SelectTrigger id="pending-cover-type" aria-required="true" className={cn(errors.type && "border-destructive")}>
                 <SelectValue placeholder="Select cover type..." />
               </SelectTrigger>
               <SelectContent>
@@ -141,13 +141,15 @@ export function PendingCoverSection({
 
           <div className="space-y-2">
             <div className="flex items-center gap-1">
-              <Label>
+              <Label id="pending-cover-date-label">
                 Cover date <span className="text-destructive" aria-hidden="true">*</span>
+                <span className="sr-only"> (required)</span>
               </Label>
               <FieldHelp label="Cover date">{COVER_DATE_HELP}</FieldHelp>
             </div>
             <PartialDateFields
               idPrefix="pending-cover-date"
+              labelledBy="pending-cover-date-label"
               value={fields.date}
               onChange={(next) => set({ date: next })}
               disabled={disabled}

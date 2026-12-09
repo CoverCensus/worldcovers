@@ -120,35 +120,33 @@ it("does not invite a second send when the first one got no answer", async () =>
 
 // Deleting the draft writes to the same draft a send does, so the two share
 // the lock. Both clicks land before the page has redrawn anything as busy.
-it("does not delete the draft while a send is going", async () => {
-  const confirm = jest.spyOn(window, "confirm").mockReturnValue(true);
+it("does not even ask about deleting the draft while a send is going", async () => {
   (createSubmission as jest.Mock).mockImplementation(() => new Promise(() => {}));
   const draft = await resumeDraft();
-  const remove = screen.getByRole("button", { name: /delete draft/i });
+  const remove = screen.getByRole("button", { name: "Delete Draft" });
 
   act(() => {
     draft.click();
     remove.click();
   });
   await waitFor(() => expect(createSubmission).toHaveBeenCalledTimes(1));
-  expect(confirm).not.toHaveBeenCalled();
+  expect(screen.queryByRole("alertdialog")).toBeNull();
   expect(deleteOwnSubmission).not.toHaveBeenCalled();
-  confirm.mockRestore();
 });
 
 it("does not send while the draft is being deleted", async () => {
-  const confirm = jest.spyOn(window, "confirm").mockReturnValue(true);
   (deleteOwnSubmission as jest.Mock).mockImplementation(() => new Promise(() => {}));
+  const user = userEvent.setup();
   const draft = await resumeDraft();
-  const remove = screen.getByRole("button", { name: /delete draft/i });
+  await user.click(screen.getByRole("button", { name: "Delete Draft" }));
+  // The question's own button: a verb and its object, not "OK".
+  await user.click(await screen.findByRole("button", { name: "Delete draft" }));
+  await waitFor(() => expect(deleteOwnSubmission).toHaveBeenCalledTimes(1));
 
   act(() => {
-    remove.click();
     draft.click();
   });
-  await waitFor(() => expect(deleteOwnSubmission).toHaveBeenCalledTimes(1));
   expect(createSubmission).not.toHaveBeenCalled();
   // The Submit button does not claim a send is going.
   expect(screen.queryByRole("button", { name: "Submitting..." })).toBeNull();
-  confirm.mockRestore();
 });

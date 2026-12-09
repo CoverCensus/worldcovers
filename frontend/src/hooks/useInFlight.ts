@@ -13,6 +13,9 @@ import { useCallback, useRef, useState } from "react";
  * task that is really waiting: one that returns without awaiting (a failed
  * validation, a missing sign-in) never shows as busy, so the form's controls
  * do not blink disabled under the keyboard focus.
+ *
+ * `isRunning()` reads the lock itself, for a step that must not even begin
+ * (opening a "delete this?" question) while a send is going.
  */
 export function useInFlight() {
   const lock = useRef(false);
@@ -40,5 +43,7 @@ export function useInFlight() {
     }
   }, []);
 
-  return { inFlight, run };
+  const isRunning = useCallback(() => lock.current, []);
+
+  return { inFlight, run, isRunning };
 }
