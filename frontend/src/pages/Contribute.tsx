@@ -29,6 +29,12 @@ import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import type { FormEvent, MouseEvent } from "react";
 import { FieldError } from "@/components/FieldError";
 import { fieldErrorId, fieldErrorProps } from "@/lib/fieldErrorProps";
+import { FormErrorSummary } from "@/components/FormErrorSummary";
+import { useFormProblems, type FormProblem } from "@/hooks/useFormProblems";
+import { sortServerFieldErrors } from "@/lib/serverFieldErrors";
+import { focusTargetWithin } from "@/lib/focusTarget";
+import { workingButtonProps } from "@/lib/workingButton";
+import { SEND_BUSY_LABEL, sendActionFor, type SendAction } from "@/lib/sendAction";
 import { applyTownEdit, townDroppedMessage } from "@/lib/townInput";
 import { Link, useNavigate, useLocation, useSearchParams, useParams, type NavigateOptions, type To } from "react-router-dom";
 import { getColors, type ColorOption } from "@/services/colors";
@@ -145,6 +151,7 @@ import {
   ALLOWED_IMAGE_TYPES,
   MAX_IMAGE_SIZE_MB,
   PICTURE_PICKER_HINT,
+  refusedImagesMessage,
   sortPickedImageFiles,
 } from "@/lib/pickedImageFiles";
 
@@ -293,8 +300,58 @@ function normalizeMarkingTypeValue(raw: string): MarkingTypeValue | "" {
 
 const PAGE_NUMBER_RE = /^[A-Za-z0-9][A-Za-z0-9\s\-.,:;()/#]*$/;
 
-/** Field-error key -> element id, in DOM order (drives scroll-to-first-error). */
-const FIELD_ERROR_SCROLL_TARGETS: Array<[string, string]> = [
+/** The Marking form's field errors, by field. */
+type MarkingFieldErrors = {
+  markingType?: string;
+  state?: string;
+  town?: string;
+  shape?: string;
+  color?: string;
+  widthMm?: string;
+  heightMm?: string;
+  images?: string;
+  imageTags?: string;
+  lettering?: string;
+  dateFormat?: string;
+  inscriptionText?: string;
+  rateValue?: string;
+  erd?: string;
+  lrd?: string;
+};
+
+/**
+ * The server's name for a field -> this form's key for it, for errors the
+ * server reports by field. Citations have no key in the field-error map; the
+ * server's two citation fields are shown against the Reference Works section.
+ */
+const MARKING_SERVER_FIELDS: Readonly<Record<string, keyof MarkingFieldErrors | "referenceWorks">> = {
+  reference_work_ids: "referenceWorks",
+  reference_work_details: "referenceWorks",
+  type: "markingType",
+  state: "state",
+  town: "town",
+  shape: "shape",
+  shape_id: "shape",
+  color: "color",
+  color_id: "color",
+  width_mm: "widthMm",
+  height_mm: "heightMm",
+  inscription_txt: "inscriptionText",
+  lettering_id: "lettering",
+  lettering_style_id: "lettering",
+  date_format: "dateFormat",
+  date_format_id: "dateFormat",
+  rate_value: "rateValue",
+  images: "images",
+};
+
+/** Where the error summary sends someone for a problem with the pictures: the button, which can take focus. */
+const MARKING_IMAGES_TARGET = "marking-images-button";
+const REFERENCE_WORKS_TARGET = "marking-reference-works";
+const PENDING_COVER_IMAGES_TARGET = "pending-cover-images-button";
+
+/** Field-error key -> element id, in DOM order (drives the error summary's links). */
+const FIELD_ERROR_SCROLL_TARGETS: Array<[keyof MarkingFieldErrors, string]> = [
   ["markingType", "marking-type"],
   ["state", "state"],
   ["town", "town"],
@@ -308,21 +365,9 @@ const FIELD_ERROR_SCROLL_TARGETS: Array<[string, string]> = [
   ["heightMm", "height-mm"],
   ["lettering", "lettering"],
   ["rateValue", "rate-value"],
-  ["images", "marking-images-zone"],
+  ["images", MARKING_IMAGES_TARGET],
+  ["imageTags", MARKING_IMAGES_TARGET],
 ];
-
-function getFocusableTarget(el: HTMLElement): HTMLElement {
-  const primarySelector =
-    "input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [role='combobox']:not([disabled])";
-  if (el.matches(primarySelector)) {
-    return el;
-  }
-
-  const primary = el.querySelector<HTMLElement>(primarySelector);
-  if (primary) return primary;
-
-  return el.querySelector<HTMLElement>("button:not([disabled]), [tabindex]:not([tabindex='-1'])") ?? el;
-}
 
 /**
  * Opens every closed <details> around `el`, so a field folded under "Add more
@@ -339,45 +384,19 @@ function scrollAndFocusElement(el: HTMLElement | null): boolean {
   if (!el) return false;
   revealFoldedElement(el);
   el.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
-  const focusable = getFocusableTarget(el);
+  const focusable = focusTargetWithin(el);
   if (typeof focusable.focus === "function") {
     window.setTimeout(() => focusable.focus(), 300);
   }
   return true;
 }
 
-/** Scrolls to and focuses the first field with an error, in page order. */
-function scrollToFirstError(errors: Record<string, string | undefined>) {
-  // Page order, not list order: contributors see the picture first, editors last.
-  const withErrors = FIELD_ERROR_SCROLL_TARGETS
-    .filter(([key]) => errors[key])
-    .map(([, id]) => document.getElementById(id))
-    .filter((el): el is HTMLElement => el != null)
-    .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
-  scrollAndFocusElement(withErrors[0] ?? null);
-}
 
 type ReferenceDetailFieldErrors = {
   catalogNumber?: string;
   pageNumber?: string;
   citationUrl?: string;
 };
-
-function scrollToFirstReferenceDetailError(
-  selectedReferenceWorks: ReferenceWorkRecord[],
-  errors: Record<number, ReferenceDetailFieldErrors>,
-) {
-  for (const work of selectedReferenceWorks) {
-    const rowErrors = errors[work.id];
-    if (!rowErrors) continue;
-    const id = rowErrors.catalogNumber
-      ? `reference-catalog-number-${work.id}`
-      : rowErrors.pageNumber
-        ? `reference-page-${work.id}`
-        : `reference-url-${work.id}`;
-    if (scrollAndFocusElement(document.getElementById(id))) return;
-  }
-}
 
 /**
  * Per-image tag persisted on Submission.submitted_data. Marking-image
@@ -639,6 +658,9 @@ const Contribute = () => {
   // `submitting` is the send lock, which discard and delete also hold; the
   // Submit button says "Submitting..." only for a send.
   const sending = submitting && !discardingDraft && !deletingDraft;
+  // Which send button was pressed, so that one carries the "working" label (Trello T136).
+  const [sendAction, setSendAction] = useState<SendAction | null>(null);
+  const busyWith = sending ? sendAction : null;
   const [shape, setShape] = useState("");
   const [color, setColor] = useState("");
   const [widthMm, setWidthMm] = useState("");
@@ -675,23 +697,15 @@ const Contribute = () => {
   const [lrd, setLrd] = useState<PartialDateInput>({ ...EMPTY_PARTIAL_DATE });
   const [erdBaseline, setErdBaseline] = useState<PartialDateInput>({ ...EMPTY_PARTIAL_DATE });
   const [lrdBaseline, setLrdBaseline] = useState<PartialDateInput>({ ...EMPTY_PARTIAL_DATE });
-  const [fieldErrors, setFieldErrors] = useState<{
-    markingType?: string;
-    state?: string;
-    town?: string;
-    shape?: string;
-    color?: string;
-    widthMm?: string;
-    heightMm?: string;
-    images?: string;
-    imageTags?: string;
-    lettering?: string;
-    dateFormat?: string;
-    inscriptionText?: string;
-    rateValue?: string;
-    erd?: string;
-    lrd?: string;
-  }>({});
+  const [fieldErrors, setFieldErrors] = useState<MarkingFieldErrors>({});
+  // The error summary at the top of the form (Trello T136): shown after a
+  // failed send, built from the error maps below, and given focus.
+  const formProblems = useFormProblems();
+  // A problem with the "Make this a Cover" step, shown beside the pictures.
+  const [draftCoverProblem, setDraftCoverProblem] = useState<{ title: string; body: string } | null>(null);
+  // Pictures that were not added, named with the reason, under the picture button.
+  const [refusedImages, setRefusedImages] = useState<{ message: string; pick: number } | null>(null);
+  const refusedPickRef = useRef(0);
 
   const [letteringOptions, setLetteringOptions] = useState<LetteringOption[]>([]);
   const [dateFormatOptions, setDateFormatOptions] = useState<DateFormatOption[]>([]);
@@ -1709,6 +1723,7 @@ const Contribute = () => {
     );
     if (!item || draftCoverTargetId == null) return;
     const file = item.originalFile ?? item.file;
+    setDraftCoverProblem(null);
     try {
       const form = new SubmissionFormData();
       form.append("submission_kind", "cover");
@@ -1750,18 +1765,16 @@ const Contribute = () => {
       if (isUncertainWrite(err)) {
         // The draft may exist: a second click would make a second one, and
         // submitting would send the picture as a Marking image as well.
-        toast({
+        setDraftCoverProblem({
           title: DRAFT_COVER_FROM_EDIT.uncertainTitle,
-          description: DRAFT_COVER_FROM_EDIT.uncertainBody,
-          variant: "destructive",
+          body: DRAFT_COVER_FROM_EDIT.uncertainBody,
         });
         return;
       }
       const reason = err instanceof Error && err.message ? `${err.message} ` : "";
-      toast({
+      setDraftCoverProblem({
         title: DRAFT_COVER_FROM_EDIT.failedTitle,
-        description: `${reason}${DRAFT_COVER_FROM_EDIT.failedBody}`,
-        variant: "destructive",
+        body: `${reason}${DRAFT_COVER_FROM_EDIT.failedBody}`,
       });
     }
   };
@@ -1779,21 +1792,13 @@ const Contribute = () => {
   );
 
   const processImageFiles = (files: File[]) => {
-    const { accepted: toAdd, wrongType: rejectedType, tooLarge: rejectedSize } = sortPickedImageFiles(files);
-    if (rejectedType.length) {
-      toast({
-        title: "Invalid file type",
-        description: `Only PNG or JPG images are allowed. Skipped: ${rejectedType.join(", ")}`,
-        variant: "destructive",
-      });
-    }
-    if (rejectedSize.length) {
-      toast({
-        title: "File too large",
-        description: `Maximum size is ${MAX_IMAGE_SIZE_MB}MB per file. Skipped: ${rejectedSize.join(", ")}`,
-        variant: "destructive",
-      });
-    }
+    const sorted = sortPickedImageFiles(files);
+    const toAdd = sorted.accepted;
+    // Named under the picture button, with the reason, and kept there until the
+    // next pick (Trello T136): a toast was gone before it could be read.
+    const refusal = refusedImagesMessage(sorted);
+    refusedPickRef.current += 1;
+    setRefusedImages(refusal ? { message: refusal, pick: refusedPickRef.current } : null);
     if (toAdd.length === 0) return;
     setNoMarkingImage(false);
     if (fieldErrors.images) {
@@ -1987,30 +1992,109 @@ const Contribute = () => {
   // approve=true is the editor-only "Submit & Approve" button: create the
   // submission exactly as "Submit for Review" does, then approve it
   // (approveSubmittedEntry). It is ignored when saveAsDraft is true.
+  // The error summary's list, from the same maps that put a message beside
+  // each field: fix a field and its line leaves the list.
+  // The list of Reference Works matters only when this entry cites one: a
+  // failed load must not block an entry that has no citation.
+  const citationsWaiting = pendingReferenceWorkIds.length > 0;
+  const citationsUnchecked =
+    selectedReferenceWorks.length > 0 && (!referenceWorksFetched || referenceWorksError != null);
+  const citationsProblem =
+    citationsWaiting || citationsUnchecked
+      ? `Citations are not ready. ${
+          citedWorkMissing
+            ? CITED_WORK_MISSING_MESSAGE
+            : referenceWorksError
+              ? `${referenceWorksError} Choose Retry under Reference Works, then save again.`
+              : "Wait for the Reference Works to load before saving."
+        }`
+      : null;
+  const oversizedPictureProblem = gallery.some(
+    (item) => item.kind === "new" && item.file.size > MAX_IMAGE_SIZE_MB * 1024 * 1024,
+  )
+    ? `A picture is too large. Please remove or replace pictures over ${MAX_IMAGE_SIZE_MB}MB.`
+    : null;
+
+  const summaryProblems = useMemo<FormProblem[]>(() => {
+    const list: FormProblem[] = [];
+    for (const [key, targetId] of FIELD_ERROR_SCROLL_TARGETS) {
+      const message = fieldErrors[key];
+      if (message) list.push({ targetId, message });
+    }
+    if (oversizedPictureProblem) list.push({ targetId: MARKING_IMAGES_TARGET, message: oversizedPictureProblem });
+    if (citationsProblem) list.push({ targetId: REFERENCE_WORKS_TARGET, message: citationsProblem });
+    if (pendingCoverErrors.type) list.push({ targetId: "pending-cover-type", message: pendingCoverErrors.type });
+    if (pendingCoverErrors.date) list.push({ targetId: "pending-cover-date-month", message: pendingCoverErrors.date });
+    if (pendingCoverErrors.images) {
+      list.push({ targetId: PENDING_COVER_IMAGES_TARGET, message: pendingCoverErrors.images });
+    }
+    for (const work of selectedReferenceWorks) {
+      const row = referenceDetailErrorsById[work.id];
+      if (!row) continue;
+      if (row.catalogNumber) list.push({ targetId: `reference-catalog-number-${work.id}`, message: row.catalogNumber });
+      if (row.pageNumber) list.push({ targetId: `reference-page-${work.id}`, message: row.pageNumber });
+      if (row.citationUrl) list.push({ targetId: `reference-url-${work.id}`, message: row.citationUrl });
+    }
+    return [...list, ...formProblems.extra];
+  }, [
+    fieldErrors, pendingCoverErrors, referenceDetailErrorsById, selectedReferenceWorks, formProblems.extra,
+    citationsProblem, oversizedPictureProblem,
+  ]);
+
+  // A Cover-section problem leaves the list, and the section, when it is fixed:
+  // a type is chosen, a picture is added or "no image" is ticked, the date is
+  // changed, or the section is switched off (its fields are then gone).
+  const pendingCoverHasPicture =
+    pendingCoverFiles.length + pendingCoverSavedImages.length > 0 || pendingCoverFields.noImage;
+  const pendingCoverTypeChosen = pendingCoverFields.type.trim() !== "";
+  useEffect(() => {
+    setPendingCoverErrors((prev) => {
+      if (!prev.type && !prev.date && !prev.images) return prev;
+      if (!pendingCoverOn) return {};
+      const clearType = !!prev.type && pendingCoverTypeChosen;
+      const clearImages = !!prev.images && pendingCoverHasPicture;
+      if (!clearType && !clearImages) return prev;
+      return { ...prev, ...(clearType ? { type: undefined } : {}), ...(clearImages ? { images: undefined } : {}) };
+    });
+  }, [pendingCoverOn, pendingCoverTypeChosen, pendingCoverHasPicture]);
+  const pendingCoverDate = pendingCoverFields.date;
+  useEffect(() => {
+    // Runs when the date is edited, not when a send sets the error.
+    setPendingCoverErrors((prev) => (prev.date ? { ...prev, date: undefined } : prev));
+  }, [pendingCoverDate]);
+
+  // What only the server reported cannot be worked out again here, so it is
+  // dropped when the thing it was about changes.
+  const { clearAbout: clearProblemsAbout } = formProblems;
+  useEffect(() => clearProblemsAbout("pictures"), [gallery, clearProblemsAbout]);
+  useEffect(
+    () => clearProblemsAbout("citations"),
+    [selectedReferenceWorks, referenceDetailsById, clearProblemsAbout],
+  );
+
+  // A problem in a field folded under "Add more detail" would have its message
+  // out of sight: each failed send opens the sections its problems are in.
+  const revealedForSendRef = useRef(0);
+  useEffect(() => {
+    if (!formProblems.shown || revealedForSendRef.current === formProblems.focusKey) return;
+    revealedForSendRef.current = formProblems.focusKey;
+    for (const problem of summaryProblems) {
+      const el = document.getElementById(problem.targetId);
+      if (el) revealFoldedElement(el);
+    }
+  }, [formProblems.shown, formProblems.focusKey, summaryProblems]);
+
   const sendEntry = async (saveAsDraft: boolean, approve: boolean) => {
-    // The list of Reference Works matters only when this entry cites one: a
-    // failed load must not block an entry that has no citation.
-    const citationsWaiting = pendingReferenceWorkIds.length > 0;
-    const citationsUnchecked =
-      selectedReferenceWorks.length > 0 && (!referenceWorksFetched || referenceWorksError != null);
-    if (citationsWaiting || citationsUnchecked) {
-      toast({
-        title: "Citations are not ready",
-        description: citedWorkMissing
-          ? CITED_WORK_MISSING_MESSAGE
-          : referenceWorksError
-            ? `${referenceWorksError} Choose Retry under Reference Works, then save again.`
-            : "Wait for the Reference Works to load before saving.",
-        variant: "destructive",
-      });
+    formProblems.clear();
+    if (citationsProblem) {
+      // Listed from `citationsProblem` itself, so the line leaves once the works load.
+      formProblems.show();
       return;
     }
 
     if (!user) {
-      toast({
-        title: "Sign in required",
-        description: "Please sign in to submit entries.",
-        variant: "destructive",
+      formProblems.show({
+        notice: { title: "Sign in required", description: "Please sign in to submit entries." },
       });
       return;
     }
@@ -2176,33 +2260,17 @@ const Contribute = () => {
       }
     }
     setPendingCoverErrors(nextPendingCoverErrors);
-    if (Object.keys(errors).length > 0) {
+    // Every problem is listed at once, at the top of the form, each one a link
+    // to its field (Trello T136). Before, the form stopped at the first group
+    // and said the rest only in a toast.
+    const referenceDetailsBlock = !saveAsDraft && Object.keys(referenceDetailErrors).length > 0;
+    if (
+      Object.keys(errors).length > 0 ||
+      Object.keys(nextPendingCoverErrors).length > 0 ||
+      referenceDetailsBlock
+    ) {
       setFieldErrors(errors);
-      scrollToFirstError(errors);
-      return;
-    }
-    if (Object.keys(nextPendingCoverErrors).length > 0) {
-      toast({
-        title: "Finish the Cover section",
-        description: "The Cover submitted with this marking needs a type, a date and an image.",
-        variant: "destructive",
-      });
-      const pendingCoverTitle = document.getElementById("pending-cover-title");
-      if (pendingCoverTitle) {
-        revealFoldedElement(pendingCoverTitle);
-        pendingCoverTitle.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
-      }
-      return;
-    }
-
-
-    if (!saveAsDraft && Object.keys(referenceDetailErrors).length > 0) {
-      toast({
-        title: "Fix reference details",
-        description: "Check page number and citation URL fields for selected references.",
-        variant: "destructive",
-      });
-      scrollToFirstReferenceDetailError(selectedReferenceWorks, referenceDetailErrors);
+      formProblems.show();
       return;
     }
 
@@ -2249,13 +2317,9 @@ const Contribute = () => {
       if (caption !== (item.savedDescription ?? "").trim()) changedSavedCaptions[item.url] = caption;
     }
     const sendSavedCaptions = isEditSubmission && Object.keys(changedSavedCaptions).length > 0;
-    const oversized = allImageFiles.filter((f) => f.size > MAX_IMAGE_SIZE_MB * 1024 * 1024);
-    if (oversized.length) {
-      toast({
-        title: "Image too large",
-        description: `Please remove or replace images over ${MAX_IMAGE_SIZE_MB}MB.`,
-        variant: "destructive",
-      });
+    if (oversizedPictureProblem) {
+      // Listed from `oversizedPictureProblem` itself, so the line leaves with the picture.
+      formProblems.show();
       return;
     }
 
@@ -2676,21 +2740,45 @@ const Contribute = () => {
       // Nothing navigated: protect the input again.
       unsavedGuard.blockLeaving();
       if ((err as { status?: number })?.status === 413) {
-        toast({
-          title: "Image too large",
-          description: `The image file is too large for the server to accept. Please use an image under ${MAX_IMAGE_SIZE_MB}MB. If your image is already under ${MAX_IMAGE_SIZE_MB}MB, the server may have a lower limit-try a smaller file.`,
-          variant: "destructive",
+        formProblems.show({
+          extra: [{
+            targetId: MARKING_IMAGES_TARGET,
+            about: "pictures",
+            message: `A picture is too large for the server to accept. Please use pictures under ${MAX_IMAGE_SIZE_MB}MB; if yours already is, try a smaller file.`,
+          }],
         });
         return;
       }
       if (isUncertainWrite(err)) {
-        toast({ ...SEND_UNCERTAIN_NOTICE, variant: "destructive" });
+        formProblems.show({ notice: SEND_UNCERTAIN_NOTICE });
         return;
       }
-      toast({
-        title: "Submission failed",
-        description: err instanceof Error ? err.message : "Could not submit. Try again.",
-        variant: "destructive",
+      // What the server said about a field goes beside that field and into the
+      // list; anything else is one sentence at the top.
+      const { mapped, unknown } = sortServerFieldErrors(err, MARKING_SERVER_FIELDS);
+      const { referenceWorks: citationsMessage, ...fieldMessages } = mapped;
+      const hasFieldErrors = Object.keys(fieldMessages).length > 0;
+      if (hasFieldErrors) setFieldErrors((prev) => ({ ...prev, ...fieldMessages }));
+      const extra: FormProblem[] = citationsMessage
+        ? [{ targetId: REFERENCE_WORKS_TARGET, about: "citations", message: `Reference Works: ${citationsMessage}` }]
+        : [];
+      const placed = hasFieldErrors || extra.length > 0;
+      formProblems.show({
+        extra,
+        // Something about a field this form does not have, or about no field at all.
+        ...(placed && unknown.length === 0
+          ? {}
+          : {
+              notice: {
+                title: saveAsDraft ? "The draft was not saved" : "The submission was not sent",
+                description:
+                  unknown.length > 0
+                    ? unknown.join(" ")
+                    : err instanceof Error
+                      ? err.message
+                      : "Could not submit. Try again.",
+              },
+            }),
       });
     }
   };
@@ -2703,6 +2791,8 @@ const Contribute = () => {
     approve = false,
   ) => {
     e.preventDefault();
+    if (sendIsRunning()) return;
+    setSendAction(sendActionFor(saveAsDraft, approve));
     void runSend(() => sendEntry(saveAsDraft, approve));
   };
 
@@ -2732,10 +2822,11 @@ const Contribute = () => {
         unsavedGuard.allowLeaving();
         navigate(`/edit/${resumedEditMarkingId}`, { replace: true });
       } catch (err: unknown) {
-        toast({
-          title: "Could not discard draft",
-          description: err instanceof Error ? err.message : "Try again.",
-          variant: "destructive",
+        formProblems.show({
+          notice: {
+            title: "Could not discard draft",
+            description: err instanceof Error ? err.message : "Try again.",
+          },
         });
       } finally {
         setDiscardingDraft(false);
@@ -2760,10 +2851,11 @@ const Contribute = () => {
         unsavedGuard.allowLeaving();
         navigate(dashboardHref());
       } catch (err: unknown) {
-        toast({
-          title: "Could not delete draft",
-          description: err instanceof Error ? err.message : "Try again.",
-          variant: "destructive",
+        formProblems.show({
+          notice: {
+            title: "Could not delete draft",
+            description: err instanceof Error ? err.message : "Try again.",
+          },
         });
         setDeletingDraft(false);
       }
@@ -2859,6 +2951,11 @@ const Contribute = () => {
         </Label>
         <FieldError fieldId="marking-images" message={required ? fieldErrors.images : undefined} />
         <FieldError fieldId="marking-image-tags" message={fieldErrors.imageTags} />
+        {refusedImages && (
+          <p key={refusedImages.pick} role="alert" className="text-sm text-destructive">
+            {refusedImages.message}
+          </p>
+        )}
         <input
           ref={inputRef}
           id="marking-images-input"
@@ -3050,6 +3147,24 @@ const Contribute = () => {
             </div>
           ) : null}
         />
+        {draftCoverProblem && (
+          // Beside the pictures it concerns, and it stays until dismissed.
+          <Alert className="mt-3" variant="destructive" role="alert" data-testid="draft-cover-problem">
+            <AlertTitle>{draftCoverProblem.title}</AlertTitle>
+            <AlertDescription>
+              <p>{draftCoverProblem.body}</p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="mt-2"
+                onClick={() => setDraftCoverProblem(null)}
+              >
+                Dismiss
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
         {draftCoverNotice && (
           <Alert className="mt-3" role="status" data-testid="draft-cover-notice">
             <AlertTitle>{DRAFT_COVER_FROM_EDIT.savedTitle}</AlertTitle>
@@ -3729,6 +3844,7 @@ const Contribute = () => {
           <DropdownMenuTrigger asChild>
             <Button
               ref={referenceWorksTriggerRef}
+              id={REFERENCE_WORKS_TARGET}
               type="button"
               variant="outline"
               // Wraps rather than overflowing a 320 px screen with text spacing raised (WCAG 1.4.10, 1.4.12).
@@ -4265,10 +4381,10 @@ const Contribute = () => {
                           variant="outline"
                           size="sm"
                           className="border-amber-300 text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:text-amber-200 dark:hover:bg-amber-900/40"
-                          disabled={submitting || discardingDraft || editSubmissionId == null}
+                          {...workingButtonProps(discardingDraft, submitting || editSubmissionId == null)}
                           onClick={() => void discardDraftAndStartFresh()}
                         >
-                          Discard this draft and start fresh
+                          {discardingDraft ? "Discarding draft..." : "Discard this draft and start fresh"}
                         </Button>
                       </div>
                     </div>
@@ -4282,6 +4398,14 @@ const Contribute = () => {
                       className="space-y-6"
                       noValidate
                     >
+                    <FormErrorSummary
+                      shown={formProblems.shown}
+                      focusKey={formProblems.focusKey}
+                      notice={formProblems.notice}
+                      problems={summaryProblems}
+                      onGoTo={(targetId) => scrollAndFocusElement(document.getElementById(targetId))}
+                      onDismiss={formProblems.clear}
+                    />
                     {reviewBanner}
                     {isStateEditor ? (
                       // Editors see the full form in its long-standing order.
@@ -4378,12 +4502,12 @@ const Contribute = () => {
                           type="button"
                           variant="outline"
                           className="w-full sm:flex-1"
-                          disabled={submitting || noAssignedStates}
+                          {...workingButtonProps(busyWith === "draft", submitting || noAssignedStates)}
                           onClick={(e) => {
                             handleSubmit(e, true);
                           }}
                         >
-                          Save as Draft
+                          {busyWith === "draft" ? SEND_BUSY_LABEL.draft : "Save as Draft"}
                         </Button>
                       )}
                       <Button
@@ -4395,10 +4519,10 @@ const Contribute = () => {
                               ? "w-full sm:flex-1 bg-green-800 text-white hover:bg-green-900"
                               : "w-full sm:flex-1 bg-primary text-primary-foreground hover:bg-primary/90"
                         }
-                        disabled={submitting || noAssignedStates}
+                        {...workingButtonProps(busyWith === "submit", submitting || noAssignedStates)}
                       >
-                        {sending
-                          ? "Submitting..."
+                        {busyWith === "submit"
+                          ? SEND_BUSY_LABEL.submit
                           : showSubmitAndApprove
                             ? SUBMISSION_LABELS.action.submitForReview
                             : copy.button}
@@ -4407,12 +4531,12 @@ const Contribute = () => {
                         <Button
                           type="button"
                           className="w-full sm:flex-1 bg-green-800 text-white hover:bg-green-900"
-                          disabled={submitting || noAssignedStates}
+                          {...workingButtonProps(busyWith === "approve", submitting || noAssignedStates)}
                           onClick={(e) => {
                             handleSubmit(e, false, true);
                           }}
                         >
-                          {SUBMISSION_LABELS.action.submitAndApprove}
+                          {busyWith === "approve" ? SEND_BUSY_LABEL.approve : SUBMISSION_LABELS.action.submitAndApprove}
                         </Button>
                       )}
                       {isMarkingEditAction && (
@@ -4432,7 +4556,7 @@ const Contribute = () => {
                           type="button"
                           variant="destructive"
                           className="w-full sm:w-auto"
-                          disabled={submitting || deletingDraft}
+                          {...workingButtonProps(deletingDraft, submitting)}
                           onClick={() => void deleteDraft()}
                         >
                           <Trash2 className="mr-1.5 h-4 w-4" />
@@ -4440,6 +4564,17 @@ const Contribute = () => {
                         </Button>
                       </div>
                     )}
+                    {/* Said once when an action starts; the pressed button keeps focus. Not a
+                        role="status": the similar-entries panel is this form's one status region. */}
+                    <span aria-live="polite" className="sr-only">
+                      {busyWith
+                        ? SEND_BUSY_LABEL[busyWith]
+                        : deletingDraft
+                          ? "Deleting draft..."
+                          : discardingDraft
+                            ? "Discarding draft..."
+                            : ""}
+                    </span>
                   </form>
 
                   {isStateEditor && (

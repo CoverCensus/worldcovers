@@ -19,6 +19,8 @@ import { getMarkingByIdRaw, getMarkingCovers } from "@/services/markings";
 import { getCoverById } from "@/services/covers";
 
 const mockUser = { id: 1, role: "editor" };
+// Unmocked, this hook asks the real API which site it is on, and the open request keeps Jest alive.
+jest.mock("@/hooks/useSiteInfo", () => ({ useSiteInfo: () => null }));
 jest.mock("@/assets/image-not-available.jpg", () => "image-not-available.jpg");
 jest.mock("@/components/Navigation", () => ({ Navigation: () => null }));
 jest.mock("@/components/Footer", () => ({ Footer: () => null }));

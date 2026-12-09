@@ -9,6 +9,8 @@ import Contribute from "./Contribute";
 import { createSubmission } from "@/services/submissions";
 import { getMarkingByIdRaw } from "@/services/markings";
 
+// Unmocked, this hook asks the real API which site it is on, and the open request keeps Jest alive.
+jest.mock("@/hooks/useSiteInfo", () => ({ useSiteInfo: () => null }));
 jest.mock("@/assets/image-not-available.jpg", () => "image-not-available.jpg");
 jest.mock("@/components/Navigation", () => ({ Navigation: () => null }));
 jest.mock("@/components/Footer", () => ({ Footer: () => null }));
@@ -139,9 +141,9 @@ it("keeps the upload on the edit when the draft cannot be saved", async () => {
 
   fireEvent.click(screen.getByRole("button", { name: offer }));
   await waitFor(() => expect(createSubmission).toHaveBeenCalledTimes(1));
-  await waitFor(() =>
-    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Could not save the Cover draft", variant: "destructive" })),
-  );
+  // Beside the pictures, and it stays until dismissed (Trello T136); a toast was the only place before.
+  const problem = await screen.findByTestId("draft-cover-problem");
+  expect(problem.textContent).toContain("Could not save the Cover draft");
   expect(screen.getByAltText(/ image 1$/)).toBeTruthy();
   expect(screen.getByText(/may show a whole Cover/)).toBeTruthy();
   expect(screen.queryByRole("link", { name: /Finish the Cover draft/ })).toBeNull();
@@ -155,13 +157,11 @@ it("does not call it a failure when the server never answered the draft save", a
   await uploadWholeCover();
 
   fireEvent.click(screen.getByRole("button", { name: offer }));
-  await waitFor(() =>
-    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Check before trying again", variant: "destructive" })),
-  );
-  const shown = String(mockToast.mock.calls.at(-1)?.[0].description);
+  const shown = (await screen.findByTestId("draft-cover-problem")).textContent ?? "";
+  expect(shown).toContain("Check before trying again");
   expect(shown).toMatch(/may or may not have been saved/);
   expect(shown).toMatch(/Associated Covers/);
-  expect(mockToast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Could not save the Cover draft" }));
+  expect(shown).not.toContain("Could not save the Cover draft");
   // The picture is still on the edit, to remove once the draft is found.
   expect(screen.getByAltText(/ image 1$/)).toBeTruthy();
 });

@@ -7,7 +7,7 @@
  * turns them into a cover submission when the Marking is approved. Both Entries
  * are reviewed separately. Nothing here talks to the server.
  */
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Trash2, Upload } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -82,6 +82,7 @@ export function PendingCoverSection({
   highlight = false,
 }: PendingCoverSectionProps) {
   const set = (patch: Partial<PendingCoverFields>) => onFieldsChange({ ...fields, ...patch });
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const imageCount = files.length + savedImages.length;
 
   return (
@@ -189,7 +190,7 @@ export function PendingCoverSection({
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="pending-cover-file-input">
+            <Label id="pending-cover-images-label">
               {PENDING_COVER_SECTION.imagesLabel} <span className="text-destructive" aria-hidden="true">*</span>
             </Label>
             <p className="text-sm text-muted-foreground">{PENDING_COVER_SECTION.imagesHelp}</p>
@@ -237,12 +238,18 @@ export function PendingCoverSection({
                 ))}
               </ul>
             )}
+            {/* Out of the Tab order: the button below opens the picker, and a
+                problem with the Cover pictures links to that button, which
+                shows its focus (Trello T136). */}
             <input
+              ref={fileInputRef}
               id="pending-cover-file-input"
               type="file"
               accept="image/png,image/jpeg"
               multiple
               className="sr-only"
+              tabIndex={-1}
+              aria-hidden="true"
               disabled={disabled}
               onChange={(e) => {
                 const picked = e.target.files ? Array.from(e.target.files) : [];
@@ -250,10 +257,18 @@ export function PendingCoverSection({
                 e.target.value = "";
               }}
             />
-            <Button type="button" variant="outline" size="sm" asChild>
-              <label htmlFor="pending-cover-file-input" className="cursor-pointer">
-                <Upload className="h-3.5 w-3.5 mr-1" /> {PENDING_COVER_SECTION.addImage}
-              </label>
+            <Button
+              id="pending-cover-images-button"
+              // Named by its own words ("Add cover image"); the field's label describes it.
+              aria-describedby="pending-cover-images-label"
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={disabled}
+              aria-invalid={errors.images ? true : undefined}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload className="h-3.5 w-3.5 mr-1" aria-hidden="true" /> {PENDING_COVER_SECTION.addImage}
             </Button>
             {errors.images && <p className="text-sm text-destructive">{errors.images}</p>}
             {imageCount === 0 && (

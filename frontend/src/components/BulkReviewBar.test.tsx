@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 import { useState } from "react";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { BulkReviewBar, CONFIRM_THRESHOLD } from "./BulkReviewBar";
@@ -174,6 +174,13 @@ it("selects nothing and says so when the list cannot be read either", async () =
   // Only the clearing call the bar makes when it mounts.
   expect(onSelectionChange.mock.calls.every(([sent]) => sent.length === 0)).toBe(true);
   expect(mockBulk).not.toHaveBeenCalled();
+
+  // Trello T136: the failure is an alert that offers to try again, and trying again reads the list again.
+  const alert = screen.getByRole("alert");
+  mockPagedIds.mockResolvedValue({ ids: [1, 2, 3] });
+  await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(onSelectionChange).toHaveBeenLastCalledWith([1, 2, 3]));
+  expect(screen.queryByText(/nothing was changed/i)).toBeNull();
 });
 
 it("does not claim the whole match set just because the counts are equal", () => {

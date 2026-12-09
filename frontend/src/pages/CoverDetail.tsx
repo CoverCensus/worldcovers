@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { LoadFailed } from "@/components/LoadFailed";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { CheckCircle, Copy, Info, Loader2, MessageSquare, Pencil, Plus, Trash2, XCircle } from "lucide-react";
@@ -99,6 +100,8 @@ import { dashboardHrefForTab } from "@/lib/dashboardParams";
 import { catalogHref } from "@/lib/catalogParams";
 
 const EMPTY = "-";
+/** The history load failed (as opposed to "no history kept for this record"). */
+const HISTORY_LOAD_FAILED = "Unable to load record history.";
 
 type CoverDetailLocationState = {
   from?: string;
@@ -189,6 +192,10 @@ const CoverDetailPage = () => {
   const [associatedMarkings, setAssociatedMarkings] = useState<AssociatedMarkingOnCover[]>([]);
   const [linksLoadError, setLinksLoadError] = useState<string | null>(null);
   const [markingsLoadError, setMarkingsLoadError] = useState<string | null>(null);
+  // The whole page could not be loaded (as opposed to "Cover not found"); the
+  // error screen then offers to try again, which re-runs the load.
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [citations, setCitations] = useState<EntryCitationItem[]>([]);
   const [historyEvents, setHistoryEvents] = useState<MarkingChangelogEvent[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -411,6 +418,7 @@ const CoverDetailPage = () => {
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setLoadFailed(false);
     void (async () => {
       const [detail, imgs, linksResult, refWorks] = await Promise.all([
         getCoverById(coverPk),
@@ -479,14 +487,15 @@ const CoverDetailPage = () => {
       if (!cancelled) setLoading(false);
     })().catch(() => {
       if (!cancelled) {
-        setError("Could not load the Cover and its Citations. Reload to try again.");
+        setLoadFailed(true);
+        setError("Could not load the Cover and its Citations.");
         setLoading(false);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [coverPk, markingId]);
+  }, [coverPk, markingId, loadAttempt]);
 
   // The Cover's own history (Trello T87); it used to show the parent Marking's.
   useEffect(() => {
@@ -514,7 +523,7 @@ const CoverDetailPage = () => {
       .catch(() => {
         if (cancelled) return;
         setHistoryEvents([]);
-        setHistoryError("Unable to load record history.");
+        setHistoryError(HISTORY_LOAD_FAILED);
       })
       .finally(() => {
         if (!cancelled) setHistoryLoading(false);
@@ -811,9 +820,16 @@ const CoverDetailPage = () => {
       <div className="min-h-screen flex flex-col">
         <Navigation />
         <main id={MAIN_CONTENT_ID} tabIndex={-1} className="focus:outline-none flex-1 flex flex-col items-center justify-center gap-4 px-4">
-          <p className="text-muted-foreground text-center">
-            {error || "Cover not found"}
-          </p>
+          {loadFailed ? (
+            <LoadFailed
+              message={`${error ?? "Could not load the Cover."} Check your connection, then try again.`}
+              onRetry={() => setLoadAttempt((attempt) => attempt + 1)}
+            />
+          ) : (
+            <p className="text-muted-foreground text-center">
+              {error || "Cover not found"}
+            </p>
+          )}
           <Button variant="outline" onClick={handleBack}>
             Back
           </Button>
@@ -866,6 +882,10 @@ const CoverDetailPage = () => {
   // Count every associated marking, not just ratemarks: the header is labeled
   // "Associated Markings" and the list below renders all of them.
   const associatedMarkingCount = associatedMarkings.length;
+  // While the links or their previews are being read again and there is
+  // nothing to show yet, the card says it is loading: not "(0)" and not "No
+  // markings linked to this cover yet." (Trello T136).
+  const markingsUnsettled = linkMarkingLinksBusy && associatedMarkings.length === 0;
   // Workspace issues.md #180 / Trello T37: the move control stays on screen
   // whenever the editor may manage images; a missing destination disables it
   // with a visible reason instead of hiding it (issues.md 166 on the marking
@@ -1138,6 +1158,11 @@ const CoverDetailPage = () => {
               <EntryRecordHistoryCard
                 loading={historyLoading}
                 error={historyError}
+                onRetry={
+                  historyError === HISTORY_LOAD_FAILED
+                    ? () => setHistoryReloadKey((key) => key + 1)
+                    : undefined
+                }
                 events={historyEvents}
                 expanded={historyExpanded}
                 onToggleExpanded={() => setHistoryExpanded((v) => !v)}
@@ -1157,7 +1182,8 @@ const CoverDetailPage = () => {
               <CardHeader>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <CardTitle className="font-heading text-lg">
-                    Associated Markings ({associatedMarkingCount})
+                    {/* No count after a failed load: "(0)" would say there are none (Trello T136). */}
+                    Associated Markings{markingsLoadError || markingsUnsettled ? "" : ` (${associatedMarkingCount})`}
                   </CardTitle>
                   {isStaff && !cover.isRemoved && (
                     <Button
@@ -1181,14 +1207,19 @@ const CoverDetailPage = () => {
               </CardHeader>
               <CardContent className="space-y-4 pt-0">
                 {markingsLoadError && (
-                  <p className="text-sm text-destructive rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2">
+                  <p role="alert" className="text-sm text-destructive rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2">
                     {markingsLoadError}{" "}
                     <Button type="button" variant="link" disabled={linkMarkingLinksBusy} onClick={() => void retryAssociatedMarkings()}>
                       Retry
                     </Button>
                   </p>
                 )}
-                {associatedMarkings.length === 0 && !markingsLoadError ? (
+                {markingsUnsettled ? (
+                  <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    Loading markings...
+                  </p>
+                ) : associatedMarkings.length === 0 && !markingsLoadError ? (
                   <p className="text-sm text-muted-foreground">No markings linked to this cover yet.</p>
                 ) : (
                   <div className="space-y-4">

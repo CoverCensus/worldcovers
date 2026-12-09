@@ -8,6 +8,7 @@
  * Contact details stay out of this page and its API response.
  */
 import { useEffect, useState } from "react";
+import { LoadFailed } from "@/components/LoadFailed";
 import { Navigation } from "@/components/Navigation";
 import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { EditorNavigation } from "@/components/EditorNavigation";
@@ -24,9 +25,11 @@ export default function EditorRoster() {
   const regionLower = brand.regionLabel.toLowerCase();
   const [states, setStates] = useState<RosterState[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
+    setError(null);
     getEditorRoster()
       .then((rows) => {
         if (!cancelled) setStates(rows);
@@ -45,7 +48,7 @@ export default function EditorRoster() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadKey]);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -65,9 +68,12 @@ export default function EditorRoster() {
           </div>
 
           {error && (
-            <p role="alert" className="text-sm text-destructive mb-6">
-              {error}
-            </p>
+            <LoadFailed
+              compact
+              className="mb-6"
+              message={error}
+              onRetry={() => setReloadKey((key) => key + 1)}
+            />
           )}
           {!error && states === null && (
             <div className="flex items-center gap-2 text-muted-foreground">

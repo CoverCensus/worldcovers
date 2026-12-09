@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Navigation } from "@/components/Navigation";
 import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
+import { LoadFailed } from "@/components/LoadFailed";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card } from "@/components/ui/card";
@@ -34,6 +35,11 @@ const Collections = () => {
   const [collections, setCollections] = useState<CollectionRecord[]>([]);
   const [regions, setRegions] = useState<RegionOption[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [editorsLoadFailed, setEditorsLoadFailed] = useState(false);
+  const [editorsLoading, setEditorsLoading] = useState(false);
+  const editorsRequestRef = useRef(0);
+  const editorsHeadingRef = useRef<HTMLHeadingElement>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [createName, setCreateName] = useState("");
   const [createDescription, setCreateDescription] = useState("");
@@ -48,16 +54,15 @@ const Collections = () => {
     try {
       const items = await listCollections();
       setCollections(items);
-    } catch (err) {
-      toast({
-        title: "Failed to load Collections",
-        description: err instanceof Error ? err.message : String(err),
-        variant: "destructive",
-      });
+      setLoadFailed(false);
+    } catch {
+      // Said in the page with Try again: "No Collections yet." after a failed
+      // load would read as an empty site (Trello T136).
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, []);
 
   useEffect(() => {
     reload();
@@ -85,22 +90,33 @@ const Collections = () => {
       .catch(() => setRegions([]));
   }, []);
 
+  // The editors of one Collection. While they load the panel says so, never
+  // "No editors assigned yet." (Trello T136). The sequence number keeps an
+  // answer for a Collection that is no longer selected, or an older answer for
+  // this one, from being shown, and makes a second press of Try again harmless.
   const refreshEditors = async (collectionId: number) => {
+    const seq = ++editorsRequestRef.current;
+    setEditorsLoading(true);
     try {
       const items = await listCollectionEditors(collectionId);
+      if (seq !== editorsRequestRef.current) return;
       setEditors(items);
-    } catch (err) {
-      toast({
-        title: "Failed to load editors",
-        description: err instanceof Error ? err.message : String(err),
-        variant: "destructive",
-      });
+      setEditorsLoadFailed(false);
+    } catch {
+      if (seq !== editorsRequestRef.current) return;
+      setEditors([]);
+      setEditorsLoadFailed(true);
+    } finally {
+      if (seq === editorsRequestRef.current) setEditorsLoading(false);
     }
   };
 
   const onSelectCollection = async (id: number) => {
     setSelectedId(id);
     setEditorUserId("");
+    // The previous Collection's editors, or its failure, must not show under this one's name.
+    setEditors([]);
+    setEditorsLoadFailed(false);
     await refreshEditors(id);
   };
 
@@ -269,6 +285,8 @@ const Collections = () => {
               <h2 className="font-semibold mb-3">Collections</h2>
               {loading ? (
                 <p className="text-sm text-muted-foreground">Loading...</p>
+              ) : loadFailed ? (
+                <LoadFailed what="the Collections" onRetry={() => void reload()} />
               ) : collections.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No Collections yet.</p>
               ) : (
@@ -326,7 +344,7 @@ const Collections = () => {
             </Card>
 
             <Card className="p-4">
-              <h2 className="font-semibold mb-3">Editors</h2>
+              <h2 ref={editorsHeadingRef} tabIndex={-1} className="font-semibold mb-3">Editors</h2>
               {!selected ? (
                 <p className="text-sm text-muted-foreground">Select a Collection on the left.</p>
               ) : (
@@ -335,7 +353,19 @@ const Collections = () => {
                     Editing assignments for <strong>{selected.name}</strong>.
                   </p>
                   <ul className="space-y-2 mb-4">
-                    {editors.length === 0 ? (
+                    {editorsLoadFailed ? (
+                      // Stays while a retry runs, so its button shows the progress and keeps focus.
+                      <li>
+                        <LoadFailed
+                          what="the editors of this Collection"
+                          onRetry={() => void refreshEditors(selected.id)}
+                          retrying={editorsLoading}
+                          restoreFocusTo={editorsHeadingRef}
+                        />
+                      </li>
+                    ) : editorsLoading && editors.length === 0 ? (
+                      <li className="text-sm text-muted-foreground">Loading editors...</li>
+                    ) : editors.length === 0 ? (
                       <li className="text-sm text-muted-foreground">No editors assigned yet.</li>
                     ) : (
                       editors.map((e) => (

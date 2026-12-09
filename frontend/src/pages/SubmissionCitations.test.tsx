@@ -10,6 +10,8 @@ import { getReferenceWorks } from "@/services/referenceWorks";
 import { getMarkingByIdRaw } from "@/services/markings";
 import { listCitationsForSubject } from "@/services/citations";
 
+// Unmocked, this hook asks the real API which site it is on, and the open request keeps Jest alive.
+jest.mock("@/hooks/useSiteInfo", () => ({ useSiteInfo: () => null }));
 jest.mock("@/assets/image-not-available.jpg", () => "image-not-available.jpg");
 jest.mock("@/components/Navigation", () => ({ Navigation: () => null }));
 jest.mock("@/components/Footer", () => ({ Footer: () => null }));
@@ -109,9 +111,11 @@ it("blocks a Cover edit when existing Citations cannot be loaded", async () => {
   open("/markings/7/covers/9/edit", "/markings/:id/covers/:coverId/edit", <CoverEdit />);
   await waitFor(() => expect(listCitationsForSubject).toHaveBeenCalled());
   fireEvent.click(await screen.findByRole("button", { name: /save as draft/i }));
-  expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({
-    // Retry, not Reload: a reload would empty the form.
-    description: "Could not load Citations. Choose Retry under Reference Works, then save again.",
-  }));
+  // In the summary at the top of the form, as a link to the citations (Trello T136).
+  // Retry, not Reload: a reload would empty the form.
+  const problem = await screen.findByRole("link", {
+    name: "Citations are not ready. Could not load Citations. Choose Retry under Reference Works, then save again.",
+  });
+  expect(problem.getAttribute("href")).toBe("#cover-reference-works");
   expect(createSubmission).not.toHaveBeenCalled();
 });

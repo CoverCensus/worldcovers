@@ -25,7 +25,7 @@ import { buildCatalogSearchRow } from "@/lib/catalogRecordDisplay";
 import { CatalogRecordFields } from "@/components/CatalogRecordFields";
 import { AdminEditLink } from "@/components/AdminEditLink";
 import { ActiveFilterChips, type ActiveFilterChip } from "@/components/ActiveFilterChips";
-import { useToast } from "@/hooks/use-toast";
+import { LoadFailed } from "@/components/LoadFailed";
 import { useFilterOptions } from "@/hooks/useFilterOptions";
 import { useFlushableDebounce } from "@/hooks/useDebounce";
 import { useMarkingYearRange } from "@/hooks/useMarkingYearRange";
@@ -350,7 +350,6 @@ const Search = () => {
   const pagerRef = useRef<HTMLDivElement>(null);
   const focusResultsHeading = useCallback(() => resultsHeadingRef.current?.focus(), []);
   const navigate = useNavigate();
-  const { toast } = useToast();
   const authUser = useAuth();
   const brand = resolveSiteBrand(useSiteInfo());
   const regionLabel = brand.regionLabel;
@@ -701,6 +700,7 @@ const Search = () => {
     isLoading: queryLoading,
     isFetching: queryFetching,
     error: queryError,
+    refetch: refetchCatalog,
   } = useQuery({
     queryKey: [
       "markings",
@@ -757,15 +757,10 @@ const Search = () => {
       authUser.role === "administrator" ||
       authUser.is_superuser === true);
 
-  useEffect(() => {
-    if (queryError) {
-      toast({
-        title: "Error loading catalog",
-        description: (queryError as Error).message,
-        variant: "destructive",
-      });
-    }
-  }, [queryError, toast]);
+  // A search that failed is not a search that found nothing (Trello T136): the
+  // results area says it could not be loaded and offers to try again, and the
+  // page and filters the viewer chose stay as they are.
+  const loadFailed = !!queryError && !loading && catalogRecords.length === 0;
 
   // Serialize the view for the URL, the return-path mirror and the catalog
   // cursor. One builder so all three always agree.
@@ -847,6 +842,7 @@ const Search = () => {
       setResultsAnnouncement("");
       return;
     }
+    // A failed search is announced by its own message in the results area.
     if (queryError || !queryData) return;
     announcedSignatureRef.current = filterSignature;
     setResultsAnnouncement(describeResultCount(queryData.count, queryData.count_capped ?? false));
@@ -883,10 +879,12 @@ const Search = () => {
   const paginatedResults = catalogRecords;
 
   useEffect(() => {
-    if (!queryLoading && currentPage > totalPages) {
+    // Not after a failed search: there is no count to clamp to, and sending the
+    // viewer back to page 1 would lose their place for the retry.
+    if (!queryLoading && !queryError && currentPage > totalPages) {
       setCurrentPage(totalPages);
     }
-  }, [currentPage, queryLoading, totalPages]);
+  }, [currentPage, queryLoading, queryError, totalPages]);
 
   // Clear all filters and URL params
   const handleClearAllFilters = () => {
@@ -1436,6 +1434,8 @@ const Search = () => {
                   >
                     {loading ? (
                       "Loading markings..."
+                    ) : loadFailed ? (
+                      "Markings could not be loaded"
                     ) : totalCount === 0 ? (
                       "0 markings"
                     ) : (
@@ -1508,6 +1508,13 @@ const Search = () => {
                   <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
                   <p className="text-muted-foreground">Loading catalog records...</p>
                 </div>
+              ) : loadFailed ? (
+                <LoadFailed
+                  what="the catalog"
+                  onRetry={() => void refetchCatalog()}
+                  restoreFocusTo={resultsHeadingRef}
+                  className="py-12"
+                />
               ) : catalogRecords.length === 0 ? (
                 <div className="flex flex-col justify-center items-center gap-2 py-12 text-center">
                   <p className="text-muted-foreground">No catalog records found.</p>

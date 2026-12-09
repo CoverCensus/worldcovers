@@ -106,9 +106,10 @@ it("says so when preparing the send fails, and lets the person try again", async
   fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Front of envelope" } });
 
   fireEvent.click(draft);
-  await waitFor(() =>
-    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Could not save draft", description: "Network Error" })),
-  );
+  // In the summary at the top of the form (Trello T136); a toast was the only place before.
+  const failed = (await screen.findByTestId("form-error-summary")).textContent ?? "";
+  expect(failed).toContain("Could not save draft");
+  expect(failed).toContain("Network Error");
   expect(createSubmission).not.toHaveBeenCalled();
 
   await waitFor(() => expect((draft as HTMLButtonElement).disabled).toBe(false));
@@ -121,10 +122,40 @@ it("does not invite a second send when the first one got no answer", async () =>
   const { draft } = await openCover();
   fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Front of envelope" } });
   fireEvent.click(draft);
-  await waitFor(() => expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Check before sending again" })));
-  // The words the person is shown: where to look, and no "try again".
-  const shown = String(mockToast.mock.calls[0][0].description);
+  // The words the person is shown, at the top of the form: where to look, and no "try again".
+  const shown = (await screen.findByTestId("form-error-summary")).textContent ?? "";
+  expect(shown).toContain("Check before sending again");
   expect(shown).toMatch(/may or may not have been sent/);
   expect(shown).toMatch(/My Submissions/);
   expect(shown).not.toMatch(/try again|could not/i);
+});
+
+it("puts what the server said about a field beside that field and in the list at the top", async () => {
+  // Trello T136. The shared client keeps the server's per-field messages on the rejected error.
+  (createSubmission as jest.Mock).mockRejectedValue(
+    Object.assign(new Error("Choose one of the listed Cover types."), {
+      status: 400, fieldErrors: { type: "Choose one of the listed Cover types." },
+    }),
+  );
+  const { draft } = await openCover();
+  fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Front of envelope" } });
+  fireEvent.click(draft);
+
+  const summary = await screen.findByTestId("form-error-summary");
+  await waitFor(() => expect(document.activeElement).toBe(summary));
+  const link = screen.getByRole("link", { name: "Choose one of the listed Cover types." });
+  expect(link.getAttribute("href")).toBe("#cover-type");
+  expect(document.getElementById("cover-type-error")?.textContent).toBe("Choose one of the listed Cover types.");
+});
+
+it("shows the working label on Save as Draft when that is what was pressed, and leaves Submit its name", async () => {
+  // Trello T136: any send used to turn the Submit button to "Saving...".
+  (createSubmission as jest.Mock).mockImplementation(() => new Promise(() => {}));
+  const { draft } = await openCover();
+  fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Front of envelope" } });
+  fireEvent.click(draft);
+  const saving = await screen.findByRole("button", { name: "Saving draft..." });
+  expect(saving).toBe(draft);
+  expect(screen.getByRole("button", { name: "Submit Cover" }).hasAttribute("disabled")).toBe(true);
+  expect(screen.queryByRole("button", { name: "Saving..." })).toBeNull();
 });

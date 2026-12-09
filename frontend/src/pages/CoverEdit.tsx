@@ -18,10 +18,15 @@ import {
 } from "@/lib/coverTypes";
 import { FieldError } from "@/components/FieldError";
 import { fieldErrorId, fieldErrorProps } from "@/lib/fieldErrorProps";
+import { FormErrorSummary } from "@/components/FormErrorSummary";
+import { useFormProblems, type FormProblem } from "@/hooks/useFormProblems";
+import { sortServerFieldErrors } from "@/lib/serverFieldErrors";
+import { focusTargetWithin } from "@/lib/focusTarget";
+import { workingButtonProps } from "@/lib/workingButton";
+import { SEND_BUSY_LABEL, sendActionFor, type SendAction } from "@/lib/sendAction";
 import { useLocation, useNavigate, useParams, useSearchParams, type NavigateOptions, type To } from "react-router-dom";
 import { ArrowLeft, ChevronDown, Loader2, Upload } from "lucide-react";
 import { OpenFullSizeLink } from "@/components/OpenFullSizeLink";
-import axios from "axios";
 import {
   getSubmission,
   createSubmission,
@@ -182,18 +187,6 @@ const CITED_WORK_MISSING_MESSAGE =
   "A Reference Work cited by this Cover is no longer in the list of Reference Works, so the Cover" +
   " cannot be saved from this form. Please ask an editor to check the Reference Works list.";
 
-function formatAxiosError(err: unknown): string {
-  if (!axios.isAxiosError(err)) {
-    return err instanceof Error ? err.message : "Request failed.";
-  }
-  const data = err.response?.data as Record<string, unknown> | undefined;
-  const detail = data?.detail;
-  if (typeof detail === "string") return detail;
-  if (Array.isArray(detail)) return detail.map(String).join(" ");
-  if (data && typeof data === "object") return JSON.stringify(data);
-  return err.message || "Request failed.";
-}
-
 function buildEditState(cover: AssociatedCover | null | undefined) {
   const c = cover?.coverDetails ?? null;
   const seen = c?.datesSeen ?? [];
@@ -224,6 +217,18 @@ type FieldErrorsShape = {
   contributorComment?: string;
 };
 
+/** The server's name for a field -> this form's key for it, for errors the server reports by field. */
+const COVER_SERVER_FIELDS: Readonly<Record<string, keyof FieldErrorsShape>> = {
+  type: "type",
+  cover_type: "type",
+  date: "date",
+  cover_date: "date",
+  images: "images",
+  reference_work_ids: "referenceWorks",
+  reference_work_details: "referenceWorks",
+  contributor_comment: "contributorComment",
+};
+
 const COVER_FIELD_SCROLL_ORDER: Array<{ key: keyof FieldErrorsShape; id: string }> = [
   { key: "type", id: "cover-type" },
   { key: "date", id: "cover-date" },
@@ -233,62 +238,14 @@ const COVER_FIELD_SCROLL_ORDER: Array<{ key: keyof FieldErrorsShape; id: string 
   { key: "contributorComment", id: "contributor-comment" },
 ];
 
-function getFocusableTarget(el: HTMLElement): HTMLElement {
-  const primarySelector =
-    "input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [role='combobox']:not([disabled])";
-  if (el.matches(primarySelector)) {
-    return el;
-  }
-
-  const primary = el.querySelector<HTMLElement>(primarySelector);
-  if (primary) return primary;
-
-  return el.querySelector<HTMLElement>("button:not([disabled]), [tabindex]:not([tabindex='-1'])") ?? el;
-}
-
 function scrollAndFocusElement(el: HTMLElement | null): boolean {
   if (!el) return false;
   el.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
-  const focusable = getFocusableTarget(el);
+  const focusable = focusTargetWithin(el);
   if (typeof focusable.focus === "function") {
     window.setTimeout(() => focusable.focus(), 300);
   }
   return true;
-}
-
-function scrollToFirstReferenceDetailError(
-  selectedReferenceWorks: ReferenceWorkRecord[],
-  errors: Record<number, ReferenceDetailFieldErrors>,
-): boolean {
-  for (const work of selectedReferenceWorks) {
-    const rowErrors = errors[work.id];
-    if (!rowErrors) continue;
-    const id = rowErrors.catalogNumber
-      ? `cover-reference-catalog-number-${work.id}`
-      : rowErrors.pageNumber
-        ? `cover-reference-page-${work.id}`
-        : `cover-reference-url-${work.id}`;
-    if (scrollAndFocusElement(document.getElementById(id))) return true;
-  }
-  return false;
-}
-
-function scrollToFirstFieldError(
-  errors: FieldErrorsShape,
-  referenceDetailErrors: Record<number, ReferenceDetailFieldErrors>,
-  selectedReferenceWorks: ReferenceWorkRecord[],
-) {
-  for (const { key, id } of COVER_FIELD_SCROLL_ORDER) {
-    if (!errors[key]) continue;
-    if (
-      key === "referenceWorks" &&
-      scrollToFirstReferenceDetailError(selectedReferenceWorks, referenceDetailErrors)
-    ) {
-      return;
-    }
-    const el = document.getElementById(id);
-    if (scrollAndFocusElement(el)) return;
-  }
 }
 
 /**
@@ -387,6 +344,9 @@ function CoverEditForm() {
   const pickCountRef = useRef(0);
 
   const [fieldErrors, setFieldErrors] = useState<FieldErrorsShape>({});
+  // The error summary at the top of the form (Trello T136): shown after a
+  // failed send, built from the error maps below, and given focus.
+  const formProblems = useFormProblems();
   const [referenceDetailErrorsById, setReferenceDetailErrorsById] = useState<
     Record<number, ReferenceDetailFieldErrors>
   >({});
@@ -395,7 +355,10 @@ function CoverEditForm() {
 
   // One send at a time for every send button (Submit, Save as Draft, Submit &
   // Approve): the lock is taken before anything is awaited.
-  const { inFlight: submitting, run: runSend } = useInFlight();
+  const { inFlight: submitting, run: runSend, isRunning: sendIsRunning } = useInFlight();
+  // Which send button was pressed, so that one carries the "working" label (Trello T136).
+  const [sendAction, setSendAction] = useState<SendAction | null>(null);
+  const busyWith = submitting ? sendAction : null;
 
   const coverId = coverRow?.coverDetails?.id ?? null;
   // Single ordered gallery: already-saved images interleaved with new uploads.
@@ -1081,7 +1044,8 @@ function CoverEditForm() {
 
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
-      scrollToFirstFieldError(errors, referenceDetailErrors, selectedReferenceWorks);
+      // Listed at the top of the form, each a link to its field (Trello T136).
+      formProblems.show();
       return false;
     }
     return true;
@@ -1135,55 +1099,91 @@ function CoverEditForm() {
   // approve=true is the editor-only "Submit & Approve" button: submit as
   // above, then approve the new submission (approveSubmittedEntry). It is
   // ignored when asDraft is true.
-  const submitCoverSubmission = (asDraft: boolean, approve = false) =>
-    runSend(() => sendCover(asDraft, approve));
+  const submitCoverSubmission = (asDraft: boolean, approve = false) => {
+    if (sendIsRunning()) return Promise.resolve(undefined);
+    setSendAction(sendActionFor(asDraft, approve));
+    return runSend(() => sendCover(asDraft, approve));
+  };
+
+  // The error summary's list, from the same maps that put a message beside
+  // each field: fix a field and its line leaves the list. A citation problem
+  // links to the citation box itself, not to the section.
+  // The list of Reference Works matters only when this Cover cites one, or
+  // when the citations it starts from (the Cover being edited, or the Create
+  // Similar source) are not known yet: a failed load must not block a Cover
+  // that has no citation.
+  const citationsUnknown = startsFromCitations && !citationsLoaded;
+  const citationsUnchecked =
+    selectedReferenceWorks.length > 0 && (referenceWorksLoading || referenceWorksError != null);
+  const citationsProblem =
+    citationsUnknown || citationsUnchecked
+      ? `Citations are not ready. ${
+          citedWorkMissing
+            ? CITED_WORK_MISSING_MESSAGE
+            : referenceWorksError
+              ? `${referenceWorksError} Choose Retry under Reference Works, then save again.`
+              : "Wait for the Citations to load before saving."
+        }`
+      : null;
+  const oversizedPictureProblem = gallery.some(
+    (item) => item.kind === "pending" && item.upload.file.size > MAX_IMAGE_SIZE_MB * 1024 * 1024,
+  )
+    ? `A picture is too large. Use pictures under ${MAX_IMAGE_SIZE_MB}MB.`
+    : null;
+
+  const summaryProblems = useMemo<FormProblem[]>(() => {
+    const list: FormProblem[] = [];
+    const citationProblems: FormProblem[] = [];
+    for (const work of selectedReferenceWorks) {
+      const row = referenceDetailErrorsById[work.id];
+      if (!row) continue;
+      if (row.catalogNumber) {
+        citationProblems.push({ targetId: `cover-reference-catalog-number-${work.id}`, message: row.catalogNumber });
+      }
+      if (row.pageNumber) citationProblems.push({ targetId: `cover-reference-page-${work.id}`, message: row.pageNumber });
+      if (row.citationUrl) citationProblems.push({ targetId: `cover-reference-url-${work.id}`, message: row.citationUrl });
+    }
+    for (const { key, id } of COVER_FIELD_SCROLL_ORDER) {
+      const message = fieldErrors[key];
+      if (!message) continue;
+      if (key === "referenceWorks" && citationProblems.length > 0) list.push(...citationProblems);
+      else list.push({ targetId: id, message });
+    }
+    // Worked out from the form as it is now, so each leaves when it is fixed.
+    if (oversizedPictureProblem) list.push({ targetId: "cover-images-button", message: oversizedPictureProblem });
+    if (citationsProblem) list.push({ targetId: "cover-reference-works", message: citationsProblem });
+    return [...list, ...formProblems.extra];
+  }, [
+    fieldErrors, referenceDetailErrorsById, selectedReferenceWorks, formProblems.extra,
+    citationsProblem, oversizedPictureProblem,
+  ]);
 
   const sendCover = async (asDraft: boolean, approve: boolean) => {
-    // The list of Reference Works matters only when this Cover cites one, or
-    // when the citations it starts from (the Cover being edited, or the Create
-    // Similar source) are not known yet: a failed load must not block a Cover
-    // that has no citation.
-    const citationsUnknown = startsFromCitations && !citationsLoadedRef.current;
-    const citationsUnchecked =
-      selectedReferenceWorks.length > 0 && (referenceWorksLoading || referenceWorksError != null);
-    if (citationsUnknown || citationsUnchecked) {
-      toast({
-        title: "Citations are not ready",
-        description: citedWorkMissing
-          ? CITED_WORK_MISSING_MESSAGE
-          : referenceWorksError
-            ? `${referenceWorksError} Choose Retry under Reference Works, then save again.`
-            : "Wait for the Citations to load before saving.",
-        variant: "destructive",
-      });
+    formProblems.clear();
+    if (citationsProblem) {
+      // Listed from `citationsProblem` itself, so the line leaves once the citations load.
+      formProblems.show();
       return;
     }
     if (!user) {
-      toast({
-        title: "Sign in required",
-        description: asDraft ? "Please sign in to save a draft." : "Please sign in before submitting.",
-        variant: "destructive",
+      formProblems.show({
+        notice: {
+          title: "Sign in required",
+          description: asDraft ? "Please sign in to save a draft." : "Please sign in before submitting.",
+        },
       });
       return;
     }
     if (!Number.isFinite(markingId) || markingId <= 0) {
-      toast({
-        title: "Invalid marking",
-        description: "This cover must be linked to a marking record.",
-        variant: "destructive",
+      formProblems.show({
+        notice: { title: "Invalid marking", description: "This cover must be linked to a marking record." },
       });
       return;
     }
 
-    const oversized = gallery.filter(
-      (item) => item.kind === "pending" && item.upload.file.size > MAX_IMAGE_SIZE_MB * 1024 * 1024,
-    );
-    if (oversized.length) {
-      toast({
-        title: "Image too large",
-        description: `Use images under ${MAX_IMAGE_SIZE_MB}MB.`,
-        variant: "destructive",
-      });
+    if (oversizedPictureProblem) {
+      // Listed from `oversizedPictureProblem` itself, so the line leaves with the picture.
+      formProblems.show();
       return;
     }
     if (!validateForm(asDraft)) return;
@@ -1430,14 +1430,25 @@ function CoverEditForm() {
       // Nothing navigated: protect the input again.
       unsavedGuard.blockLeaving();
       if (isUncertainWrite(err)) {
-        toast({ ...SEND_UNCERTAIN_NOTICE, variant: "destructive" });
+        formProblems.show({ notice: SEND_UNCERTAIN_NOTICE });
         return;
       }
-      toast({
-        title: asDraft ? "Could not save draft" : "Could not submit cover",
-        description: formatAxiosError(err),
-        variant: "destructive",
-      });
+      // What the server said about a field goes beside that field and into the
+      // list; anything else is one sentence at the top.
+      const { mapped, unknown } = sortServerFieldErrors(err, COVER_SERVER_FIELDS);
+      const hasFieldErrors = Object.keys(mapped).length > 0;
+      if (hasFieldErrors) setFieldErrors((prev) => ({ ...prev, ...mapped }));
+      formProblems.show(
+        hasFieldErrors && unknown.length === 0
+          ? undefined
+          : {
+              notice: {
+                title: asDraft ? "Could not save draft" : "Could not submit cover",
+                description:
+                  unknown.length > 0 ? unknown.join(" ") : err instanceof Error ? err.message : "Request failed.",
+              },
+            },
+      );
     }
   };
 
@@ -1583,6 +1594,14 @@ function CoverEditForm() {
                   )}
 
                   <form onSubmit={handleFormSubmit} onKeyDownCapture={keepEnterFromSubmitting} className="space-y-6" noValidate>
+                    <FormErrorSummary
+                      shown={formProblems.shown}
+                      focusKey={formProblems.focusKey}
+                      notice={formProblems.notice}
+                      problems={summaryProblems}
+                      onGoTo={(targetId) => scrollAndFocusElement(document.getElementById(targetId))}
+                      onDismiss={formProblems.clear}
+                    />
                     <p id="cover-required-fields-note" className="text-sm text-muted-foreground">
                       Fields marked <span className="text-destructive" aria-hidden="true">*</span>
                       <span className="sr-only">with a star</span> are required: Type, Date (or tick &ldquo;Date
@@ -2117,10 +2136,10 @@ function CoverEditForm() {
                         type="button"
                         variant="outline"
                         className="w-full sm:flex-1"
-                        disabled={submitting}
+                        {...workingButtonProps(busyWith === "draft", submitting)}
                         onClick={() => void submitCoverSubmission(true)}
                       >
-                        Save as Draft
+                        {busyWith === "draft" ? SEND_BUSY_LABEL.draft : "Save as Draft"}
                       </Button>
                       <Button
                         type="submit"
@@ -2131,10 +2150,10 @@ function CoverEditForm() {
                               ? "w-full sm:flex-1 bg-green-800 text-white hover:bg-green-900"
                               : "w-full sm:flex-1"
                         }
-                        disabled={submitting}
+                        {...workingButtonProps(busyWith === "submit", submitting)}
                       >
-                        {submitting
-                          ? "Saving..."
+                        {busyWith === "submit"
+                          ? SEND_BUSY_LABEL.submit
                           : showSubmitAndApprove
                             ? SUBMISSION_LABELS.action.submitForReview
                             : mode === "create" ? "Submit Cover" : "Submit changes for review"}
@@ -2143,10 +2162,10 @@ function CoverEditForm() {
                         <Button
                           type="button"
                           className="w-full sm:flex-1 bg-green-800 text-white hover:bg-green-900"
-                          disabled={submitting}
+                          {...workingButtonProps(busyWith === "approve", submitting)}
                           onClick={() => void submitCoverSubmission(false, true)}
                         >
-                          {SUBMISSION_LABELS.action.submitAndApprove}
+                          {busyWith === "approve" ? SEND_BUSY_LABEL.approve : SUBMISSION_LABELS.action.submitAndApprove}
                         </Button>
                       )}
                       {mode === "edit" && (
@@ -2160,6 +2179,10 @@ function CoverEditForm() {
                         </Button>
                       )}
                     </div>
+                    {/* Said once when a send starts; the pressed button keeps focus. */}
+                    <span aria-live="polite" className="sr-only">
+                      {busyWith ? SEND_BUSY_LABEL[busyWith] : ""}
+                    </span>
                   </form>
                 </CardContent>
               </Card>

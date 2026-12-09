@@ -12,6 +12,8 @@ import { createSubmission, deleteOwnSubmission, getSubmission } from "@/services
 import { UNCERTAIN_WRITE_CODE } from "@/lib/uncertainWrite";
 
 const mockToast = jest.fn();
+// Unmocked, this hook asks the real API which site it is on, and the open request keeps Jest alive.
+jest.mock("@/hooks/useSiteInfo", () => ({ useSiteInfo: () => null }));
 jest.mock("@/assets/image-not-available.jpg", () => "image-not-available.jpg");
 jest.mock("@/components/Navigation", () => ({ Navigation: () => null }));
 jest.mock("@/components/Footer", () => ({ Footer: () => null }));
@@ -114,8 +116,10 @@ it("does not invite a second send when the first one got no answer", async () =>
   (createSubmission as jest.Mock).mockRejectedValue(Object.assign(new Error("no answer"), { code: UNCERTAIN_WRITE_CODE }));
   const user = userEvent.setup();
   await user.click(await resumeDraft());
-  await waitFor(() => expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Check before sending again" })));
-  expect(String(mockToast.mock.calls[0][0].description)).toMatch(/My Submissions/);
+  // In the summary at the top of the form, which stays until dismissed (Trello T136).
+  const shown = (await screen.findByTestId("form-error-summary")).textContent ?? "";
+  expect(shown).toContain("Check before sending again");
+  expect(shown).toMatch(/My Submissions/);
 });
 
 // Deleting the draft writes to the same draft a send does, so the two share
@@ -148,5 +152,85 @@ it("does not send while the draft is being deleted", async () => {
   });
   expect(createSubmission).not.toHaveBeenCalled();
   // The Submit button does not claim a send is going.
+  expect(screen.queryByRole("button", { name: "Submitting..." })).toBeNull();
+});
+
+it("puts what the server said about a field beside that field and in the list at the top", async () => {
+  // Trello T136. The shared client keeps the server's per-field messages on the rejected error.
+  (createSubmission as jest.Mock).mockRejectedValue(
+    Object.assign(new Error("Enter the town as it is spelled on the marking."), {
+      status: 400, fieldErrors: { town: "Enter the town as it is spelled on the marking." },
+    }),
+  );
+  const user = userEvent.setup();
+  await user.click(await resumeDraft());
+
+  const summary = await screen.findByTestId("form-error-summary");
+  await waitFor(() => expect(document.activeElement).toBe(summary));
+  const link = screen.getByRole("link", { name: "Enter the town as it is spelled on the marking." });
+  expect(link.getAttribute("href")).toBe("#town");
+  expect(document.getElementById("town-error")?.textContent).toBe("Enter the town as it is spelled on the marking.");
+  expect(document.getElementById("town")?.getAttribute("aria-invalid")).toBe("true");
+});
+
+it("says a failed send at the top of the form when it is about no field", async () => {
+  (createSubmission as jest.Mock).mockRejectedValue(Object.assign(new Error("Draft not found or not editable."), { status: 400 }));
+  const user = userEvent.setup();
+  await user.click(await resumeDraft());
+  const summary = await screen.findByTestId("form-error-summary");
+  expect(summary.textContent).toContain("The draft was not saved. Draft not found or not editable.");
+  // It stays until dismissed; a toast is not the only place, or any place.
+  expect(mockToast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "destructive" }));
+  await user.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByTestId("form-error-summary")).toBeNull();
+});
+
+it("shows the working label on Save as Draft when that is what was pressed, and leaves Submit its name", async () => {
+  // Trello T136: Save as Draft used to turn the Submit button to "Submitting...".
+  (createSubmission as jest.Mock).mockImplementation(() => new Promise(() => {}));
+  const draft = await resumeDraft();
+  const submitName = (screen.getByRole("button", { name: /^submit/i }) as HTMLButtonElement).textContent;
+  act(() => {
+    draft.click();
+  });
+  const saving = await screen.findByRole("button", { name: "Saving draft..." });
+  expect(saving).toBe(draft);
+  expect(screen.queryByRole("button", { name: "Submitting..." })).toBeNull();
+  // The pressed button stays focusable while it works, and says it is busy.
+  expect(saving.hasAttribute("disabled")).toBe(false);
+  expect(saving.getAttribute("aria-busy")).toBe("true");
+  expect(screen.getByRole("button", { name: submitName as string }).hasAttribute("disabled")).toBe(true);
+});
+
+it("shows the server's citation message against Reference Works, and never a raw field name", async () => {
+  (createSubmission as jest.Mock).mockRejectedValue(
+    Object.assign(new Error("Use a list of Citation details."), {
+      status: 400,
+      fieldErrors: { reference_work_details: "Use a list of Citation details.", mystery_field: "That value is not allowed." },
+    }),
+  );
+  const user = userEvent.setup();
+  await user.click(await resumeDraft());
+
+  const link = await screen.findByRole("link", { name: "Reference Works: Use a list of Citation details." });
+  expect(link.getAttribute("href")).toBe("#marking-reference-works");
+  const shown = screen.getByTestId("form-error-summary").textContent ?? "";
+  expect(shown).toContain("That value is not allowed.");
+  expect(shown).not.toMatch(/reference_work_details|mystery_field/);
+});
+
+it("shows the working label on Delete Draft while it deletes, and leaves Submit its name", async () => {
+  // Trello T136: delete holds the send lock, but it is not a send, so Submit must not say "Submitting...".
+  (deleteOwnSubmission as jest.Mock).mockImplementation(() => new Promise(() => {}));
+  const user = userEvent.setup();
+  await resumeDraft();
+  const submitName = (screen.getByRole("button", { name: /^submit/i }) as HTMLButtonElement).textContent as string;
+  await user.click(screen.getByRole("button", { name: "Delete Draft" }));
+  await user.click(await screen.findByRole("button", { name: "Delete draft" }));
+
+  const deleting = await screen.findByRole("button", { name: "Deleting..." });
+  expect(deleting.getAttribute("aria-busy")).toBe("true");
+  expect(deleting.hasAttribute("disabled")).toBe(false);
+  expect(screen.getByRole("button", { name: submitName }).hasAttribute("disabled")).toBe(true);
   expect(screen.queryByRole("button", { name: "Submitting..." })).toBeNull();
 });

@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, CheckCircle2, Copy, Crop, Info, Loader2, MessageSquare, Pencil, Plus, Recycle, Star, Trash2, Undo2, ZoomIn } from "lucide-react";
 import { Navigation } from "@/components/Navigation";
 import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { PageTitle } from "@/components/PageTitle";
+import { LoadFailed } from "@/components/LoadFailed";
+import { useConfirmDialog } from "@/hooks/useConfirmDialog";
 import { prefersReducedMotion } from "@/lib/motion";
 import { AdminEditLink } from "@/components/AdminEditLink";
 import { Footer } from "@/components/Footer";
@@ -139,6 +141,10 @@ type GalleryImage = {
 };
 
 const EMPTY = "-";
+/** Shown by the covers card when its load threw; the card adds "Try again". */
+const COVERS_LOAD_FAILED = "Could not load covers.";
+/** The history load failed (as opposed to "no history kept for this record"). */
+const HISTORY_LOAD_FAILED = "Unable to load record history.";
 
 /**
  * False only when the router says this is the first entry of the session, where going back
@@ -316,9 +322,18 @@ const RecordDetail = () => {
   // find and finish them; never counted, never fetched for anonymous visitors,
   // and the API only ever returns the caller's own rows.
   const [ownCoverDrafts, setOwnCoverDrafts] = useState<AssociatedCover[]>([]);
+  const { confirm: askFirst, dialog: confirmDialog } = useConfirmDialog();
   const [coversLoadError, setCoversLoadError] = useState<string | null>(null);
+  // A picture action that failed, shown with the pictures until dismissed.
+  const [pictureActionError, setPictureActionError] = useState<string | null>(null);
+  // "Associated Covers (0) - No covers linked" must not show before the answer
+  // is in (Trello T136), so the card starts in a loading state.
+  const [coversLoading, setCoversLoading] = useState(true);
+  const [coversReloadKey, setCoversReloadKey] = useState(0);
+  const coversHeadingRef = useRef<HTMLHeadingElement>(null);
   const [historyEvents, setHistoryEvents] = useState<MarkingChangelogEvent[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
+  // Starts true for the same reason: no "No audit events" before the first answer.
+  const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const [postmasterTenures, setPostmasterTenures] = useState<PostmasterTenure[]>([]);
@@ -431,6 +446,7 @@ const RecordDetail = () => {
       setAssociatedCovers([]);
       setOwnCoverDrafts([]);
       setCoversLoadError(null);
+      setCoversLoading(false);
       return;
     }
     let cancelled = false;
@@ -438,11 +454,19 @@ const RecordDetail = () => {
     // A new marking (or a sign-out) must not show the previous one's drafts
     // while the fetch below is in flight.
     setOwnCoverDrafts([]);
+    setCoversLoading(true);
     void (async () => {
-      const { covers: rows, error: coversErr } = await loadAssociatedCoversForMarking(markingId);
+      let rows: AssociatedCover[] = [];
+      let coversErr: string | null = null;
+      try {
+        ({ covers: rows, error: coversErr } = await loadAssociatedCoversForMarking(markingId));
+      } catch {
+        coversErr = COVERS_LOAD_FAILED;
+      }
       if (cancelled) return;
       setCoversLoadError(coversErr);
       setAssociatedCovers(rows);
+      setCoversLoading(false);
       // Own drafts ride behind the approved list so the public panel never
       // waits on them; `cancelled` keeps a stale answer off a newer page.
       const drafts = viewerId != null ? await getCoverSubmissionDraftsForMarking(markingId) : [];
@@ -452,7 +476,7 @@ const RecordDetail = () => {
     return () => {
       cancelled = true;
     };
-  }, [markingId, user?.id, location.pathname, location.search]);
+  }, [markingId, user?.id, location.pathname, location.search, coversReloadKey]);
 
   // Editor-class test, hoisted above the component's early returns so the
   // hooks below it never run conditionally. `isStaff` further down is an alias
@@ -505,11 +529,13 @@ const RecordDetail = () => {
     if (markingId == null || Number.isNaN(markingId)) {
       setHistoryEvents([]);
       setHistoryError(null);
+      setHistoryLoading(false);
       return;
     }
     if (!canViewHistory) {
       setHistoryEvents([]);
       setHistoryError(null);
+      setHistoryLoading(false);
       return;
     }
     let cancelled = false;
@@ -531,7 +557,7 @@ const RecordDetail = () => {
       .catch(() => {
         if (cancelled) return;
         setHistoryEvents([]);
-        setHistoryError("Unable to load record history.");
+        setHistoryError(HISTORY_LOAD_FAILED);
       })
       .finally(() => {
         if (!cancelled) setHistoryLoading(false);
@@ -747,12 +773,19 @@ const RecordDetail = () => {
     if (!record) return;
     const image = record.images[index];
     if (!image || image.imageId <= 0) return;
-    const label = image.originalFilename || `image ${index + 1}`;
-    const confirmed = window.confirm(
-      `Delete ${label}? This removes the image from its catalog record.`,
-    );
+    // Worded buttons in the page's own dialog, as on a Cover (Trello T137);
+    // this was the last browser OK / Cancel box.
+    const confirmed = await askFirst({
+      title: `Delete picture ${index + 1} from this Marking?`,
+      description: image.originalFilename
+        ? `"${image.originalFilename}" is removed from this Marking. This cannot be undone.`
+        : "The picture is removed from this Marking. This cannot be undone.",
+      confirmLabel: "Delete picture",
+      cancelLabel: "Keep picture",
+    });
     if (!confirmed) return;
     setDeletingImageId(image.imageId);
+    setPictureActionError(null);
     try {
       const res = await deleteImage(image.imageId);
       if (res.ok) {
@@ -760,11 +793,11 @@ const RecordDetail = () => {
         await refetchRecord();
         setCurrent((prev) => Math.max(0, Math.min(prev, record.images.length - 2)));
       } else {
-        toast({
-          title: "Could not delete image",
-          description: "message" in res ? res.message : "Could not delete image.",
-          variant: "destructive",
-        });
+        // Said beside the pictures and kept there (Trello T136): the dialog
+        // that asked has closed by now, and a toast was the only place.
+        setPictureActionError(
+          `Picture ${index + 1} was not deleted. ${"message" in res ? res.message : "Please try again."}`,
+        );
       }
     } finally {
       setDeletingImageId(null);
@@ -1237,6 +1270,17 @@ const RecordDetail = () => {
                       }}
                     />
                   )}
+                  {pictureActionError && (
+                    <div
+                      role="alert"
+                      className="flex flex-wrap items-center gap-3 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+                    >
+                      <span>{pictureActionError}</span>
+                      <Button type="button" variant="outline" size="sm" onClick={() => setPictureActionError(null)}>
+                        Dismiss
+                      </Button>
+                    </div>
+                  )}
                   {galleryImages.length === 0 ? (
                     <p className="text-sm text-muted-foreground">No approved images linked to this marking.</p>
                   ) : (
@@ -1322,6 +1366,11 @@ const RecordDetail = () => {
                 <EntryRecordHistoryCard
                   loading={historyLoading}
                   error={historyError}
+                  onRetry={
+                    historyError === HISTORY_LOAD_FAILED
+                      ? () => setHistoryReloadKey((key) => key + 1)
+                      : undefined
+                  }
                   events={historyEvents}
                   expanded={historyExpanded}
                   onToggleExpanded={() => setHistoryExpanded((v) => !v)}
@@ -1386,8 +1435,14 @@ const RecordDetail = () => {
               <Card className="shadow-archival-md">
                 <CardHeader>
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <CardTitle className="font-heading text-lg">
-                      Associated Covers ({coverCount})
+                    <CardTitle
+                      ref={coversHeadingRef}
+                      tabIndex={-1}
+                      className="font-heading text-lg rounded-sm"
+                    >
+                      {/* No count until it is known: "(0)" while loading, or after a
+                          failed load, says there are none. */}
+                      Associated Covers{coversLoading || coversLoadError ? "" : ` (${coverCount})`}
                     </CardTitle>
                     {/* No new covers can be attached to a removed marking. */}
                     {!record.isRemoved && (
@@ -1401,12 +1456,20 @@ const RecordDetail = () => {
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-4 pt-0">
-                  {coversLoadError && (
-                    <p className="text-sm text-destructive rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2">
-                      {coversLoadError}
+                  {coversLoading && coverRows.length === 0 && (
+                    <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      Loading covers...
                     </p>
                   )}
-                  {coverRows.length === 0 && !coversLoadError && (
+                  {!coversLoading && coversLoadError && (
+                    <LoadFailed
+                      what="the covers linked to this marking"
+                      onRetry={() => setCoversReloadKey((key) => key + 1)}
+                      restoreFocusTo={coversHeadingRef}
+                    />
+                  )}
+                  {!coversLoading && coverRows.length === 0 && !coversLoadError && (
                     <p className="text-sm text-muted-foreground">No covers linked to this marking yet.</p>
                   )}
                   {coverRows.length > 0 && (
@@ -1647,6 +1710,7 @@ const RecordDetail = () => {
       </AlertDialog>
 
       <ImageZoomDialog {...zoom.dialogProps} />
+      {confirmDialog}
       <RestoreVersionDialog
         open={restoreVersionNo != null}
         onOpenChange={(open) => {

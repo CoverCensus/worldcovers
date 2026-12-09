@@ -59,8 +59,9 @@ beforeEach(() => {
 
 /** Cover 9 on Marking 7: the Cover being edited, or the one Create Similar copies. */
 const publishedCover = { covers: [{ id: 9, coverDetails: { id: 9, datesSeen: [] } }] };
-const blockedSave = () =>
-  waitFor(() => expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Citations are not ready" })));
+// Said in the summary at the top of the form, as a link to the citations (Trello T136).
+const blockedSave = async () =>
+  expect((await screen.findByTestId("form-error-summary")).textContent).toContain("Citations are not ready");
 
 function openCover(path = "/record/7/cover/new") {
   return render(<TooltipProvider><TestRouter initialEntries={[path]}><Routes>
@@ -203,9 +204,9 @@ it("says so, without offering Retry, when a cited Reference Work is no longer in
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 
   await user.click(screen.getByRole("button", { name: /save as draft/i }));
-  await waitFor(() => expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({
-    title: "Citations are not ready", description: expect.stringMatching(missing),
-  })));
-  expect(mockToast).not.toHaveBeenCalledWith(expect.objectContaining({ description: expect.stringContaining("Retry") }));
+  const summary = (await screen.findByTestId("form-error-summary")).textContent ?? "";
+  expect(summary).toContain("Citations are not ready");
+  expect(summary).toMatch(missing);
+  expect(summary).not.toContain("Retry");
   expect(createSubmission).not.toHaveBeenCalled();
 });

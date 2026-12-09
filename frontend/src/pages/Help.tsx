@@ -5,6 +5,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { Navigation } from "@/components/Navigation";
 import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { PageTitle } from "@/components/PageTitle";
+import { LoadFailed } from "@/components/LoadFailed";
 import { Footer } from "@/components/Footer";
 
 type HelpDoc = {
@@ -77,11 +78,15 @@ const Help = ({ singleDocSlug }: { singleDocSlug?: string }) => {
   const effectiveSlug = singleDocSlug ?? docSlug;
   const [docs, setDocs] = useState<HelpDoc[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  // A failed load is not "No help documents found." (Trello T136).
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
   useEffect(() => {
     const fetchDocs = async () => {
+      setIsLoading(true);
       try {
         const response = await fetch("/api/v2/help-docs/");
         if (!response.ok) {
@@ -102,15 +107,17 @@ const Help = ({ singleDocSlug }: { singleDocSlug?: string }) => {
           })
           .filter(Boolean) as HelpDoc[];
         setDocs(items);
+        setLoadFailed(false);
       } catch {
         setDocs([]);
+        setLoadFailed(true);
       } finally {
         setIsLoading(false);
       }
     };
 
     void fetchDocs();
-  }, []);
+  }, [loadAttempt]);
 
   const renderedDocs = useMemo(
     () =>
@@ -187,6 +194,11 @@ const Help = ({ singleDocSlug }: { singleDocSlug?: string }) => {
             <div className="rounded-lg border border-border bg-card p-6 text-muted-foreground">
               Loading help documents...
             </div>
+          ) : loadFailed ? (
+            <LoadFailed
+              what="the help documents"
+              onRetry={() => setLoadAttempt((attempt) => attempt + 1)}
+            />
           ) : renderedDocs.length === 0 ? (
             <div className="rounded-lg border border-border bg-card p-6 text-muted-foreground">
               No help documents found.

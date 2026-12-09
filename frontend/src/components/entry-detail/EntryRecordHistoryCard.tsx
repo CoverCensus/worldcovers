@@ -1,4 +1,5 @@
 import { History, Loader2 } from "lucide-react";
+import { LoadFailed } from "@/components/LoadFailed";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { MarkingChangelogEvent } from "@/services/markings";
@@ -39,6 +40,7 @@ export function EntryRecordHistoryCard({
   onToggleExpanded,
   unavailableMessage,
   onRestoreVersion,
+  onRetry,
 }: {
   loading: boolean;
   error: string | null;
@@ -51,6 +53,11 @@ export function EntryRecordHistoryCard({
    * T74). Left out for a removed Entry, whose recovery is the recycle bin.
    */
   onRestoreVersion?: (versionNo: number) => void;
+  /**
+   * Given when `error` is a failed load (not "no history is kept"): the card
+   * then offers "Try again" beside the message (Trello T136).
+   */
+  onRetry?: () => void;
 }) {
   const visibleEvents = expanded
     ? events.slice(0, HISTORY_EXPANDED_LIMIT)
@@ -75,7 +82,11 @@ export function EntryRecordHistoryCard({
             Loading history...
           </div>
         ) : error ? (
-          <p className="text-sm text-muted-foreground">{error}</p>
+          onRetry ? (
+            <LoadFailed compact message={error} onRetry={onRetry} />
+          ) : (
+            <p className="text-sm text-muted-foreground">{error}</p>
+          )
         ) : events.length === 0 ? (
           <p className="text-sm text-muted-foreground">No audit events recorded for this record yet.</p>
         ) : (

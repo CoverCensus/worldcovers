@@ -8,6 +8,7 @@
  * users the SPA already treats as editors.
  */
 import { useEffect, useMemo, useState } from "react";
+import { LoadFailed } from "@/components/LoadFailed";
 import { Link, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Navigation } from "@/components/Navigation";
@@ -196,9 +197,12 @@ const PostOfficeDetail = () => {
                     />
                   )}
                   {tenuresQuery.isError && (
-                    <p role="alert" className="text-sm text-destructive">
-                      The postmaster records could not be loaded.
-                    </p>
+                    <LoadFailed
+                      compact
+                      message="The postmaster records could not be loaded."
+                      onRetry={() => void tenuresQuery.refetch()}
+                      retrying={tenuresQuery.isFetching}
+                    />
                   )}
                   {!tenuresQuery.isError && !tenuresQuery.isLoading && ordered.length === 0 && (
                     <p className="text-sm text-muted-foreground">

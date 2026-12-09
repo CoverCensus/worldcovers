@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
@@ -208,6 +208,17 @@ describe("Cover linking search", () => {
     expect(await screen.findByText("refresh failed")).toBeTruthy();
     expect(create).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Retry")).toBeTruthy();
+
+    // Trello T136: while Retry is reading the list again the card says it is loading,
+    // not "(0)" and not "No markings linked to this cover yet.".
+    let answer: (value: unknown) => void = () => {};
+    links.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    fireEvent.click(screen.getByText("Retry"));
+    expect(await screen.findByText("Loading markings...")).toBeTruthy();
+    expect(screen.queryByText("No markings linked to this cover yet.")).toBeNull();
+    expect(screen.getByText(/^Associated Markings/).textContent).toBe("Associated Markings");
+    await act(async () => { answer({ links: [], error: null }); });
+    expect(await screen.findByText("No markings linked to this cover yet.")).toBeTruthy();
   });
 
   it.each([null, { role: "contributor" }])("hides linking for a Guest or Contributor", async (user) => {

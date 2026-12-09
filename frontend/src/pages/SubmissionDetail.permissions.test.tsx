@@ -12,6 +12,8 @@ import {
 } from "@/services/submissions";
 import SubmissionDetail from "./SubmissionDetail";
 
+// Unmocked, this hook asks the real API which site it is on, and the open request keeps Jest alive.
+jest.mock("@/hooks/useSiteInfo", () => ({ useSiteInfo: () => null }));
 jest.mock("@/hooks/useAuth", () => ({ useAuth: jest.fn() }));
 jest.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: jest.fn() }) }));
 jest.mock("@/components/Navigation", () => ({ Navigation: () => null }));

@@ -57,6 +57,8 @@ import {
 // Above this, an editor types the count before anything happens. Approval
 // cannot be undone, so the cost of a mis-click scales with the batch.
 export const CONFIRM_THRESHOLD = 100;
+/** The select-all read failed; the message then offers "Try again" (Trello T136). */
+const SELECT_ALL_FAILED = "Could not load the full match set. Nothing was changed.";
 
 // A bulk reject needs a comment, as the single review screen does. The server
 // stores it in an unbounded text column; this keeps one paste from being huge.
@@ -158,6 +160,7 @@ export function BulkReviewBar({
   const [succeededCount, setSucceededCount] = useState(0);
   const [unsettled, setUnsettled] = useState({ interrupted: 0, notSent: 0 });
   const [error, setError] = useState<string | null>(null);
+  const selectAllButtonRef = useRef<HTMLButtonElement>(null);
   const [selectingAll, setSelectingAll] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   // The selection as "Select all matching" left it, kept only while it was the
@@ -229,7 +232,7 @@ export function BulkReviewBar({
       }
     } catch {
       if (isStale()) return;
-      setError("Could not load the full match set. Nothing was changed.");
+      setError(SELECT_ALL_FAILED);
     }
     setSelectingAll(false);
   };
@@ -409,6 +412,7 @@ export function BulkReviewBar({
             page it held, so this offer could not have been made truthfully. */}
         {matchCount > selectedIds.length && (
           <Button
+            ref={selectAllButtonRef}
             variant="link"
             size="sm"
             className="h-auto p-0"
@@ -456,7 +460,27 @@ export function BulkReviewBar({
           </Button>
         </div>
 
-        {error && <p className="w-full text-xs text-destructive">{error}</p>}
+        {error && (
+          <p role="alert" className="w-full text-xs text-destructive">
+            <span>{error}</span>
+            {error === SELECT_ALL_FAILED && (
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                className="ml-2 h-auto p-0 text-xs"
+                onClick={() => {
+                  // This message leaves as soon as the read starts again; focus
+                  // goes to the select-all link, which shows the progress.
+                  selectAllButtonRef.current?.focus();
+                  void selectAllMatching();
+                }}
+              >
+                Try again
+              </Button>
+            )}
+          </p>
+        )}
       </div>
     );
   }

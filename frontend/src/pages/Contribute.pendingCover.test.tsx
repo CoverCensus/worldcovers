@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 // Trello T37 -- submit a new Marking and the Cover it came from in one go.
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router-dom";
 import { TestRouter } from "@/test/TestRouter";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -8,6 +9,8 @@ import Contribute from "./Contribute";
 import { createSubmission, getSubmission } from "@/services/submissions";
 import { getMarkingByIdRaw } from "@/services/markings";
 
+// Unmocked, this hook asks the real API which site it is on, and the open request keeps Jest alive.
+jest.mock("@/hooks/useSiteInfo", () => ({ useSiteInfo: () => null }));
 jest.mock("@/assets/image-not-available.jpg", () => "image-not-available.jpg");
 jest.mock("@/components/Navigation", () => ({ Navigation: () => null }));
 jest.mock("@/components/Footer", () => ({ Footer: () => null }));
@@ -48,6 +51,10 @@ beforeAll(() => {
   global.URL.createObjectURL = jest.fn(() => "blob:preview");
   global.URL.revokeObjectURL = jest.fn();
   Element.prototype.scrollIntoView = jest.fn();
+  // What a Radix Select needs from the browser to open in jsdom.
+  Element.prototype.hasPointerCapture = jest.fn().mockReturnValue(false);
+  Element.prototype.setPointerCapture = jest.fn();
+  Element.prototype.releasePointerCapture = jest.fn();
 });
 beforeEach(() => {
   jest.clearAllMocks();
@@ -72,7 +79,9 @@ it("stages the Cover inside the Marking draft: fields as JSON, scan as pending_c
 
   fireEvent.click(toggle);
   const scan = new File(["cover"], "whole-cover.png", { type: "image/png" });
-  const input = screen.getByLabelText(/Add cover image/i) as HTMLInputElement;
+  // The visible control is a real button now (Trello T136); the file input it opens is found by id.
+  expect(screen.getByRole("button", { name: /Add cover image/i })).toBeTruthy();
+  const input = document.getElementById("pending-cover-file-input") as HTMLInputElement;
   fireEvent.change(input, { target: { files: [scan] } });
   fireEvent.change(screen.getByLabelText(/Cover description/i), { target: { value: "Richmond to Norfolk" } });
   fireEvent.click(screen.getByRole("checkbox", { name: /Date unknown/i }));
@@ -92,9 +101,11 @@ it("refuses a final submit whose Cover section is incomplete, before any request
   fireEvent.click(await screen.findByRole("checkbox", { name: toggleName }));
   // The marking's own required fields are empty too; both sets of errors show.
   fireEvent.click(screen.getByRole("button", { name: /^submit/i }));
-  await waitFor(() => expect(screen.getByText("Cover type is required")).toBeTruthy());
-  expect(screen.getByText("Add a cover date or mark it unknown")).toBeTruthy();
-  expect(screen.getByText("Add at least one cover image or confirm no image is available")).toBeTruthy();
+  // Each problem shows twice: beside its field, and as a link in the summary at the top (Trello T136).
+  await waitFor(() => expect(screen.getAllByText("Cover type is required")).toHaveLength(2));
+  expect(screen.getAllByText("Add a cover date or mark it unknown")).toHaveLength(2);
+  expect(screen.getAllByText("Add at least one cover image or confirm no image is available")).toHaveLength(2);
+  expect(screen.getByRole("link", { name: "Cover type is required" }).getAttribute("href")).toBe("#pending-cover-type");
   expect(createSubmission).not.toHaveBeenCalled();
 });
 
@@ -129,4 +140,27 @@ it("has no Cover section on a Marking edit", async () => {
   open("/edit/7", "/edit/:id");
   await screen.findByRole("button", { name: /save as draft/i });
   expect(screen.queryByRole("checkbox", { name: toggleName })).toBeNull();
+});
+
+it("drops a Cover-section problem from the list at the top once it is fixed, and all of them when the section is switched off", async () => {
+  // Trello T136: these lines came from the last send only, so they outlived their fix.
+  const user = userEvent.setup();
+  open("/contribute", "/contribute");
+  fireEvent.click(await screen.findByRole("checkbox", { name: toggleName }));
+  fireEvent.click(screen.getByRole("button", { name: /^submit/i }));
+  await screen.findByRole("link", { name: "Cover type is required" });
+  // The picture line links to the button that opens the picker, which can take focus.
+  expect(screen.getByRole("link", { name: /Add at least one cover image/ }).getAttribute("href"))
+    .toBe("#pending-cover-images-button");
+  expect(document.getElementById("pending-cover-images-button")?.tagName).toBe("BUTTON");
+
+  await user.click(document.getElementById("pending-cover-type") as HTMLElement);
+  await user.click((await screen.findAllByRole("option"))[0]);
+  await waitFor(() => expect(screen.queryByRole("link", { name: "Cover type is required" })).toBeNull());
+  expect(screen.queryByText("Cover type is required")).toBeNull();
+  expect(screen.getByRole("link", { name: "Add a cover date or mark it unknown" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("checkbox", { name: toggleName }));
+  await waitFor(() => expect(screen.queryByRole("link", { name: "Add a cover date or mark it unknown" })).toBeNull());
+  expect(screen.queryByRole("link", { name: /Add at least one cover image/ })).toBeNull();
 });

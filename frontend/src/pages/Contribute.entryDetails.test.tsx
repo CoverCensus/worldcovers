@@ -253,3 +253,14 @@ describe("size boxes", () => {
     expect(width.getAttribute("aria-invalid")).toBeNull();
   });
 });
+
+it("names a picture that was not added, with the reason, under the picture button", async () => {
+  // Trello T136: this was a toast that vanished after five seconds.
+  await resumeDraft();
+  fireEvent.change(document.getElementById("marking-images-input") as HTMLInputElement, {
+    target: { files: [new File(["pdf"], "letter.pdf", { type: "application/pdf" })] },
+  });
+  const alert = await screen.findByText(/Not added, because only PNG or JPG pictures can be used: letter\.pdf\./);
+  expect(alert.getAttribute("role")).toBe("alert");
+  expect(mockToast).not.toHaveBeenCalled();
+});

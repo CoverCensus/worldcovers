@@ -105,7 +105,7 @@ it("asks for upload progress when a new picture is in the send", async () => {
   expect((createSubmission as jest.Mock).mock.calls[0][1]).toEqual({ onUploadProgress: expect.any(Function) });
 });
 
-it("puts focus on the picture button when a Cover is sent without a picture", async () => {
+it("lists a missing picture at the top, and its link puts focus on the picture button", async () => {
   // A draft with its type and date filled, so the picture is the first thing missing.
   (getSubmission as jest.Mock).mockResolvedValue({ id: 3, status: "draft", submittedData: {
     state: "VA", type: "FC", submission_kind: "cover", parent_marking_id: 7, cover_date_year: "1852",
@@ -116,6 +116,19 @@ it("puts focus on the picture button when a Cover is sent without a picture", as
 
   const button = document.getElementById("cover-images-button") as HTMLButtonElement;
   await waitFor(() => expect(button.getAttribute("aria-invalid")).toBe("true"));
+  // Trello T136: the list of problems takes focus; its link goes to the button, which can take focus.
+  const summary = await screen.findByTestId("form-error-summary");
+  await waitFor(() => expect(document.activeElement).toBe(summary));
+  fireEvent.click(summary.querySelector('a[href="#cover-images-button"]') as HTMLAnchorElement);
   await waitFor(() => expect(document.activeElement).toBe(button));
   expect(createSubmission).not.toHaveBeenCalled();
+});
+
+it("sends a missing date's link to the month control, not to a hidden input", async () => {
+  // Trello T136: the date group's first input is the hidden half of the "Date unknown" checkbox.
+  await openCover();
+  fireEvent.click(screen.getByRole("button", { name: /^submit/i }));
+  const summary = await screen.findByTestId("form-error-summary");
+  fireEvent.click(summary.querySelector('a[href="#cover-date"]') as HTMLAnchorElement);
+  await waitFor(() => expect(document.activeElement?.id).toBe("cover-date-month"));
 });

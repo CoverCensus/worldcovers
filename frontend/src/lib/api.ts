@@ -122,12 +122,37 @@ function extractErrorMessage(data: unknown): string | null {
   return null;
 }
 
-export function accountError(data: unknown, status?: number, requestId?: string): Error & { status?: number } {
+/** Keys of an error answer that are about the request as a whole, not about one field. */
+const WHOLE_REQUEST_KEYS = new Set(["detail", "message", "error", "errors", "non_field_errors", "code"]);
+const FIELD_MESSAGE_MAX = 300;
+
+/**
+ * The server's per-field messages, when its answer names fields
+ * (`{"state": ["This field is required."]}`), as field -> first message.
+ * Kept on the rejected Error so a form can show each one beside its field and
+ * in its error summary (Trello T136) instead of only the first as one sentence.
+ */
+function extractFieldErrors(data: unknown): Record<string, string> | undefined {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return undefined;
+  const fields: Record<string, string> = {};
+  for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
+    if (WHOLE_REQUEST_KEYS.has(key)) continue;
+    const first = Array.isArray(value) ? value.find((v) => typeof v === "string" && v.trim()) : value;
+    if (typeof first === "string" && first.trim()) fields[key] = first.trim().slice(0, FIELD_MESSAGE_MAX);
+  }
+  return Object.keys(fields).length > 0 ? fields : undefined;
+}
+
+export function accountError(
+  data: unknown,
+  status?: number,
+  requestId?: string,
+): Error & { status?: number; fieldErrors?: Record<string, string> } {
   const message = extractErrorMessage(data) || (status === 429
     ? "Too many attempts. Please wait before trying again."
     : `The request could not be completed${status ? ` (HTTP ${status})` : ""}. Please try again.`);
   const reference = requestId && /^[a-f0-9]{32}$/.test(requestId) ? ` Reference: ${requestId}.` : "";
-  return Object.assign(new Error(message + reference), { status });
+  return Object.assign(new Error(message + reference), { status, fieldErrors: extractFieldErrors(data) });
 }
 
 // Response interceptor for error handling
@@ -150,6 +175,14 @@ apiClient.interceptors.response.use(
       );
     }
     const normalizedError = accountError(error.response?.data || error.message, status, error.response?.headers["x-request-id"]);
+    // Callers across services/ and pages/ read `err.response?.data?.detail` and
+    // `err.response?.status`, as on a raw axios error. This rejection is a plain
+    // Error, so those reads never matched and each fell back to a guessed
+    // message (interaction audit F11). Carrying the answer under `response`
+    // brings them back to life in one place.
+    if (error.response) {
+      Object.assign(normalizedError, { response: { status, data: error.response.data } });
+    }
     const path = error.config?.url || "";
     if ((status === 401 || status === 403) && !path.includes("/auth/") && path !== "/me/") {
       window.dispatchEvent(new Event("auth-check-required"));

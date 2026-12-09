@@ -12,6 +12,8 @@ import { createSubmission, getSubmission } from "@/services/submissions";
 import { getColors } from "@/services/colors";
 
 const mockUser = { id: 1, role: "contributor" };
+// Unmocked, this hook asks the real API which site it is on, and the open request keeps Jest alive.
+jest.mock("@/hooks/useSiteInfo", () => ({ useSiteInfo: () => null }));
 jest.mock("@/components/Navigation", () => ({ Navigation: () => null }));
 jest.mock("@/components/Footer", () => ({ Footer: () => null }));
 jest.mock("@/hooks/useAuth", () => ({ useAuth: () => mockUser }));
@@ -89,7 +91,7 @@ it("C8: an editor sees the form unchanged, with nothing folded", async () => {
     .toBeTruthy();
 });
 
-it("C8: an error in a folded field opens the section and focuses the field, keeping what was typed", async () => {
+it("C8: an error in a folded field opens the section, and its line in the summary goes to the field, keeping what was typed", async () => {
   const user = userEvent.setup();
   // Width without height: a size error inside the folded section.
   resumeDraft({ is_manuscript: false, shape: "Oval", width_mm: "34" });
@@ -101,6 +103,11 @@ it("C8: an error in a folded field opens the section and focuses the field, keep
 
   await user.click(screen.getByRole("button", { name: /submit new marking/i }));
   await waitFor(() => expect(moreDetail().open).toBe(true));
+  // Trello T136: focus goes to the list of problems at the top; each line is a link to its field.
+  const summary = await screen.findByTestId("form-error-summary");
+  await waitFor(() => expect(document.activeElement).toBe(summary));
+  const sizeLink = Array.from(summary.querySelectorAll("a")).find((a) => /^#(width|height)-mm$/.test(a.getAttribute("href") ?? ""));
+  await user.click(sizeLink as HTMLAnchorElement);
   await waitFor(() => expect(document.activeElement?.id).toMatch(/^(width|height)-mm$/));
   expect((byId("width-mm") as HTMLInputElement).value).toBe("34");
   expect(createSubmission).not.toHaveBeenCalled();

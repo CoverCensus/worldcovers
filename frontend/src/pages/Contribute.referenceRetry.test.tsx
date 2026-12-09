@@ -12,6 +12,8 @@ import { createSubmission, getSubmission } from "@/services/submissions";
 import { getReferenceWorks } from "@/services/referenceWorks";
 
 const mockToast = jest.fn();
+// Unmocked, this hook asks the real API which site it is on, and the open request keeps Jest alive.
+jest.mock("@/hooks/useSiteInfo", () => ({ useSiteInfo: () => null }));
 jest.mock("@/assets/image-not-available.jpg", () => "image-not-available.jpg");
 jest.mock("@/components/Navigation", () => ({ Navigation: () => null }));
 jest.mock("@/components/Footer", () => ({ Footer: () => null }));
@@ -108,8 +110,17 @@ it("does not save an entry whose citations could not be loaded", async () => {
   await screen.findByRole("button", { name: "Retry" }, { timeout: 5000 });
   expect(screen.getByText(/cannot be saved until its Reference Works have loaded/)).toBeTruthy();
   await user.click(screen.getByRole("button", { name: /save as draft/i }));
-  await waitFor(() => expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Citations are not ready" })));
+  // Said in the summary at the top of the form, as a link to Reference Works (Trello T136).
+  const problem = await screen.findByRole("link", { name: /^Citations are not ready\./ });
+  expect(problem.getAttribute("href")).toBe("#marking-reference-works");
   expect(createSubmission).not.toHaveBeenCalled();
+
+  // The line is worked out from the form as it is now: once Retry loads the works it leaves,
+  // without waiting for another send.
+  (getReferenceWorks as jest.Mock).mockResolvedValue([{ ...work, id: 5 }]);
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("link", { name: /^Citations are not ready\./ })).toBeNull());
+  expect(screen.queryByTestId("form-error-summary")).toBeNull();
 });
 
 it("says so, without offering Retry, when a cited Reference Work is no longer in the list", async () => {
@@ -121,9 +132,9 @@ it("says so, without offering Retry, when a cited Reference Work is no longer in
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 
   await user.click(screen.getByRole("button", { name: /save as draft/i }));
-  await waitFor(() => expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({
-    title: "Citations are not ready", description: expect.stringMatching(missing),
-  })));
-  expect(mockToast).not.toHaveBeenCalledWith(expect.objectContaining({ description: expect.stringContaining("Retry") }));
+  const summary = (await screen.findByTestId("form-error-summary")).textContent ?? "";
+  expect(summary).toContain("Citations are not ready");
+  expect(summary).toMatch(missing);
+  expect(summary).not.toContain("Retry");
   expect(createSubmission).not.toHaveBeenCalled();
 });

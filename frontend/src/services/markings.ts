@@ -1487,13 +1487,13 @@ export async function getMarkingCovers(markingId: number): Promise<MarkingCovers
   } catch (err: unknown) {
     const ax = err as { response?: { data?: { detail?: unknown } } };
     const detail = ax.response?.data?.detail;
+    // Only words the server wrote for a person: anything else (an object, a
+    // list of objects) keeps the fixed text rather than showing raw JSON.
     let message = "Could not load associated covers.";
     if (typeof detail === "string") {
       message = detail;
-    } else if (Array.isArray(detail)) {
-      message = detail.map(String).join(" ");
-    } else if (detail && typeof detail === "object") {
-      message = JSON.stringify(detail);
+    } else if (Array.isArray(detail) && detail.every((part) => typeof part === "string")) {
+      message = detail.join(" ");
     }
     return { covers: [], error: message };
   }
@@ -1562,13 +1562,13 @@ export async function getCoverMarkingsByCover(
   } catch (err: unknown) {
     const ax = err as { response?: { data?: { detail?: unknown } } };
     const detail = ax.response?.data?.detail;
+    // Only words the server wrote for a person: anything else (an object, a
+    // list of objects) keeps the fixed text rather than showing raw JSON.
     let message = "Could not load associated markings.";
     if (typeof detail === "string") {
       message = detail;
-    } else if (Array.isArray(detail)) {
-      message = detail.map(String).join(" ");
-    } else if (detail && typeof detail === "object") {
-      message = JSON.stringify(detail);
+    } else if (Array.isArray(detail) && detail.every((part) => typeof part === "string")) {
+      message = detail.join(" ");
     }
     return { links: [], error: message };
   }

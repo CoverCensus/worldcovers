@@ -27,6 +27,12 @@ interface Props {
   /** Pending rows in the editor's review queue; null while unknown or unavailable. */
   editorPending?: number | null;
   editorLoading?: boolean;
+  /**
+   * Whether the viewer's own counts are known. While their submissions are
+   * still loading, or could not be loaded, the three own tiles must not read
+   * "0" (Trello T136): a zero there says "nothing needs you".
+   */
+  ownState?: "ready" | "loading" | "unavailable";
   onSelect: (target: SubmissionCountTarget) => void;
 }
 
@@ -56,16 +62,19 @@ export function SubmissionCountsBar({
   isEditor,
   editorPending = null,
   editorLoading = false,
+  ownState = "ready",
   onSelect,
 }: Props) {
+  const ownLoading = ownState === "loading";
+  const own = (n: number): number | null => (ownState === "ready" ? n : null);
   const tiles: Tile[] = [
     {
       target: "needs_revision",
       label: "Needs revision",
       href: COUNT_TARGET_HREF.needs_revision,
       status: "needs_revision",
-      count: counts.needsRevision,
-      loading: false,
+      count: own(counts.needsRevision),
+      loading: ownLoading,
       describe: (n) => `${plural(n, "submission", "submissions")} needing revision`,
     },
     {
@@ -73,8 +82,8 @@ export function SubmissionCountsBar({
       label: "Drafts",
       href: COUNT_TARGET_HREF.draft,
       status: "draft",
-      count: counts.drafts,
-      loading: false,
+      count: own(counts.drafts),
+      loading: ownLoading,
       describe: (n) => plural(n, "draft", "drafts"),
     },
     {
@@ -82,8 +91,8 @@ export function SubmissionCountsBar({
       label: "Pending",
       href: COUNT_TARGET_HREF.pending,
       status: "pending",
-      count: counts.pending,
-      loading: false,
+      count: own(counts.pending),
+      loading: ownLoading,
       describe: (n) => plural(n, "pending submission", "pending submissions"),
     },
   ];

@@ -62,6 +62,7 @@ import {
 import { BulkReviewBar } from "@/components/BulkReviewBar";
 import { PendingLoginRequestsCard } from "@/components/PendingLoginRequestsCard";
 import { SubmissionCountsBar, type SubmissionCountTarget } from "@/components/SubmissionCountsBar";
+import { LoadFailed } from "@/components/LoadFailed";
 import { getStatusBadge, statusColorClass } from "@/lib/statusBadge";
 import { dashboardItemTarget, type DashboardOpenable } from "@/lib/dashboardItemTarget";
 import { catalogHref } from "@/lib/catalogParams";
@@ -411,6 +412,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
   const handleArchiveConfirm = async () => {
     if (!archiveTarget || archiving) return;
     setArchiving(true);
+    setArchiveError(null);
     try {
       const res = await archiveSubmission(archiveTarget.id, archiveReason.trim() || undefined);
       if (res.ok) {
@@ -422,11 +424,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
         setArchiveReason("");
         setSubmissionsRefetchKey((k) => k + 1);
       } else {
-        toast({
-          title: "Could not archive",
-          description: "message" in res ? res.message : "Could not archive this entry.",
-          variant: "destructive",
-        });
+        setArchiveError(`Could not archive. ${"message" in res ? res.message : "Please try again."}`);
       }
     } finally {
       setArchiving(false);
@@ -506,6 +504,12 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
 
   const [submissions, setSubmissions] = useState<DashboardItem[]>([]);
   const [loading, setLoading] = useState(true);
+  // A load that failed is not an empty list (Trello T136): the page says the
+  // submissions could not be loaded and offers to try again.
+  const [submissionsLoadFailed, setSubmissionsLoadFailed] = useState(false);
+  // The server gave some pages and then failed: what is listed is real but
+  // not everything, and the page says so next to the list.
+  const [submissionsIncomplete, setSubmissionsIncomplete] = useState(false);
   const [submissionsRefetchKey, setSubmissionsRefetchKey] = useState(0);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [currentPage, setCurrentPage] = useState(initialParams.submissions.page);
@@ -527,6 +531,8 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
   // as the dialog's open flag; `archivingId` disables the row being acted on.
   const [archiveTarget, setArchiveTarget] = useState<EditorHistoryItem | null>(null);
   const [archiveReason, setArchiveReason] = useState("");
+  // A failed archive is said in the dialog that asked, which stays open (Trello T136).
+  const [archiveError, setArchiveError] = useState<string | null>(null);
   const [archiving, setArchiving] = useState(false);
   const [restoringId, setRestoringId] = useState<number | null>(null);
   const [restoringMarkingId, setRestoringMarkingId] = useState<number | null>(null);
@@ -646,10 +652,24 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
 
   // Prevent duplicate fetches during rapid re-renders / user rehydration.
   const submissionsInFlightKey = useRef<string | null>(null);
+  // Where focus goes when "Try again" works and its message leaves the page.
+  const submissionsCountRef = useRef<HTMLParagraphElement>(null);
+  const retrySubmissions = () => setSubmissionsRefetchKey((k) => k + 1);
+  // A count tile shows a number only when the whole list is in (Trello T136):
+  // a partly loaded list would count low, down to a false 0, and after a
+  // failed refresh the old numbers may no longer be true.
+  const ownCountsState: "ready" | "loading" | "unavailable" = loading
+    ? "loading"
+    : submissionsLoadFailed || submissionsIncomplete
+      ? "unavailable"
+      : "ready";
+  const editorHistoryCountRef = useRef<HTMLParagraphElement>(null);
   // Fetch current user's submissions for "My Submissions".
   useEffect(() => {
     if (!user) {
       setSubmissions([]);
+      setSubmissionsLoadFailed(false);
+      setSubmissionsIncomplete(false);
       setLoading(false);
       return;
     }
@@ -665,13 +685,8 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
         // drafts appear in one canonical My Submissions list.
         const result = await listMySubmissions();
         const list = result.items;
-        if (result.incomplete) {
-          toast({
-            title: "Some submissions could not be loaded",
-            description: "The server could not load every page. Please try again.",
-            variant: "destructive",
-          });
-        }
+        setSubmissionsLoadFailed(false);
+        setSubmissionsIncomplete(result.incomplete === true);
         if (!list.length) {
           setSubmissions([]);
           return;
@@ -731,12 +746,10 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
           } as DashboardItem;
         });
         setSubmissions(mapped);
-      } catch (error: unknown) {
-        toast({
-          title: "Error loading submissions",
-          description: error instanceof Error ? error.message : "Could not load submissions",
-          variant: "destructive",
-        });
+      } catch {
+        // Shown in the page, where the list would be, with Try again. What was
+        // listed before (if anything) stays: a failed refresh is not a wipe.
+        setSubmissionsLoadFailed(true);
       } finally {
         setLoading(false);
         if (submissionsInFlightKey.current === fetchKey) {
@@ -746,7 +759,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
     };
 
     fetchSubmissions();
-  }, [user, toast, submissionsRefetchKey]);
+  }, [user, submissionsRefetchKey]);
 
   // Refetch My Submissions when user returns to the tab so status updates are visible
   useEffect(() => {
@@ -867,26 +880,35 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
     // submission list. The endpoint is region-scoped server side, so the
     // state filter is not sent here.
     if (editorHistoryStatusFilter === "removed") {
-      // Removed covers are loaded separately (first 50, no pagination); they
-      // navigate to /covers/:id where the Restore button lives. A failure here
-      // surfaces via the shared editor history error banner.
-      getRecycleBinCovers(1, 50)
-        .then((result) => setRemovedCovers(result.results))
-        .catch((err) => {
-          setEditorHistoryError(err instanceof Error ? err.message : "Could not load recycle bin.");
-          setRemovedCovers([]);
-        });
-      getRecycleBinMarkings(editorHistoryPage, editorHistoryPageSize)
-        .then((result) => {
-          setRemovedMarkings(result.results);
-          setEditorHistoryTotal(result.count);
+      // Removed covers are loaded alongside (first 50, no pagination); they
+      // navigate to /covers/:id where the Restore button lives. The two lists
+      // are shown together, once both are in: until then the view says it is
+      // loading, never "No removed markings found." (Trello T136). The rows of
+      // the view that was left are dropped so the loading state shows, and the
+      // sequence number keeps a late answer for an earlier view from landing here.
+      const seq = ++editorFetchSeq.current;
+      setEditorHistoryItems([]);
+      setEditorHistoryTotal(null);
+      Promise.all([
+        getRecycleBinCovers(1, 50),
+        getRecycleBinMarkings(editorHistoryPage, editorHistoryPageSize),
+      ])
+        .then(([covers, markings]) => {
+          if (seq !== editorFetchSeq.current) return;
+          setRemovedCovers(covers.results);
+          setRemovedMarkings(markings.results);
+          setEditorHistoryTotal(markings.count);
         })
         .catch((err) => {
+          if (seq !== editorFetchSeq.current) return;
           setEditorHistoryError(err instanceof Error ? err.message : "Could not load recycle bin.");
+          setRemovedCovers([]);
           setRemovedMarkings([]);
           setEditorHistoryTotal(null);
         })
-        .finally(() => setEditorHistoryFetching(false));
+        .finally(() => {
+          if (seq === editorFetchSeq.current) setEditorHistoryFetching(false);
+        });
       return;
     }
     setRemovedCovers([]);
@@ -1370,10 +1392,27 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
           {user && (
             <SubmissionCountsBar
               counts={ownCounts}
+              ownState={ownCountsState}
               isEditor={isEditor}
               editorPending={editorPendingCount}
               editorLoading={editorPendingLoading}
               onSelect={selectCountTarget}
+            />
+          )}
+
+          {/* The tiles show on every tab, so the reason they have no numbers does too. On the My
+              Submissions tab the list below says it itself. */}
+          {user && ownCountsState === "unavailable" && activeTab !== "submissions" && (
+            <LoadFailed
+              compact
+              className="mb-6"
+              message={
+                submissionsLoadFailed
+                  ? "Your own submissions could not be loaded, so their counts are not shown."
+                  : "Only some of your own submissions could be loaded, so their counts are not shown."
+              }
+              onRetry={retrySubmissions}
+              retrying={loading}
             />
           )}
 
@@ -1648,8 +1687,16 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                     <SlidersHorizontal className="h-4 w-4 mr-2" />
                     Filters
                   </Button>
-                  <p className="text-sm text-muted-foreground">
-                    {effectiveTotalCount === 0 ? (
+                  <p
+                    ref={submissionsCountRef}
+                    tabIndex={-1}
+                    className="text-sm text-muted-foreground rounded-sm"
+                  >
+                    {loading && submissions.length === 0 ? (
+                      "Loading submissions..."
+                    ) : submissionsLoadFailed && submissions.length === 0 ? (
+                      "Submissions could not be loaded"
+                    ) : effectiveTotalCount === 0 ? (
                       "0 results"
                     ) : (
                       <>
@@ -1679,12 +1726,28 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
               </div>
 
               {/* Submissions List (backed by submissions; can manage linked catalog entry when present) */}
+              {!loading && submissionsLoadFailed && (
+                <LoadFailed
+                  what={submissions.length === 0 ? "your submissions" : "the latest version of your submissions"}
+                  onRetry={retrySubmissions}
+                  restoreFocusTo={submissionsCountRef}
+                />
+              )}
+              {!loading && !submissionsLoadFailed && submissionsIncomplete && (
+                <LoadFailed
+                  compact
+                  className="rounded-md border border-destructive/40 bg-destructive/5 px-4 py-3"
+                  message="Some of your submissions could not be loaded, so this list is not complete."
+                  onRetry={retrySubmissions}
+                  restoreFocusTo={submissionsCountRef}
+                />
+              )}
               {loading ? (
                  <div className="flex flex-col justify-center items-center gap-3 py-12 text-muted-foreground">
                  <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
                  <p className="text-muted-foreground">Loading submissions...</p>
                </div>
-              ) : filteredAndSortedSubmissions.length === 0 ? (
+              ) : submissionsLoadFailed && submissions.length === 0 ? null : filteredAndSortedSubmissions.length === 0 ? (
                 <Card className="flex-1 flex items-center justify-center min-h-[200px]">
                   <CardContent className="text-center">
                     <p className="text-muted-foreground">
@@ -2203,9 +2266,15 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                 {/* Submission history in assigned states. */}
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card p-4 rounded-lg border border-border shadow-archival-sm">
                   <div>
-                    <p className="text-sm text-muted-foreground">
+                    <p
+                      ref={editorHistoryCountRef}
+                      tabIndex={-1}
+                      className="text-sm text-muted-foreground rounded-sm"
+                    >
                       {editorHistoryLoading ? (
                         "Loading history..."
+                      ) : editorHistoryError ? (
+                        "History could not be loaded"
                       ) : (
                         <>
                           Showing{" "}
@@ -2230,9 +2299,6 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                         </>
                       )}
                     </p>
-                    {editorHistoryError && (
-                      <p className="text-sm text-destructive mt-1">{editorHistoryError}</p>
-                    )}
                   </div>
                   <Button
                     variant="ghost"
@@ -2250,6 +2316,14 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                     <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
                     <p>Loading history...</p>
                   </div>
+                ) : editorHistoryError ? (
+                  // Never "No submissions in history" after a failed load: that
+                  // reads as an empty queue (Trello T136).
+                  <LoadFailed
+                    what={editorHistoryStatusFilter === "removed" ? "the removed items" : "the submission history"}
+                    onRetry={retrySubmissions}
+                    restoreFocusTo={editorHistoryCountRef}
+                  />
                 ) : editorHistoryStatusFilter === "removed" ? (
                   <div className="space-y-8">
                     <div className="space-y-3">
@@ -2693,7 +2767,10 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
       open={archiveTarget != null}
       onOpenChange={(open) => {
         if (archiving) return;
-        if (!open) setArchiveTarget(null);
+        if (!open) {
+          setArchiveTarget(null);
+          setArchiveError(null);
+        }
       }}
     >
       <DialogContent>
@@ -2712,8 +2789,18 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
           onChange={(e) => setArchiveReason(e.target.value)}
           disabled={archiving}
         />
+        {archiveError && (
+          <p role="alert" className="text-sm text-destructive">{archiveError}</p>
+        )}
         <DialogFooter>
-          <Button variant="outline" onClick={() => setArchiveTarget(null)} disabled={archiving}>
+          <Button
+            variant="outline"
+            onClick={() => {
+              setArchiveTarget(null);
+              setArchiveError(null);
+            }}
+            disabled={archiving}
+          >
             Cancel
           </Button>
           <Button onClick={() => void handleArchiveConfirm()} disabled={archiving}>

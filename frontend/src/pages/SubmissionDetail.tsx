@@ -1,6 +1,10 @@
 import { SubmissionDataNotice } from "@/components/SubmissionDataNotice";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import { FieldError } from "@/components/FieldError";
+import { workingButtonProps } from "@/lib/workingButton";
+import { fieldErrorProps } from "@/lib/fieldErrorProps";
+import { DECISION_BUSY_LABEL, decisionFailureMessage, decisionSavedDescription, type ReviewDecision } from "@/lib/reviewDecision";
 import { Navigation } from "@/components/Navigation";
 import { PageTitle } from "@/components/PageTitle";
 import { MAIN_CONTENT_ID } from "@/components/SkipLink";
@@ -120,11 +124,18 @@ const SubmissionDetail = () => {
   const [catalogCode, setCatalogCode] = useState("");
   const [catalogCodeError, setCatalogCodeError] = useState<string | null>(null);
   const [catalogCodeLoading, setCatalogCodeLoading] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  // Which decision is being saved, so the button that was pressed is the one
+  // that says so (Trello T136). `submitting` is true for any of them.
+  const [deciding, setDeciding] = useState<ReviewDecision | null>(null);
+  const submitting = deciding != null;
+  const decisionRef = useRef(false);
+  const [decisionError, setDecisionError] = useState<string | null>(null);
+  const commentRef = useRef<HTMLTextAreaElement>(null);
   // Withdraw/delete -- the contributor may delete any of their own UNapproved
   // submissions; the backend enforces IsOwnDeletableSubmission on
   // DELETE /submissions/{id}/ (status must not be "approved").
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [letteringOptions, setLetteringOptions] = useState<LetteringOption[]>([]);
   const [referenceWorks, setReferenceWorks] = useState<ReferenceWorkRecord[]>([]);
@@ -306,11 +317,15 @@ const SubmissionDetail = () => {
     if (kind === "approve" && unsupportedFields.length > 0) return;
     if (kind !== "approve" && !comment.trim()) {
       setCommentError("A comment is required to reject or request revision.");
+      commentRef.current?.focus();
       return;
     }
     setCommentError(null);
-
-    setSubmitting(true);
+    // One decision at a time: a second press while the first is being saved does nothing.
+    if (decisionRef.current) return;
+    decisionRef.current = true;
+    setDecisionError(null);
+    setDeciding(kind);
     try {
       const finalCatalogCode = kind === "approve" ? await ensureCatalogCode() : "";
       const result = await decideSubmission(submission.id, kind, {
@@ -325,13 +340,13 @@ const SubmissionDetail = () => {
       // toast action rather than by hijacking the navigation.
       toast({
         title: actionLabel,
-        description: "Your comment was saved for the contributor.",
         // Trello T37: a Marking that carried a Cover has just produced a Cover
         // submission; the queue the editor returns to lists it, and the toast
-        // offers it directly.
-        ...(kind === "approve" && result.pendingCoverSubmissionId != null
-          ? { description: "Your comment was saved. A Cover submission was created for review." }
-          : {}),
+        // offers it directly. A comment is mentioned only when one was written.
+        description: decisionSavedDescription(
+          comment,
+          kind === "approve" && result.pendingCoverSubmissionId != null,
+        ),
         action:
           kind === "approve" && result.pendingCoverSubmissionId != null ? (
             <ToastAction
@@ -351,13 +366,11 @@ const SubmissionDetail = () => {
       });
       navigate(returnHref("editor"));
     } catch (err) {
-      toast({
-        title: "Could not submit",
-        description: err instanceof Error ? err.message : "Please try again.",
-        variant: "destructive",
-      });
+      // Beside the buttons, and it stays (Trello T136): a toast was the only place.
+      setDecisionError(decisionFailureMessage(err));
     } finally {
-      setSubmitting(false);
+      decisionRef.current = false;
+      setDeciding(null);
     }
   };
 
@@ -374,6 +387,7 @@ const SubmissionDetail = () => {
   const handleDeleteConfirm = async () => {
     if (!submission) return;
     setDeleting(true);
+    setDeleteError(null);
     try {
       await deleteOwnSubmission(submission.id);
       toast({ title: "Draft deleted" });
@@ -382,11 +396,8 @@ const SubmissionDetail = () => {
       // whichever action it was.
       navigate(returnTo ?? dashboardHref());
     } catch (err) {
-      toast({
-        title: "Could not delete",
-        description: err instanceof Error ? err.message : "Please try again.",
-        variant: "destructive",
-      });
+      // Said in the dialog that asked, which stays open (Trello T136).
+      setDeleteError(`Could not delete. ${err instanceof Error ? err.message : "Please try again."}`);
     } finally {
       setDeleting(false);
     }
@@ -745,6 +756,7 @@ const SubmissionDetail = () => {
                     <div className="space-y-2">
                       <Label htmlFor="submission-comment">Comment</Label>
                       <Textarea
+                        ref={commentRef}
                         id="submission-comment"
                         placeholder="Optional for approvals, required for rejection/revision."
                         rows={4}
@@ -755,39 +767,50 @@ const SubmissionDetail = () => {
                         }}
                         disabled={submitting}
                         className={`resize-none ${commentError ? "border-destructive" : ""}`}
+                        {...fieldErrorProps("submission-comment", commentError)}
                       />
-                      {commentError ? (
-                        <p className="text-sm text-destructive">{commentError}</p>
-                      ) : null}
+                      <FieldError fieldId="submission-comment" message={commentError} />
                     </div>
+                    {decisionError && (
+                      <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                        {decisionError}
+                      </p>
+                    )}
                     <div className="flex flex-wrap gap-2 pt-2">
                       <Button
                         type="button"
                         onClick={() => submitDecision("approve")}
-                        disabled={submitting || unsupportedFields.length > 0 || (sd.requires_catalog_office && !officeCode.trim())}
+                        {...workingButtonProps(
+                          deciding === "approve",
+                          submitting || unsupportedFields.length > 0 || (sd.requires_catalog_office && !officeCode.trim()),
+                        )}
                         className="bg-green-700 hover:bg-green-800"
                       >
                         <CheckCircle className="mr-2 h-4 w-4" />
-                        {submitting ? "Submitting..." : "Approve"}
+                        {deciding === "approve" ? DECISION_BUSY_LABEL.approve : "Approve"}
                       </Button>
                       <Button
                         type="button"
                         variant="destructive"
                         onClick={() => submitDecision("reject")}
-                        disabled={submitting}
+                        {...workingButtonProps(deciding === "reject", submitting)}
                       >
                         <XCircle className="mr-2 h-4 w-4" />
-                        Reject
+                        {deciding === "reject" ? DECISION_BUSY_LABEL.reject : "Reject"}
                       </Button>
                       <Button
                         type="button"
                         variant="outline"
                         onClick={() => submitDecision("revision")}
-                        disabled={submitting}
+                        {...workingButtonProps(deciding === "revision", submitting)}
                       >
                         <MessageSquare className="mr-2 h-4 w-4" />
-                        Return
+                        {deciding === "revision" ? DECISION_BUSY_LABEL.revision : "Return"}
                       </Button>
+                      {/* Said once when a decision starts; the pressed button keeps focus. */}
+                      <span aria-live="polite" className="sr-only">
+                        {deciding ? DECISION_BUSY_LABEL[deciding] : ""}
+                      </span>
                     </div>
                   </CardContent>
                 </Card>
@@ -910,7 +933,15 @@ const SubmissionDetail = () => {
         </div>
       </main>
 
-      <AlertDialog open={deleteOpen} onOpenChange={(open) => !deleting && setDeleteOpen(open)}>
+      <AlertDialog
+        open={deleteOpen}
+        onOpenChange={(open) => {
+          if (deleting) return;
+          setDeleteOpen(open);
+          // An earlier failure must not greet the next time the dialog opens.
+          if (!open) setDeleteError(null);
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
@@ -921,6 +952,9 @@ const SubmissionDetail = () => {
                 ? "This withdraws your submission and permanently deletes it before it is reviewed. This cannot be undone."
                 : "This permanently deletes this submission. This cannot be undone."}
             </AlertDialogDescription>
+            {deleteError && (
+              <p role="alert" className="text-sm text-destructive">{deleteError}</p>
+            )}
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
