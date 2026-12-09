@@ -11,7 +11,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious, PaginationEllipsis } from "@/components/ui/pagination";
 import { Grid3x3, List, Search as SearchIcon, SlidersHorizontal, Loader2, Plus, ArrowUp, ArrowDown, ChevronDown } from "lucide-react";
 import { useState, useEffect, useRef, useMemo, useCallback, type FormEvent, type ReactNode } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useNavigationType, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import imageNotAvailable from "@/assets/image-not-available.svg";
 import {
@@ -36,7 +36,7 @@ import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isTrueCircleShapeName } from "@/lib/shapeDisplay";
 import { catalogHref, rememberCatalogLocation } from "@/lib/catalogParams";
-import { rememberCatalogQuery, rememberCatalogRow, takeCatalogRow } from "@/lib/catalogCursor";
+import { rememberCatalogQuery, rememberCatalogRow, rememberedRowPage, takeCatalogRow, takeLeftMarking } from "@/lib/catalogCursor";
 
 // How long typing may pause before the catalog searches on its own. Enter skips the wait.
 const DEBOUNCE_MS = 800;
@@ -445,7 +445,15 @@ const Search = () => {
   };
 
   // Pagination - 25 records per page by default.
+  const navigationType = useNavigationType();
   const [currentPage, setCurrentPage] = useState(() => {
+    // Trello T135: arriving by Back from a Marking the viewer reached with Previous/Next on
+    // another page of this list, open the page that Marking is on (the address still names the
+    // page they left). Only when a Marking page was just left, and only on a history pop: a link
+    // to the catalog, a reload, a bookmark or a typed address opens the page it says.
+    const cameBack = takeLeftMarking() && navigationType === "POP";
+    const steppedTo = cameBack ? rememberedRowPage(searchParams.toString()) : null;
+    if (steppedTo != null) return steppedTo;
     const p = searchParams.get("page");
     const n = p ? parseInt(p, 10) : 1;
     return Number.isNaN(n) || n < 1 ? 1 : n;

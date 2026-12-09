@@ -1,5 +1,6 @@
 import { type SubmittedData } from "@/lib/submission";
 import apiClient, { ensureCsrfToken } from "@/lib/api";
+import { httpStatusOf } from "@/lib/httpStatus";
 import { getActiveSiteInfo } from "@/services/site";
 import { sortCoversEarliestFirst } from "@/lib/associatedCoverSort";
 import type { ComparisonRow } from "@/lib/editComparison";
@@ -1010,6 +1011,29 @@ export async function getMarkingById(markingId: number): Promise<MarkingRecord |
     return mapApiMarkingToRecord(res.data);
   } catch {
     return null;
+  }
+}
+
+const HTTP_NOT_FOUND = 404;
+const HTTP_GONE = 410;
+
+/**
+ * GET /markings/{id}/, telling a record that is not there from a request that failed
+ * (Trello T135). `getMarkingById` answers null for both, which is fine for a caller that only
+ * needs "have it or not", but the record page caches what it loads: it must drop a copy the
+ * server says is gone, and keep one it merely could not refresh.
+ *
+ * Resolves null when the server answers that there is no such record; throws for anything else
+ * that goes wrong.
+ */
+export async function fetchMarkingById(markingId: number): Promise<MarkingRecord | null> {
+  try {
+    const res = await apiClient.get(`/markings/${markingId}/`);
+    return mapApiMarkingToRecord(res.data);
+  } catch (err) {
+    const status = httpStatusOf(err);
+    if (status === HTTP_NOT_FOUND || status === HTTP_GONE) return null;
+    throw err;
   }
 }
 

@@ -2,6 +2,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { AccountCacheGuard } from "@/components/AccountCacheGuard";
 import {
   createBrowserRouter,
   Navigate,
@@ -165,6 +166,7 @@ const router = createBrowserRouter([{ path: "*", element: <AppRoutes /> }]);
 
 const App = () => (
   <QueryClientProvider client={queryClient}>
+    <AccountCacheGuard />
     <TooltipProvider>
       <Toaster />
       <Sonner />

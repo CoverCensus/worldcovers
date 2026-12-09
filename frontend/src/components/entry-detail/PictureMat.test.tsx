@@ -47,4 +47,13 @@ describe("PictureMat (T129: the picture's space is reserved before it loads)", (
     expect(screen.getByAltText("No image").parentElement).not.toHaveClass("aspect-[4/3]");
     expect(screen.getByText("Tracing")).toBeInTheDocument();
   });
+
+  it("opens the zoom view on a click, without becoming a second keyboard stop (T135)", () => {
+    const onEnlarge = jest.fn();
+    render(<PictureMat src="/media/a.jpg" alt="Townmark of BENTON, Alabama" width={800} height={600} onEnlarge={onEnlarge} />);
+    fireEvent.click(screen.getByAltText("Townmark of BENTON, Alabama"));
+    expect(onEnlarge).toHaveBeenCalledTimes(1);
+    // The "Enlarge" button under the mat is the control; the mat adds no button of its own.
+    expect(screen.queryByRole("button")).toBeNull();
+  });
 });

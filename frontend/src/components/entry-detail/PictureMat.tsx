@@ -14,6 +14,10 @@ import { reservedPictureBox } from "@/lib/pictureBox";
  *   picture's own size then takes the place of the stored one, so the mat ends up fitted
  *   exactly as above. A picture that fails to load keeps the 4:3 mat.
  * - Placeholder ("no image" artwork, bundled with the page): left at its own size.
+ *
+ * T135: with `onEnlarge`, clicking the mat opens the zoom view. That is a convenience for the
+ * mouse only: the "Enlarge" button under the mat is the one control keyboard and screen-reader
+ * users meet, so the mat is not a second tab stop and does not repeat the picture's words.
  */
 export function PictureMat({
   src,
@@ -21,6 +25,7 @@ export function PictureMat({
   width,
   height,
   placeholder = false,
+  onEnlarge,
   children,
 }: {
   src: string;
@@ -30,6 +35,8 @@ export function PictureMat({
   height?: number | null;
   /** True for the bundled "no image" artwork, which needs no reserved box. */
   placeholder?: boolean;
+  /** Opens the zoom view when the mat is clicked; omit for a picture that cannot be enlarged. */
+  onEnlarge?: () => void;
   /** Overlay drawn on the mat (badges). */
   children?: ReactNode;
 }) {
@@ -54,9 +61,11 @@ export function PictureMat({
 
   return (
     <div
+      onClick={onEnlarge}
       className={cn(
         "relative flex w-full min-h-[14rem] items-center justify-center rounded bg-muted p-4 overflow-hidden",
         useFallbackBox && "aspect-[4/3] max-h-[min(70vh,640px)]",
+        onEnlarge && "cursor-zoom-in",
       )}
     >
       {/* One <img> for every state, so the switch from the reserved box to the fitted one

@@ -532,6 +532,8 @@ export default function CoverSubmissionDetail({ initialSubmission = null }: Cove
         <>
           <EntryImageGalleryCard
             images={galleryImages}
+            pictureOf="Cover with a marking"
+            picturePlace={[parentMarking?.town, parentMarking?.state].filter(Boolean).join(", ")}
             showSubjectBadge={false}
             carouselApi={carouselApi}
             setCarouselApi={setCarouselApi}

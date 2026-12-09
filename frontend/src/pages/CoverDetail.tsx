@@ -1061,6 +1061,8 @@ const CoverDetailPage = () => {
           <>
             <EntryImageGalleryCard
               images={galleryImages}
+              pictureOf="Cover with a marking"
+              picturePlace={originPlace}
               showSubjectBadge={false}
               carouselApi={api}
               setCarouselApi={setApi}

@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { prefersReducedMotion } from "@/lib/motion";
 import { Star, ZoomIn } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -14,8 +13,9 @@ import {
 } from "@/components/ui/carousel";
 import imageNotAvailable from "@/assets/image-not-available.svg";
 import { ImageFigcaption } from "./ImageFigcaption";
-import { ImageZoomDialog, type ZoomImage } from "./ImageZoomDialog";
+import { ImageZoomDialog } from "./ImageZoomDialog";
 import { PictureMat } from "./PictureMat";
+import { usePictureZoom } from "./usePictureZoom";
 import type { EntryGalleryImage } from "./types";
 
 export function EntryImageGalleryCard({
@@ -29,6 +29,8 @@ export function EntryImageGalleryCard({
   settingDefaultImage,
   onSetDefaultImage,
   title,
+  pictureOf = "Cover",
+  picturePlace,
 }: {
   images: EntryGalleryImage[];
   /**
@@ -37,6 +39,10 @@ export function EntryImageGalleryCard({
    * it did before #138.
    */
   title?: string;
+  /** What these pictures show, for their text alternative (Trello T135). */
+  pictureOf?: string;
+  /** The place the record belongs to, when the caller knows it. */
+  picturePlace?: string | null;
   /** When true, show subject label badge (marking detail). Cover detail omits this. */
   showSubjectBadge: boolean;
   placeholderSubjectLabel?: string;
@@ -47,8 +53,13 @@ export function EntryImageGalleryCard({
   settingDefaultImage?: boolean;
   onSetDefaultImage?: (index: number) => void;
 }) {
-  // PoC: the image shown large inside the page (null when closed).
-  const [zoomImage, setZoomImage] = useState<ZoomImage | null>(null);
+  // PoC: the picture shown large inside the page. Trello T135: pictures are described by what
+  // the record knows, never by a file name, and the zoom view steps through the same list.
+  const zoom = usePictureZoom(
+    images,
+    () => ({ what: pictureOf, place: picturePlace }),
+    (slide) => carouselApi?.scrollTo(slide, true),
+  );
 
   // PoC: with no picture at all, a slim quiet panel instead of a large empty frame.
   if (images.length === 0) {
@@ -74,8 +85,8 @@ export function EntryImageGalleryCard({
           <CarouselContent>
             {slides.map((img, index) => {
               const src = img.imageUrl || imageNotAvailable;
-              const alt = img.originalFilename || `Image ${index + 1}`;
               const isPlaceholder = !img.imageUrl;
+              const alt = zoom.altFor(index) ?? "No picture available";
               const showDefaultAction =
                 canSetDefaultImage === true &&
                 onSetDefaultImage != null &&
@@ -88,6 +99,9 @@ export function EntryImageGalleryCard({
                   width={img.width}
                   height={img.height}
                   placeholder={isPlaceholder}
+                  // Trello T135: a click on the picture opens the zoom view, inside the page.
+                  // The Enlarge button below is the keyboard's way in.
+                  onEnlarge={isPlaceholder ? undefined : () => zoom.open(index)}
                 >
                   <div className="absolute top-2 left-2 flex flex-wrap items-center gap-1">
                     {showSubjectBadge && img.subjectLabel && (
@@ -103,19 +117,7 @@ export function EntryImageGalleryCard({
                 <CarouselItem key={index}>
                   <figure>
                     <div className="relative">
-                      {img.imageUrl ? (
-                        <a
-                          href={img.imageUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label={`Open ${alt} in new tab`}
-                          className="block"
-                        >
-                          {imageFrame}
-                        </a>
-                      ) : (
-                        imageFrame
-                      )}
+                      {imageFrame}
                       {(img.imageUrl || showDefaultAction) && (
                         // Under the mat, not over it, so they never cover the picture.
                         // Card C17: named in text, 44 px tall.
@@ -144,10 +146,12 @@ export function EntryImageGalleryCard({
                               type="button"
                               variant="outline"
                               className="h-11"
-                              onClick={() => setZoomImage({ src: img.imageUrl as string, alt })}
+                              ref={zoom.enlargeButtonRef(index)}
+                              onClick={() => zoom.open(index)}
                             >
                               <ZoomIn className="mr-2 h-4 w-4" aria-hidden="true" />
                               Enlarge
+                              {zoom.countFor(index) && <span className="sr-only">, {zoom.countFor(index)}</span>}
                             </Button>
                           )}
                         </div>
@@ -187,7 +191,7 @@ export function EntryImageGalleryCard({
           </div>
         )}
       </CardContent>
-      <ImageZoomDialog image={zoomImage} onClose={() => setZoomImage(null)} />
+      <ImageZoomDialog {...zoom.dialogProps} />
     </Card>
   );
 }

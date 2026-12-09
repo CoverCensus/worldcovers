@@ -1,16 +1,18 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { getMarkingsPage } from "@/services/markings";
-import { readCatalogQuery, rememberCatalogRow, takeCatalogRow } from "@/lib/catalogCursor";
+import { noteLeavingMarking, readCatalogQuery, rememberCatalogRow, takeCatalogRow, takeLeftMarking } from "@/lib/catalogCursor";
 import Search from "./Search";
 
 jest.mock("@/assets/image-not-available.jpg", () => "image-not-available.jpg");
 jest.mock("@/components/Navigation", () => ({ Navigation: () => null }));
 jest.mock("@/components/Footer", () => ({ Footer: () => null }));
 jest.mock("@/hooks/useAuth", () => ({ useAuth: () => null }));
+// Unmocked, this hook asks the real API which site it is on, and the open request keeps Jest alive.
+jest.mock("@/hooks/useSiteInfo", () => ({ useSiteInfo: () => null }));
 jest.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: jest.fn() }) }));
 jest.mock("@/hooks/useFilterOptions", () => ({ useFilterOptions: () => ({
   colorOptions: [], stateOptions: [{ value: "FL", label: "Florida" }], shapeOptions: [],
@@ -40,11 +42,13 @@ const marking = {
 };
 const rows = [marking, { ...marking, id: 43, code: "ASCC6-FL-M43", town: "Milton", postOfficeName: "Milton", inscriptionTxt: "MILTON" }];
 
-function openSearch(query: string) {
+/** Arrives at the catalog as a history pop does (the memory router's first entry is one). */
+function openSearch(query: string, entries: string[] = [`/search${query}`]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><TooltipProvider>
-    <MemoryRouter initialEntries={[`/search${query}`]}>
+    <MemoryRouter initialEntries={entries}>
       <Routes>
+        <Route path="/" element={<Link to={`/search${query}`}>to the catalog</Link>} />
         <Route path="/search" element={<Search />} />
         <Route path="/record/:id" element={<div>record page</div>} />
       </Routes>
@@ -68,6 +72,7 @@ beforeAll(() => {
 beforeEach(() => {
   jest.clearAllMocks();
   sessionStorage.clear();
+  takeLeftMarking();
   Element.prototype.scrollIntoView = jest.fn();
   (getMarkingsPage as jest.Mock).mockResolvedValue({ results: rows, count: 2, next: null, previous: null });
 });
@@ -82,6 +87,41 @@ it("scrolls the row the viewer opened back into view, once", async () => {
   expect(target.getAttribute("data-marking-id")).toBe("43");
   expect(scrolled).toHaveBeenCalledWith({ block: "center" });
   expect(takeCatalogRow("state=FL")).toBeNull();
+});
+
+it("opens the page of the Marking the viewer stepped to, when Back lands on another page of the list", async () => {
+  // Trello T135: opened from page 1, walked with Next onto page 2, then Back to the page 1 address.
+  (getMarkingsPage as jest.Mock).mockResolvedValue({ results: rows, count: 27, next: null, previous: null });
+  rememberCatalogRow("state=FL&page=2", 43);
+  noteLeavingMarking();
+  openSearch("?state=FL");
+  await screen.findByText(/Milton, FL/);
+  expect(getMarkingsPage).toHaveBeenCalledWith(2, 25, expect.objectContaining({ state: "FL" }));
+  expect(getMarkingsPage).not.toHaveBeenCalledWith(1, 25, expect.anything());
+  const scrolled = Element.prototype.scrollIntoView as jest.Mock;
+  await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
+  expect((scrolled.mock.contexts[0] as HTMLElement).getAttribute("data-marking-id")).toBe("43");
+});
+
+it("opens the page in the address on a full page load, whatever row is remembered", async () => {
+  // A reload, a bookmark or a typed address is a history pop too, but no Marking was just left.
+  (getMarkingsPage as jest.Mock).mockResolvedValue({ results: rows, count: 27, next: null, previous: null });
+  rememberCatalogRow("state=FL&page=2", 43);
+  openSearch("?state=FL");
+  await screen.findByText(/Milton, FL/);
+  expect(getMarkingsPage).toHaveBeenCalledWith(1, 25, expect.objectContaining({ state: "FL" }));
+  expect(getMarkingsPage).not.toHaveBeenCalledWith(2, 25, expect.anything());
+});
+
+it("opens the page in the address when the catalog is reached by a link from a Marking", async () => {
+  (getMarkingsPage as jest.Mock).mockResolvedValue({ results: rows, count: 27, next: null, previous: null });
+  rememberCatalogRow("state=FL&page=2", 43);
+  noteLeavingMarking();
+  openSearch("?state=FL", ["/"]);
+  fireEvent.click(screen.getByText("to the catalog"));
+  await screen.findByText(/Milton, FL/);
+  expect(getMarkingsPage).toHaveBeenCalledWith(1, 25, expect.objectContaining({ state: "FL" }));
+  expect(getMarkingsPage).not.toHaveBeenCalledWith(2, 25, expect.anything());
 });
 
 it("leaves a row remembered for another view alone", async () => {

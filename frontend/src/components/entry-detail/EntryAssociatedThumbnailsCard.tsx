@@ -117,9 +117,10 @@ export function EntryAssociatedThumbnailsCard({
                   aria-current={idx === currentIndex ? "true" : undefined}
                   className={`relative h-16 w-16 rounded overflow-hidden transition-all ${idx === currentIndex ? "border-[3px] border-primary" : "border border-border"}`}
                 >
+                  {/* The button is named "Show image N"; the picture adds nothing to that. */}
                   <img
                     src={img.imageUrl || imageNotAvailable}
-                    alt={img.originalFilename || `Thumbnail ${idx + 1}`}
+                    alt=""
                     className="h-full w-full object-contain bg-muted"
                   />
                 </button>

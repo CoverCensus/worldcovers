@@ -35,7 +35,10 @@ import {
 import { dashboardHrefForTab } from "@/lib/dashboardParams";
 import { coverTypeLabel as sharedCoverTypeLabel } from "@/lib/coverTypes";
 import { catalogHref } from "@/lib/catalogParams";
+import { noteLeavingMarking } from "@/lib/catalogCursor";
 import { useCatalogNeighbours, type CatalogNeighbour } from "@/hooks/useCatalogNeighbours";
+import { useMarkingRecord, useWarmMarking } from "@/hooks/useMarkingRecord";
+import { useDelayedFlag } from "@/hooks/useDelayedFlag";
 import { CatalogNeighbourNav } from "@/components/entry-detail/CatalogNeighbourNav";
 import { buildMarkingFields } from "@/lib/markingFields";
 import { useSiteInfo } from "@/hooks/useSiteInfo";
@@ -46,8 +49,9 @@ import { MarkingFieldsDisplay } from "@/components/MarkingFieldsDisplay";
 import { ThumbnailImageActions } from "@/components/entry-detail/ThumbnailImageActions";
 import { CoverFromImagePrompt } from "@/components/entry-detail/CoverFromImagePrompt";
 import { ImageFigcaption } from "@/components/entry-detail/ImageFigcaption";
-import { ImageZoomDialog, type ZoomImage } from "@/components/entry-detail/ImageZoomDialog";
+import { ImageZoomDialog } from "@/components/entry-detail/ImageZoomDialog";
 import { PictureMat } from "@/components/entry-detail/PictureMat";
+import { usePictureZoom } from "@/components/entry-detail/usePictureZoom";
 import {
   coverLikeMarkingImages,
   isLastMarkingImage,
@@ -135,6 +139,16 @@ type GalleryImage = {
 };
 
 const EMPTY = "-";
+
+/**
+ * False only when the router says this is the first entry of the session, where going back
+ * would leave the site. React Router numbers its entries in history.state; without that
+ * number (a memory router in tests) the answer is yes.
+ */
+function hasEntryBehind(): boolean {
+  const idx = (window.history.state as { idx?: unknown } | null)?.idx;
+  return typeof idx !== "number" || idx > 0;
+}
 
 function dimensionsDisplay(record: MarkingRecord): string {
   const w = record.width?.trim() ?? "";
@@ -252,6 +266,15 @@ function buildGalleryImages(record: MarkingRecord): GalleryImage[] {
   }));
 }
 
+/** "TOWN, Region" as the page heading shows it, or "" when the record names neither. */
+function markingPlaceName(record: MarkingRecord, subregionTiers: Parameters<typeof primaryRegions>[1]): string {
+  const region =
+    primaryRegions(record, subregionTiers)
+      .map((r) => r.name)
+      .join(" / ") || record.state;
+  return [record.town, region].filter((part) => part && part.trim()).join(", ");
+}
+
 function coverLinkReviewBadgeLabel(cover: AssociatedCover): string {
   if (cover.submissionDraftId != null) {
     const st = (cover.submissionStatus ?? "draft").toLowerCase();
@@ -285,12 +308,7 @@ const RecordDetail = () => {
   const { toast } = useToast();
   const { id } = useParams();
   const [api, setApi] = useState<CarouselApi>();
-  // PoC second pass: the image shown large inside the page (null when closed).
-  const [zoomImage, setZoomImage] = useState<ZoomImage | null>(null);
   const [current, setCurrent] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [record, setRecord] = useState<MarkingRecord | null>(null);
   const [associatedCovers, setAssociatedCovers] = useState<AssociatedCover[]>([]);
   // Trello T92: the signed-in user's own unsubmitted cover drafts for this
   // marking (a cover-like upload moved off a Marking edit, or a draft saved
@@ -335,15 +353,61 @@ const RecordDetail = () => {
   const locationState = location.state as {
     fromDashboard?: boolean;
     dashboardTab?: "submissions" | "editor";
+    /** Set by the catalog's own links: the list is the history entry before this one. */
+    fromSearch?: boolean;
     /** Which Previous/Next control the viewer used to get here (Trello T95). */
     focus?: "previous" | "next";
   } | null;
   const fromDashboard = locationState?.fromDashboard === true;
+  const fromCatalogList = locationState?.fromSearch === true;
   const dashboardTab = locationState?.dashboardTab;
   // Trello T95: Previous/Next through the catalog list this record was
   // opened from; null when there is no list context (new tab, deep link) and
   // never for a record opened from the Dashboard, whose Back goes there.
   const neighbours = useCatalogNeighbours(fromDashboard ? null : markingId);
+
+  // Trello T135: the Marking is read through the query cache, and the Markings on either side
+  // are fetched ahead, so Previous and Next usually open at once. `setRecord` writes the cache,
+  // which keeps every in-place update below (reorder, confirm, restore) as it was.
+  const validMarkingId = markingId != null && Number.isInteger(markingId) && markingId > 0;
+  const { record, loading, loadFailed, refreshFailed, refreshing, refresh, setRecord } = useMarkingRecord(
+    validMarkingId ? markingId : null,
+  );
+  useWarmMarking(neighbours?.previous?.id ?? null);
+  useWarmMarking(neighbours?.next?.id ?? null);
+  // No spinner for a wait under 300 ms; the page frame stays up either way.
+  const showLoader = useDelayedFlag(loading);
+  const error = !validMarkingId ? "Invalid record ID" : loadFailed ? "Failed to load record" : null;
+
+  // The gallery and the words for its pictures (Trello T135): described by what the record
+  // knows, never by a file name. The zoom view steps through the same list.
+  const galleryImages = useMemo(() => (record ? buildGalleryImages(record) : []), [record]);
+  const typeLabel = record ? markingTypeLabel(record.type) || "Townmark" : "";
+  const placeName = record ? markingPlaceName(record, brand.subregionTiers) : "";
+  const zoom = usePictureZoom(
+    galleryImages,
+    (slide) => ({
+      what: slide.subjectLabel === "Cover" ? `Cover with the ${typeLabel.toLowerCase()}` : typeLabel,
+      place: placeName,
+    }),
+    (slide) => api?.scrollTo(slide, true),
+  );
+
+  // Tell the catalog, should it be the next page shown, that the viewer comes from a Marking.
+  useEffect(() => noteLeavingMarking, []);
+
+  // After Previous or Next the pressed control takes focus again, and its name has not
+  // changed, so a screen-reader user would not hear that the record did. Said once, in a
+  // region that is on the page before the words are; not on a first open.
+  const arrivedByStep = locationState?.focus != null;
+  const [stepAnnouncement, setStepAnnouncement] = useState("");
+  const loadedId = record?.id ?? null;
+  useEffect(() => {
+    if (!arrivedByStep || loadedId == null) return;
+    setStepAnnouncement(`Now showing ${placeName || typeLabel}`);
+    // Once per record: the words are fixed when the record arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [arrivedByStep, loadedId]);
 
   // Editors see the Record History panel; everyone else doesn't even fire the
   // changelog request. Mirrors the same role gate used for the destructive
@@ -359,35 +423,6 @@ const RecordDetail = () => {
     );
   }, [user]);
 
-
-  useEffect(() => {
-    if (markingId == null || Number.isNaN(markingId)) {
-      setError("Invalid record ID");
-      setLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    getMarkingById(markingId)
-      .then((data) => {
-        if (cancelled) return;
-        if (!data) {
-          setError("Record not found");
-          return;
-        }
-        setRecord(data);
-        setError(null);
-      })
-      .catch(() => {
-        if (!cancelled) setError("Failed to load record");
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [markingId]);
 
   // Fetcher extracted so both the initial mount and post-edit navigation
   // returns can refresh the cover list without duplicating request logic.
@@ -583,24 +618,66 @@ const RecordDetail = () => {
   // arrived from the dashboard, go back to the dashboard view they left.
   const handleBack = () => {
     if (fromDashboard) navigate(dashboardHrefForTab(dashboardTab ?? "editor"));
-    // Not a plain "/search": this is a forward navigation, not a history pop, so
-    // a bare path would clear the filters, sort and page the browser had set.
+    // Trello T135: opened from the list, so the list is one step back in history. Going back,
+    // rather than forward to it, means the browser's own Back does not then re-enter this
+    // Marking, and the list comes back at its scroll position.
+    else if (fromCatalogList && hasEntryBehind()) navigate(-1);
+    // Opened directly (a new tab, a pasted address). Not a plain "/search": a bare path would
+    // clear the filters, sort and page the viewer last had.
     else navigate(catalogHref());
   };
   const backLabel = fromDashboard ? "Back to Dashboard" : "Back to catalog";
   const stepToNeighbour = (neighbour: CatalogNeighbour, direction: "previous" | "next") => {
     neighbours?.step(neighbour);
+    // Trello T135: a step replaces this history entry, so however many Markings the viewer
+    // walks through, one Back returns to the list (at the row `step` just remembered).
     // The page remounts per record (EntryDetail keys it by id), so the control
     // that was pressed is told to take focus again on the new page.
-    navigate(`/record/${neighbour.id}`, { state: { fromSearch: true, focus: direction } });
+    navigate(`/record/${neighbour.id}`, {
+      replace: true,
+      state: { fromSearch: fromCatalogList, focus: direction },
+    });
   };
 
+  // Back and Previous/Next: the same elements, in the same place, while a Marking loads and
+  // once it is shown, so React keeps them (and keyboard focus on them) across the wait.
+  const topBar = (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+      <Button variant="ghost" size="lg" onClick={handleBack} className="-ml-4 px-4 text-base [&_svg]:size-5">
+        <ArrowLeft aria-hidden="true" />
+        {backLabel}
+      </Button>
+      <CatalogNeighbourNav
+        neighbours={neighbours}
+        onStep={stepToNeighbour}
+        focus={locationState?.focus ?? null}
+      />
+      <span role="status" className="sr-only">{stepAnnouncement}</span>
+    </div>
+  );
+
   if (loading) {
+    // Trello T135: the page frame stays on screen while the Marking loads. The wrappers mirror
+    // the loaded page below one for one, which is what lets React keep `topBar` mounted.
     return (
       <div className="min-h-screen flex flex-col">
         <Navigation />
-        <main id={MAIN_CONTENT_ID} tabIndex={-1} className="focus:outline-none flex-1 flex items-center justify-center">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+        <main id={MAIN_CONTENT_ID} tabIndex={-1} className="focus:outline-none flex-1 bg-background">
+          <div className="max-w-7xl mx-auto px-4 pb-8 pt-3 sm:px-6 lg:px-8">
+            <div className="mb-6 flex items-start justify-between gap-4">
+              <div className="flex flex-col items-start gap-1">
+                {topBar}
+                <p role="status" className="mt-6 flex min-h-10 items-center gap-2 text-base text-muted-foreground">
+                  {showLoader && (
+                    <>
+                      <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                      Loading marking...
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
+          </div>
         </main>
         <Footer />
       </div>
@@ -637,8 +714,6 @@ const RecordDetail = () => {
     ? readVphcProvenance({ vphc: record.vphcProvenance })
     : null;
   const submitterName = record.submitterName?.trim() ?? "";
-  const galleryImages = buildGalleryImages(record);
-  const typeLabel = markingTypeLabel(record.type) || "Townmark";
 
   const goEdit = () =>
     navigate(`/edit/${record.id}?mode=suggestion`, {
@@ -838,12 +913,7 @@ const RecordDetail = () => {
 
   // PoC second pass: the page is titled with the marking itself (place, then the wording), with
   // one line that sums it up. Every part is a value the facts list below already shows.
-  const headingRegion =
-    primaryRegions(record, brand.subregionTiers)
-      .map((r) => r.name)
-      .join(" / ") || record.state;
-  const headingPlace =
-    [record.town, headingRegion].filter((part) => part && part.trim()).join(", ") || typeLabel;
+  const headingPlace = placeName || typeLabel;
   const headingWording = record.inscriptionTxt.trim();
   const summaryFacts = [
     // Shape names carry their catalog code first ("SL - Straight Line"); the summary drops it.
@@ -928,17 +998,7 @@ const RecordDetail = () => {
         <div className="max-w-7xl mx-auto px-4 pb-8 pt-3 sm:px-6 lg:px-8">
           <div className="mb-6 flex items-start justify-between gap-4">
             <div className="flex flex-col items-start gap-1">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                <Button variant="ghost" size="lg" onClick={handleBack} className="-ml-4 px-4 text-base [&_svg]:size-5">
-                  <ArrowLeft aria-hidden="true" />
-                  {backLabel}
-                </Button>
-                <CatalogNeighbourNav
-                  neighbours={neighbours}
-                  onStep={stepToNeighbour}
-                  focus={locationState?.focus ?? null}
-                />
-              </div>
+              {topBar}
               <p className="mt-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 Marking{typeLabel ? ` - ${typeLabel}` : ""}
               </p>
@@ -956,6 +1016,20 @@ const RecordDetail = () => {
             </div>
             {!record.isRemoved && (
               <AdminEditLink user={user} kind="marking" recordId={record.id} />
+            )}
+          </div>
+
+          {/* Trello T135: the record on screen is a copy loaded earlier and the last attempt to
+              refresh it failed. Said in one line; the region is always here, so the words are
+              announced when they appear. A record the server says is gone never reaches here. */}
+          <div role="status">
+            {refreshFailed && (
+              <p className="mb-6 flex flex-wrap items-center gap-3 rounded-md border border-border bg-muted/40 px-4 py-3 text-sm text-foreground">
+                Could not refresh this record; showing the copy loaded earlier.
+                <Button type="button" variant="outline" size="sm" aria-disabled={refreshing} onClick={() => !refreshing && refresh()}>
+                  {refreshing ? "Retrying..." : "Retry"}
+                </Button>
+              </p>
             )}
           </div>
 
@@ -1036,7 +1110,10 @@ const RecordDetail = () => {
                           ]
                       ).map((img, index) => {
                         const src = img.imageUrl || imageNotAvailable;
-                        const alt = img.originalFilename || `Image ${index + 1}`;
+                        // With no picture at all, the one slide is the "no image" artwork.
+                        const pictureWords = galleryImages.length > 0 ? zoom.altFor(index) : null;
+                        const hasFile = pictureWords != null;
+                        const alt = pictureWords ?? "No picture available";
                         const isPlaceholder = !img.imageUrl;
                         const canSetDefaultImage =
                           isStaff &&
@@ -1050,6 +1127,9 @@ const RecordDetail = () => {
                             width={img.width}
                             height={img.height}
                             placeholder={isPlaceholder}
+                            // Trello T135: a click on the picture opens the zoom view, inside
+                            // the page. The Enlarge button below is the keyboard's way in.
+                            onEnlarge={hasFile ? () => zoom.open(index) : undefined}
                           >
                             <div className="absolute top-2 left-2 flex flex-wrap items-center gap-1">
                               {!isPlaceholder && img.isTracing && (
@@ -1062,20 +1142,8 @@ const RecordDetail = () => {
                           <CarouselItem key={index}>
                             <figure>
                               <div className="relative">
-                                {img.imageUrl ? (
-                                  <a
-                                    href={img.imageUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    aria-label={`Open ${alt} in new tab`}
-                                    className="block"
-                                  >
-                                    {imageFrame}
-                                  </a>
-                                ) : (
-                                  imageFrame
-                                )}
-                                {(img.imageUrl || canSetDefaultImage) && (
+                                {imageFrame}
+                                {(hasFile || canSetDefaultImage) && (
                                   // Under the mat, not over it, so they never cover the marking.
                                   // Card C17: named in text, 44 px tall; same as EntryImageGalleryCard.
                                   <div className="mt-2 flex flex-wrap justify-end gap-2">
@@ -1098,15 +1166,17 @@ const RecordDetail = () => {
                                         {img.isDefault ? "Main picture" : "Use as main picture"}
                                       </Button>
                                     )}
-                                    {img.imageUrl && (
+                                    {hasFile && (
                                       <Button
                                         type="button"
                                         variant="outline"
                                         className="h-11"
-                                        onClick={() => setZoomImage({ src: img.imageUrl as string, alt })}
+                                        ref={zoom.enlargeButtonRef(index)}
+                                        onClick={() => zoom.open(index)}
                                       >
                                         <ZoomIn className="mr-2 h-4 w-4" aria-hidden="true" />
                                         Enlarge
+                                        {zoom.countFor(index) && <span className="sr-only">, {zoom.countFor(index)}</span>}
                                       </Button>
                                     )}
                                   </div>
@@ -1201,9 +1271,10 @@ const RecordDetail = () => {
                               aria-current={idx === current ? "true" : undefined}
                               className={`relative h-16 w-16 rounded overflow-hidden transition-all ${idx === current ? "border-[3px] border-primary" : "border border-border"}`}
                             >
+                              {/* The button is named "Show image N"; the picture adds nothing to that. */}
                               <img
                                 src={img.imageUrl || imageNotAvailable}
-                                alt={img.originalFilename || `Thumbnail ${idx + 1}`}
+                                alt=""
                                 className="h-full w-full object-contain bg-muted"
                               />
                             </button>
@@ -1505,6 +1576,16 @@ const RecordDetail = () => {
             </div>
           )}
 
+          {/* Trello T135: Previous / Next again at the foot, where a reader finishes the record. */}
+          {neighbours && (
+            <div className="mt-10 flex justify-center border-t border-border pt-6">
+              <CatalogNeighbourNav
+                neighbours={neighbours}
+                onStep={stepToNeighbour}
+                label="Catalog neighbours, foot of page"
+              />
+            </div>
+          )}
         </div>
       </main>
 
@@ -1565,7 +1646,7 @@ const RecordDetail = () => {
         </AlertDialogContent>
       </AlertDialog>
 
-      <ImageZoomDialog image={zoomImage} onClose={() => setZoomImage(null)} />
+      <ImageZoomDialog {...zoom.dialogProps} />
       <RestoreVersionDialog
         open={restoreVersionNo != null}
         onOpenChange={(open) => {
