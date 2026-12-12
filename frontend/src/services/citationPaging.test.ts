@@ -29,11 +29,15 @@ it("normalizes empty optional Reference Work fields for the Citation cards", asy
 
 it("loads every Citation page for the Entry", async () => {
   const row = (id: number) => ({ id, reference_work: id, subject_id: 7, subject_type: "COVER" });
-  get.mockResolvedValueOnce({ data: { results: [row(1)], next: "/citations/?page=2" } })
+  get.mockResolvedValueOnce({ data: { results: [row(1)], next: "/citations/?subject_type=COVER&subject_id=7&page=2" } })
     .mockResolvedValueOnce({ data: { results: [row(2)], next: null } });
   const rows = await listCitationsForSubject({ subjectType: "COVER", subjectId: 7 });
   expect(rows.map((item) => item.referenceWorkId)).toEqual([1, 2]);
-  expect(get.mock.calls[1][1].params).toEqual({ subject_type: "COVER", subject_id: 7 });
+  expect(get.mock.calls[0][1]).toEqual({
+    params: { subject_type: "COVER", subject_id: 7, page_size: "100" },
+  });
+  expect(get.mock.calls[1][0]).toBe("/citations/?subject_type=COVER&subject_id=7&page=2");
+  expect(get.mock.calls[1][1]).toBeUndefined();
 });
 
 it.each([getReferenceWorks, () => listCitationsForSubject({ subjectType: "COVER", subjectId: 7 })])(

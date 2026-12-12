@@ -15,6 +15,7 @@ import { readSubmittedData, SubmissionFormData, type SubmittedData, type Submiss
  * every unsafe verb so a freshly-landed user does not 403 on the first write.
  */
 import apiClient, { ensureCsrfToken } from "@/lib/api";
+import { getApiErrorMessage } from "@/lib/apiHelpers";
 import type { AuthUser } from "@/lib/auth";
 import { countyIntentFromApi, type CountyIntent } from "@/lib/submissionDisplay";
 import {
@@ -382,18 +383,6 @@ export async function createSubmission(
   return mapWriteResult(res.data);
 }
 
-/**
- * Discard a cover Submission draft after its cover was submitted via the
- * catalog API. Thin wrapper over createSubmission with the abandon flags.
- */
-export async function abandonCoverSubmissionDraft(submissionId: number): Promise<void> {
-  const form = new SubmissionFormData();
-  form.append("submission_kind", "cover");
-  form.append("abandon_draft", "true");
-  form.append("edit_submission_id", String(submissionId));
-  await createSubmission(form);
-}
-
 export type SubmissionAction = "approve" | "reject" | "revision";
 
 export interface DecideOptions {
@@ -477,6 +466,7 @@ export async function bulkReviewSubmissions(
     signal?: AbortSignal;
   },
 ): Promise<BulkReviewResult> {
+  await ensureCsrfToken();
   const path = action === "approve" ? "bulk-approve" : "bulk-reject";
   const key = action === "approve" ? "approved" : "rejected";
   const succeeded: number[] = [];
@@ -489,7 +479,7 @@ export async function bulkReviewSubmissions(
       const res = await apiClient.post(
         `/submissions/${path}/`,
         { ids: slice, review_notes: options?.reviewNotes ?? "" },
-        { signal: options?.signal },
+        { signal: options?.signal, timeout: 60000 },
       );
       const data = res.data as Record<string, unknown>;
       const ok = Array.isArray(data[key]) ? (data[key] as number[]) : [];
@@ -497,13 +487,8 @@ export async function bulkReviewSubmissions(
       const bad = Array.isArray(data.failed) ? (data.failed as BulkReviewFailure[]) : [];
       failed.push(...bad);
     } catch (err) {
-      // A transport-level failure loses the whole slice, not the run. Report
-      // every id in it so the editor can retry them rather than being told
-      // "1,150 of 2,443" with no account of the missing ones.
-      const detail =
-        (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
-        (err as Error)?.message ??
-        "Request failed.";
+      if (options?.signal?.aborted) break;
+      const detail = getApiErrorMessage(err, "Request failed.");
       for (const id of slice) failed.push({ id, reason: detail });
     }
     options?.onProgress?.(Math.min(i + slice.length, ids.length), ids.length);
@@ -649,9 +634,7 @@ export async function deleteOwnSubmission(submissionId: number): Promise<void> {
 type ArchiveResult = { ok: true } | { ok: false; message: string };
 
 function archiveError(err: unknown, fallback: string): ArchiveResult {
-  const ax = err as { response?: { data?: { detail?: string } } };
-  const detail = ax.response?.data?.detail;
-  return { ok: false, message: typeof detail === "string" ? detail : fallback };
+  return { ok: false, message: getApiErrorMessage(err, fallback) };
 }
 
 /**

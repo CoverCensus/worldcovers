@@ -27,7 +27,8 @@ class MarkingListPagination(PageSizePagination):
 
         if self._defer_count:
             # Manually paginate without running COUNT - Django Paginator caps slice
-            # when count=0 and returns empty results, so we slice directly
+            # when count=0 and returns empty results, so we slice page_size + 1
+            # to determine has_next accurately.
             page_number = request.query_params.get(self.page_query_param, 1)
             try:
                 page_number = int(page_number)
@@ -36,7 +37,10 @@ class MarkingListPagination(PageSizePagination):
             page_number = max(1, page_number)
             page_size = self.get_page_size(request)
             offset = (page_number - 1) * page_size
-            self.page = list(queryset[offset:offset + page_size])
+            rows = list(queryset[offset:offset + page_size + 1])
+            self._has_next = len(rows) > page_size
+            self._page_number = page_number
+            self.page = rows[:page_size]
             self.request = request
             return self.page
 
@@ -46,13 +50,8 @@ class MarkingListPagination(PageSizePagination):
         if getattr(self, "_defer_count", False):
             from urllib.parse import urlencode, urlparse, urlunparse
 
-            page_size = self.get_page_size(self.request)
-            has_next = len(data) >= page_size if data else False
-            page_number = self.request.query_params.get(self.page_query_param, 1)
-            try:
-                page_number = int(page_number)
-            except (TypeError, ValueError):
-                page_number = 1
+            has_next = bool(getattr(self, "_has_next", False))
+            page_number = max(1, int(getattr(self, "_page_number", 1)))
 
             def build_link(page_val):
                 p = self.request.query_params.copy()
@@ -71,9 +70,3 @@ class MarkingListPagination(PageSizePagination):
             ]))
         return super().get_paginated_response(data)
 
-
-class LargePageSizePagination(PageNumberPagination):
-    """Use for list endpoints that are often consumed in full (e.g. regions for filter dropdown)."""
-    page_size = 100
-    page_size_query_param = "page_size"
-    max_page_size = 500

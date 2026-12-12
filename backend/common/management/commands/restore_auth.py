@@ -11,6 +11,11 @@ from django.db.models import Q
 
 from tablib import Dataset
 
+from common.dataset_io import (
+    dataset_from_payload as _dataset_from_payload,
+    format_import_errors as _format_import_errors,
+    import_or_raise as _import_or_raise,
+)
 from common.models import Collection, CollectionAssignment
 from common.auth_resources import (
     AUTH_BACKUP_SCHEMA,
@@ -22,47 +27,6 @@ def _load_csv_dataset(path):
     with path.open("r", encoding="utf-8") as f:
         raw = f.read()
     return Dataset().load(raw, format="csv")
-
-
-def _dataset_from_payload(name, payload):
-    if not isinstance(payload, dict):
-        raise CommandError(f"Dataset {name} must be an object.")
-
-    headers = payload.get("headers")
-    rows = payload.get("rows")
-    if not isinstance(headers, list):
-        raise CommandError(f"Dataset {name} must include a headers list.")
-    if not isinstance(rows, list):
-        raise CommandError(f"Dataset {name} must include a rows list.")
-
-    dataset = Dataset(headers=headers)
-    for index, row in enumerate(rows, start=1):
-        if not isinstance(row, dict):
-            raise CommandError(f"Dataset {name} row {index} must be an object.")
-        dataset.append([row.get(header) for header in headers])
-    return dataset
-
-
-def _format_import_errors(result):
-    parts = []
-    if result.has_errors():
-        row_errors = result.row_errors()
-        parts.append(f"row errors: {row_errors[:20]}")
-        if len(row_errors) > 20:
-            parts.append(f"... {len(row_errors) - 20} additional row errors")
-    if result.has_validation_errors():
-        invalid_rows = result.invalid_rows
-        parts.append(f"validation errors: {invalid_rows[:20]}")
-        if len(invalid_rows) > 20:
-            parts.append(f"... {len(invalid_rows) - 20} additional validation errors")
-    return "\n".join(parts) or "unknown import error"
-
-
-def _import_or_raise(resource, dataset, label):
-    result = resource.import_data(dataset, dry_run=False)
-    if result.has_errors() or result.has_validation_errors():
-        raise CommandError(f"Errors importing {label}:\n{_format_import_errors(result)}")
-    return result
 
 
 def _assignment_keep_ids(dataset):

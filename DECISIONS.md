@@ -40,17 +40,18 @@ a repair to institutional Collections.
 
 **Do:** Check the user's role and permission for the specific operation in
 the API. Preserve assigned-Collection checks for Submission review, including
-each item in a bulk action. Preserve the existing Region checks for Marking
-writes and Entry removal. Cover removal requires responsibility for all
-linked Marking Regions; the Administrator has a separate override.
-Check responsibility before ordinary Image creation, updates, and deletion.
-Check both source and destination when moving an Image, including the linked
-Marking Regions for a Cover. Preserve existing Administrator overrides and
-Contributor restrictions. A County-only Post Office uses its parent primary
-Region for responsibility when `COUNTY` is in `subregion_tiers` (APMC); when
-`COUNTY` is a primary tier (BPMC), the County owns its own Collection (see
-"Drive Primary Region Tiers And VA/WV Split From Site Config"). County
-jurisdiction remains on PostOfficeRegion.
+each item in a bulk action. Enforce Region responsibility on direct Marking
+create/update (including destination Post Office), Cover updates, CoverValuation
+writes, CoverMarking writes, Citation writes, DateSeen writes, Image writes
+(source and destination on moves), and Entry removal. Cover writes and removal
+require responsibility for all linked Marking Regions; the Administrator has a
+separate override. Restrict DELETE on shared lookup endpoints (Colors, Shapes,
+Letterings, Regions, Post Offices, Reference Works, and Collections) to
+Administrators and return HTTP 409 on protected references. A County-only Post
+Office uses its parent primary Region for responsibility when `COUNTY` is in
+`subregion_tiers` (APMC); when `COUNTY` is a primary tier (BPMC), the County
+owns its own Collection (see "Drive Primary Region Tiers And VA/WV Split From
+Site Config"). County jurisdiction remains on PostOfficeRegion.
 
 **Don't:** Rely on a hidden button, a filtered screen, or permission to enter
 the review area as proof that the user may change any Entry.
@@ -63,7 +64,7 @@ not establish responsibility for a Collection.
 [permission checks](backend/common/api/v2/permissions.py);
 [bulk review tests](backend/common/tests/test_bulk_review.py) and
 [Entry removal tests](backend/common/tests/test_entry_remove_permissions.py);
-[Image API](backend/common/api/v2/views.py) and
+[Image API](backend/common/api/v2/views/images.py) and
 [image write tests](backend/common/tests/test_image_write_permissions.py).
 
 The [T20 decision](https://trello.com/c/yEfLz6cC) keeps existing-record linking
@@ -89,7 +90,7 @@ Removing a proposal and removing a published Entry have different effects
 and permissions.
 
 **Evidence:** [Submission stories S6-S15](docs/devel/design.md#stories);
-[approval and removal paths](backend/common/api/v2/views.py);
+[approval and removal paths](backend/common/api/v2/views/);
 [withdrawal tests](backend/common/tests/test_contribution_withdraw.py) and
 [approval tests](backend/common/tests/test_cover_submission_apply.py).
 
@@ -114,7 +115,7 @@ and relationship lists are always appended to existing data.
 values as empty can erase information the Contributor never changed.
 
 **Evidence:** [Edit story S7](docs/devel/design.md#stories);
-[approval helpers](backend/common/submission_apply.py)
+[approval helpers](backend/common/submission_apply/)
 (`_apply_marking_edit`, `_apply_cover_edit`, `_sync_citations`,
 `_sync_cover_date_seen`);
 [merge tests](backend/common/tests/test_marking_edit_merge.py) and
@@ -165,7 +166,7 @@ county links came from the VPHC import and may be right or wrong; that is an
 Administrator's call, surfaced by the review comparison, not an approval
 side effect.
 
-**Evidence:** Trello T70; [`_link_county` and `describe_county_intent`](backend/common/submission_apply.py);
+**Evidence:** Trello T70; [`_link_county` and `describe_county_intent`](backend/common/submission_apply/geography.py);
 [approval and verdict tests](backend/common/tests/test_county_link_on_approval.py);
 [edit baseline](backend/common/edit_baseline.py);
 [review comparison](frontend/src/lib/editComparison.ts) and
@@ -188,7 +189,7 @@ consent to change another person's public-name preference.
 identify a Contributor who chose not to receive public credit.
 
 **Evidence:** [serializers](backend/common/api/v2/serializers.py),
-[approval helpers](backend/common/submission_apply.py), and
+[approval helpers](backend/common/submission_apply/), and
 [admin forms](backend/common/admin.py);
 [public-response tests](backend/common/tests/test_marking_public_user_fields.py),
 [preference tests](backend/common/tests/test_submitter_name_preference.py), and
@@ -269,7 +270,7 @@ the recycle bin, and restoring a backup as equivalent actions.
 entry does not prove that every field and relationship can be restored.
 
 **Evidence:** [Audit stories S22/S23](docs/devel/design.md#stories);
-[approval paths](backend/common/api/v2/views.py) and
+[approval paths](backend/common/api/v2/views/submission_review.py) and
 [snapshot code](backend/common/audit.py);
 [bulk audit tests](backend/common/tests/test_bulk_review.py) and
 [date audit tests](backend/common/tests/test_date_seen_permissions.py).
@@ -293,8 +294,9 @@ hard-deletes anything. The archive covers every row the delete removes or
 alters, as the ORM's on_delete rules define it: the binned Markings and
 Covers and their sidecars, the cascaded Contributions, archive sidecars,
 version snapshots, valuations and cover links, the polymorphic image, date
-and citation rows, the transactions and crop Images whose link is set to
-NULL, and the image bytes of the deleted Image rows. Keep the rows that
+and citation rows, the transactions, crop Images, and CatalogSourceItem rows
+whose link is set to NULL, and the image bytes of the deleted Image rows. Keep
+the rows that
 survive the purge in their own fixture so a restore never overwrites a live
 row by accident. Before deleting, ask Django's deletion collector whether
 the hand-kept scope is still complete, re-read the archive and re-hash its
@@ -496,11 +498,13 @@ it does not select a license or publish a rights policy (Trello T69).
 ## Publish Help Content Explicitly
 
 **Do:** Publish Help articles only through the explicit document-name
-allowlist in the Help API. Keep engineering notes and private rosters out
-of that list. Generate the Editor roster from active users assigned to active
-Collections. Restrict its names and state assignments to Editors and
-Administrators through `/editors` and `/api/v2/editor-roster/`. Do not include
-email addresses in this page or its API response.
+allowlist in the Help API, reading only top-level `*.md` files from the active
+site pack's `docs/` directory (non-recursive). Keep engineering notes and
+private rosters out of that list. Generate the Editor roster from active users
+assigned to active Collections. Restrict its names and state assignments to
+Editors and Administrators through `/editors` and `/api/v2/editor-roster/`. Do
+not include email addresses in the Editor roster or in
+`/api/v2/collections/<id>/editors/` responses for non-Administrators.
 
 **Don't:** Publish every Markdown file under `docs/`, or assume placing a
 file under `docs/devel/` alone prevents publication. The API checks names,
@@ -1216,9 +1220,7 @@ including the allauth account routes (`/auth/login/`, `/auth/signup/`,
 `/auth/email/verify/`, `/auth/session/`). Register a slashless route in
 both forms (`path(route + suffix, ...)` over `("", "/")`) and list both
 forms in `common.auth_diagnostics.OPERATIONS`, which is what gives the
-account responses `Cache-Control: no-store` and an `X-Request-ID`. The
-two `/filters` calls in `frontend/src/lib/api.ts` are slashless but dead
-(no caller, no backend route); do not copy them.
+account responses `Cache-Control: no-store` and an `X-Request-ID`.
 
 **Don't:** Add an SPA call to a slashless URL, or rely on the server's
 nginx config to route one. Do not drop the slashless account routes while

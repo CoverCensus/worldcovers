@@ -10,7 +10,8 @@
  *    `granularity`: a part that is not sent is kept from the stored row, and
  *    the server derives the precision from the parts it receives.
  */
-import apiClient from "@/lib/api";
+import apiClient, { ensureCsrfToken } from "@/lib/api";
+import { getApiErrorMessage } from "@/lib/apiHelpers";
 import type { AssociatedDateSeen } from "@/services/markings";
 import type { PartialDateInput } from "@/lib/partialDate";
 
@@ -52,6 +53,7 @@ export async function createDateSeen(input: {
   subjectId: number;
   parts: PartialDateInput;
 }): Promise<AssociatedDateSeen> {
+  await ensureCsrfToken();
   const res = await apiClient.post("/dates-seen/", {
     subject_type: input.subjectType,
     subject_id: input.subjectId,
@@ -61,28 +63,16 @@ export async function createDateSeen(input: {
 }
 
 export async function updateDateSeen(id: number, parts: PartialDateInput): Promise<AssociatedDateSeen> {
+  await ensureCsrfToken();
   const res = await apiClient.patch(`/dates-seen/${id}/`, partsPayload(parts));
   return mapRow(res.data);
 }
 
 export async function deleteDateSeen(id: number): Promise<void> {
+  await ensureCsrfToken();
   await apiClient.delete(`/dates-seen/${id}/`);
 }
 
-/**
- * One message out of the three 400 shapes the endpoint produces:
- * `{non_field_errors: [...]}` (duplicate), `{detail: "..."}` (permission /
- * race backstop) and field-keyed `{date_day: [...]}` (validation).
- */
 export function dateSeenErrorMessage(err: unknown): string {
-  const data = (err as { response?: { data?: unknown } })?.response?.data;
-  if (data && typeof data === "object") {
-    const d = data as Record<string, unknown>;
-    if (typeof d.detail === "string") return d.detail;
-    for (const value of Object.values(d)) {
-      if (Array.isArray(value) && value.length && typeof value[0] === "string") return value[0];
-      if (typeof value === "string") return value;
-    }
-  }
-  return err instanceof Error && err.message ? err.message : "Could not save the date.";
+  return getApiErrorMessage(err, "Could not save the date.");
 }

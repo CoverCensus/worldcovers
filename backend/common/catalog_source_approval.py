@@ -51,7 +51,16 @@ def attach_observations(item, obj, actor):
         attrs = values(
             "dates_seen", row, ("date", "granularity", "date_year", "date_month", "date_day")
         )
-        DateSeen.objects.get_or_create(**subject, **attrs, defaults=stamp)
+        probe = DateSeen(**subject, **attrs)
+        probe.normalize_date_parts()
+        DateSeen.objects.get_or_create(
+            **subject,
+            granularity=probe.granularity,
+            date_year=probe.date_year,
+            date_month=probe.date_month,
+            date_day=probe.date_day,
+            defaults={**stamp, "date": probe.date, "date_key": probe.date_key},
+        )
     for row in item.evidence.get("images", []):
         fields = (
             "original_filename",

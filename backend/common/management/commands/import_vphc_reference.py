@@ -47,15 +47,11 @@ from common.models import (
     PostmasterTenure,
     Region,
 )
+from common.matching import town_match_key as town_key
 from common.postmaster_names import postmaster_sort_name
 
 RULES_VERSION = 2
 STATE_CODES = {"VA": "USA-VA1", "WV": "USA-WV1"}
-
-
-def town_key(raw):
-    """R4 -- the match key: punctuation and spacing removed."""
-    return re.sub(r"[^A-Z0-9]", "", (raw or "").upper())
 
 
 def county_code(state, county):
@@ -226,15 +222,17 @@ class Command(BaseCommand):
         counties = {}
         for row in t1 + t3:
             key = row["town_key"]
-            if not key:
+            state = row["state"].strip()
+            if not key or state not in STATE_CODES:
                 continue
-            if row.get("population", "").strip() and key not in populations:
+            scoped_key = (state, key)
+            if row.get("population", "").strip() and scoped_key not in populations:
                 try:
-                    populations[key] = int(float(row["population"]))
+                    populations[scoped_key] = int(float(row["population"]))
                 except ValueError:
                     pass
-            if row["county"].strip() and row["state"].strip() and key not in counties:
-                counties[key] = (row["state"].strip(), row["county"].strip())
+            if row["county"].strip() and scoped_key not in counties:
+                counties[scoped_key] = row["county"].strip()
 
         by_key = index_post_offices_by_state()
 
@@ -275,14 +273,14 @@ class Command(BaseCommand):
             self._link(po, states[state], actor, totals)
 
         # Populations and county links for every town this ingest touches.
-        for key, (state, county) in counties.items():
+        for (state, key), county in counties.items():
             # Scoped by state: a Virginia county must never be hung off a
             # same-named town in Michigan or Illinois.
             for po in by_key.get((state, key), []):
                 region = self.counties.get((state, town_key(county)))
                 if region is not None:
                     self._link(po, region, actor, totals)
-                pop = populations.get(key)
+                pop = populations.get((state, key))
                 if pop is not None and po.population != pop:
                     po.population = pop
                     po.modified_by = actor

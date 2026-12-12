@@ -4,7 +4,9 @@
  * add/edit dialog on the Record Detail page.
  */
 import apiClient, { ensureCsrfToken } from "@/lib/api";
+import { getApiErrorMessage } from "@/lib/apiHelpers";
 import type { DateSeenGranularity as PartialDateSeenGranularity } from "@/lib/partialDate";
+import { mapAssociatedDateSeen } from "@/services/markings/mappers";
 
 /** One item from GET /covers/ (DRF snake_case) */
 export interface CoverApiResultItem {
@@ -30,28 +32,6 @@ export interface CoverRecord {
   ownerUsername: string;
   markingCount: number;
   createdDate: string;
-}
-
-function mapApiResultToRecord(item: CoverApiResultItem): CoverRecord {
-  return {
-    id: item.cover_id,
-    coverKey: item.cover_key,
-    ownerUsername: item.owner_username,
-    markingCount: item.marking_count,
-    createdDate: item.created_date,
-  };
-}
-
-/**
- * Fetches covers from GET /covers/.
- */
-export async function getCovers(): Promise<CoverRecord[]> {
-  const res = await apiClient.get<CoverApiResponse>("/covers/");
-  const data = res.data;
-  if (!Array.isArray(data.results)) {
-    throw new Error("Covers API: invalid response (missing results array)");
-  }
-  return data.results.map(mapApiResultToRecord);
 }
 
 /* -------------------------------------------------------------------------
@@ -101,28 +81,6 @@ export interface CoverWriteResult {
   height: string | null;
 }
 
-/** POST /covers/ -- create a new Cover row. */
-export async function createCover(
-  payload: CoverWritePayload,
-): Promise<CoverWriteResult> {
-  await ensureCsrfToken();
-  const res = await apiClient.post<CoverWriteResult>("/covers/", payload);
-  return res.data;
-}
-
-/** PATCH /covers/{id}/ -- partial update of an existing Cover row. */
-export async function updateCover(
-  id: number,
-  payload: CoverWritePayload,
-): Promise<CoverWriteResult> {
-  await ensureCsrfToken();
-  const res = await apiClient.patch<CoverWriteResult>(
-    `/covers/${id}/`,
-    payload,
-  );
-  return res.data;
-}
-
 /* Note: there is no raw DELETE for covers. CoverV2ViewSet rejects DELETE with
  * 405; removing a cover goes through the audited, reversible recycle bin via
  * removeCover() / restoreCover() below. */
@@ -156,19 +114,6 @@ export async function createCoverMarking(
   return res.data;
 }
 
-/** PATCH /cover-markings/{id}/ -- update is_backstamp/placement. */
-export async function updateCoverMarking(
-  id: number,
-  payload: CoverMarkingWritePayload,
-): Promise<CoverMarkingWriteResult> {
-  await ensureCsrfToken();
-  const res = await apiClient.patch<CoverMarkingWriteResult>(
-    `/cover-markings/${id}/`,
-    payload,
-  );
-  return res.data;
-}
-
 // The former cover-date write helpers lived here. They sent a synthesised
 // `date` + `granularity`, which the server rejects for partial precisions, and
 // nothing called them. Writes go through services/datesSeen.ts (issues.md 107).
@@ -187,31 +132,7 @@ export interface CoverDateSeenItem {
 }
 
 function mapCoverDateSeen(raw: unknown): CoverDateSeenItem | null {
-  if (!raw || typeof raw !== "object") return null;
-  const o = raw as Record<string, unknown>;
-  const id = typeof o.id === "number" ? o.id : Number(o.id);
-  if (!Number.isFinite(id)) return null;
-  const date = typeof o.date === "string" && o.date.trim() ? o.date : null;
-  const dateYear = toIdOrNull(o.date_year ?? o.dateYear);
-  const dateMonth = toIdOrNull(o.date_month ?? o.dateMonth);
-  const dateDay = toIdOrNull(o.date_day ?? o.dateDay);
-  if (!date && dateYear == null && dateMonth == null && dateDay == null) return null;
-  const gRaw = String(o.granularity ?? "").toUpperCase();
-  const granularity: CoverDateSeenItem["granularity"] =
-    gRaw === "MONTH"
-      ? "MONTH"
-      : gRaw === "YEAR"
-        ? "YEAR"
-        : gRaw === "MONTH_ONLY"
-          ? "MONTH_ONLY"
-          : gRaw === "DAY_ONLY"
-            ? "DAY_ONLY"
-            : gRaw === "YEAR_DAY"
-              ? "YEAR_DAY"
-              : gRaw === "MONTH_DAY"
-                ? "MONTH_DAY"
-                : "DAY";
-  return { id: id as number, date, granularity, dateYear, dateMonth, dateDay };
+  return mapAssociatedDateSeen(raw);
 }
 
 function decimalToString(v: unknown): string | null {
@@ -325,9 +246,7 @@ export async function removeCover(
     await apiClient.post(`/covers/${coverId}/remove/`, { reason: reason ?? "" });
     return { ok: true };
   } catch (err: unknown) {
-    const ax = err as { response?: { data?: { detail?: string } } };
-    const d = ax.response?.data?.detail;
-    return { ok: false, message: typeof d === "string" ? d : "Could not remove cover." };
+    return { ok: false, message: getApiErrorMessage(err, "Could not remove cover.") };
   }
 }
 
@@ -340,9 +259,7 @@ export async function restoreCover(
     await apiClient.post(`/covers/${coverId}/restore/`, {});
     return { ok: true };
   } catch (err: unknown) {
-    const ax = err as { response?: { data?: { detail?: string } } };
-    const d = ax.response?.data?.detail;
-    return { ok: false, message: typeof d === "string" ? d : "Could not restore cover." };
+    return { ok: false, message: getApiErrorMessage(err, "Could not restore cover.") };
   }
 }
 

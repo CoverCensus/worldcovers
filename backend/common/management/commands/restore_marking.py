@@ -11,14 +11,22 @@ from django.utils.dateparse import parse_datetime
 
 from tablib import Dataset
 
+from common.dataset_io import (
+    dataset_from_payload as _dataset_from_payload,
+    format_import_errors as _format_import_errors,
+    import_or_raise as _import_or_raise,
+)
 from common.marking_resources import (
     MARKING_BACKUP_SCHEMA,
+    MarkingSubmissionRecycleBinResource,
+    _resolve_region_key_or_name,
     build_polymorphic_resolver,
     marking_dataset_specs,
 )
 from common.models import (
     Collection,
     Submission,
+    SubmissionRecycleBin,
     Cover,
     CoverRecycleBin,
     CoverVersion,
@@ -33,52 +41,11 @@ from common.models import (
 User = get_user_model()
 
 
-def _dataset_from_payload(name, payload):
-    if not isinstance(payload, dict):
-        raise CommandError(f"Dataset {name} must be an object.")
-
-    headers = payload.get("headers")
-    rows = payload.get("rows")
-    if not isinstance(headers, list):
-        raise CommandError(f"Dataset {name} must include a headers list.")
-    if not isinstance(rows, list):
-        raise CommandError(f"Dataset {name} must include a rows list.")
-
-    dataset = Dataset(headers=headers)
-    for index, row in enumerate(rows, start=1):
-        if not isinstance(row, dict):
-            raise CommandError(f"Dataset {name} row {index} must be an object.")
-        dataset.append([row.get(header) for header in headers])
-    return dataset
-
-
 def _replace_dataset_rows(dataset, rows):
     replacement = Dataset(headers=list(dataset.headers or []))
     for row in rows:
         replacement.append([row.get(header) for header in replacement.headers])
     return replacement
-
-
-def _format_import_errors(result):
-    parts = []
-    if result.has_errors():
-        row_errors = result.row_errors()
-        parts.append(f"row errors: {row_errors[:20]}")
-        if len(row_errors) > 20:
-            parts.append(f"... {len(row_errors) - 20} additional row errors")
-    if result.has_validation_errors():
-        invalid_rows = result.invalid_rows
-        parts.append(f"validation errors: {invalid_rows[:20]}")
-        if len(invalid_rows) > 20:
-            parts.append(f"... {len(invalid_rows) - 20} additional validation errors")
-    return "\n".join(parts) or "unknown import error"
-
-
-def _import_or_raise(resource, dataset, label):
-    result = resource.import_data(dataset, dry_run=False)
-    if result.has_errors() or result.has_validation_errors():
-        raise CommandError(f"Errors importing {label}:\n{_format_import_errors(result)}")
-    return result
 
 
 def _parse_dt(value):
@@ -234,14 +201,14 @@ class Command(BaseCommand):
         if collection_dataset is None:
             return dataset
 
-        region_name_by_collection_name = {}
+        region_by_collection_name = {}
         for row in collection_dataset.dict:
             name = (row.get("name") or "").strip()
-            region_name = (row.get("region") or "").strip()
-            if name and region_name:
-                region_name_by_collection_name[name] = region_name
+            region_raw = row.get("region")
+            if name and region_raw not in (None, "", {}):
+                region_by_collection_name[name] = region_raw
 
-        if not region_name_by_collection_name:
+        if not region_by_collection_name:
             return dataset
 
         rows = []
@@ -249,13 +216,16 @@ class Command(BaseCommand):
         for row in dataset.dict:
             next_row = dict(row)
             collection_name = (next_row.get("collection") or "").strip()
-            region_name = region_name_by_collection_name.get(collection_name)
-            if region_name:
-                local_collection = (
-                    Collection.objects.filter(region__name=region_name)
-                    .order_by("pk")
-                    .first()
-                )
+            region_raw = region_by_collection_name.get(collection_name)
+            if region_raw is not None:
+                resolved_region = _resolve_region_key_or_name(region_raw)
+                local_collection = None
+                if resolved_region is not None:
+                    local_collection = (
+                        Collection.objects.filter(region=resolved_region)
+                        .order_by("pk")
+                        .first()
+                    )
                 if local_collection is not None:
                     local_name = local_collection.name
                     if local_name != collection_name:
@@ -269,11 +239,28 @@ class Command(BaseCommand):
 
     def _restore_saved_timestamps(self, datasets):
         self._restore_submission_timestamps(datasets.get("submissions"))
+        self._restore_submission_recycle_timestamps(
+            datasets.get("submission_recycle_bin")
+        )
         self._restore_transaction_timestamps(datasets.get("submission_transactions"))
         self._restore_marking_version_timestamps(datasets.get("marking_versions"))
         self._restore_cover_version_timestamps(datasets.get("cover_versions"))
         self._restore_marking_recycle_timestamps(datasets.get("marking_recycle_bin"))
         self._restore_cover_recycle_timestamps(datasets.get("cover_recycle_bin"))
+
+    def _restore_submission_recycle_timestamps(self, dataset):
+        if dataset is None:
+            return
+        resource = MarkingSubmissionRecycleBinResource()
+        for row in dataset.dict:
+            archived_at = _parse_dt(row.get("archived_at"))
+            if archived_at is None:
+                continue
+            submission = resource._resolve_submission(row)
+            if submission is not None:
+                SubmissionRecycleBin.objects.filter(submission=submission).update(
+                    archived_at=archived_at,
+                )
 
     def _restore_submission_timestamps(self, dataset):
         if dataset is None:

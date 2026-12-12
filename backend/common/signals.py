@@ -9,6 +9,7 @@ from django.conf import settings
 from django.utils.html import escape
 from django.contrib.auth import get_user_model
 from django.core.mail import send_mail
+from django.db import transaction
 from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
 
@@ -17,7 +18,7 @@ from common.date_range import (
     recompute_suppressed,
     refresh_marking_date_ranges,
 )
-from common.models import CoverMarking, DateSeen
+from common.models import CoverMarking, CoverRecycleBin, DateSeen
 
 
 User = get_user_model()
@@ -35,30 +36,40 @@ def _mail_backend_configured():
 
 
 @receiver(pre_save, sender=User)
-def send_activation_email_when_user_activated(sender, instance, **kwargs):
-    """
-    When a legacy user is changed from inactive to active in Django admin,
-    send them an email so they know they can sign in.
-    """
-    # Superusers (e.g. createsuperuser) should not trigger consumer activation mail or SMTP.
-    if getattr(instance, "is_superuser", False):
+def stash_activation_email_state(sender, instance, **kwargs):
+    """Remember whether an inactive legacy user is transitioning to active."""
+    instance._pending_activation_email = None
+    if kwargs.get("raw"):
         return
-
-    # Signup sends allauth verification mail, not an activation notice.
-    if not instance.pk:
+    if getattr(instance, "is_superuser", False) or not instance.pk:
         return
     from common.account_access import has_legacy_access
     if not has_legacy_access(instance):
         return
 
-    # Existing user: only send when transitioning inactive -> active
     try:
         previous = sender.objects.get(pk=instance.pk)
     except sender.DoesNotExist:
         return
 
-    if not previous.is_active and instance.is_active and (instance.email or "").strip():
-        _send_activation_email(instance.email.strip(), password_ready=instance.has_usable_password())
+    email = (instance.email or "").strip()
+    if not previous.is_active and instance.is_active and email:
+        instance._pending_activation_email = (email, instance.has_usable_password())
+
+
+@receiver(post_save, sender=User)
+def send_activation_email_when_user_activated(sender, instance, **kwargs):
+    """Send activation notice only after the User save commits."""
+    if kwargs.get("raw"):
+        return
+    pending = getattr(instance, "_pending_activation_email", None)
+    instance._pending_activation_email = None
+    if not pending:
+        return
+    email, password_ready = pending
+    transaction.on_commit(
+        lambda: _send_activation_email(email, password_ready=password_ready)
+    )
 
 
 def _send_activation_email(to_email: str, *, password_ready: bool = True) -> None:
@@ -109,7 +120,7 @@ def _send_activation_email(to_email: str, *, password_ready: bool = True) -> Non
 def stash_previous_date_seen_subject(sender, instance, **kwargs):
     """Remember the OLD subject so moving a date to another marking/cover
     also refreshes the marking it was moved away from."""
-    if recompute_suppressed() or instance.pk is None:
+    if kwargs.get("raw") or recompute_suppressed() or instance.pk is None:
         return
     prev = sender.objects.filter(pk=instance.pk).values_list(
         "subject_type", "subject_id"
@@ -119,7 +130,7 @@ def stash_previous_date_seen_subject(sender, instance, **kwargs):
 
 @receiver(post_save, sender=DateSeen, dispatch_uid="date_range_dateseen_post_save")
 def refresh_date_range_on_date_seen_save(sender, instance, **kwargs):
-    if recompute_suppressed():
+    if kwargs.get("raw") or recompute_suppressed():
         return
     affected = markings_affected_by_date_seen(instance.subject_type, instance.subject_id)
     prev = getattr(instance, "_previous_subject", None)
@@ -139,7 +150,7 @@ def refresh_date_range_on_date_seen_delete(sender, instance, **kwargs):
 
 @receiver(pre_save, sender=CoverMarking, dispatch_uid="date_range_covermarking_pre_save")
 def stash_previous_cover_marking_link(sender, instance, **kwargs):
-    if recompute_suppressed() or instance.pk is None:
+    if kwargs.get("raw") or recompute_suppressed() or instance.pk is None:
         return
     prev = sender.objects.filter(pk=instance.pk).values_list("marking_id", flat=True).first()
     instance._previous_marking_id = prev
@@ -147,7 +158,7 @@ def stash_previous_cover_marking_link(sender, instance, **kwargs):
 
 @receiver(post_save, sender=CoverMarking, dispatch_uid="date_range_covermarking_post_save")
 def refresh_date_range_on_cover_marking_save(sender, instance, **kwargs):
-    if recompute_suppressed():
+    if kwargs.get("raw") or recompute_suppressed():
         return
     affected = {instance.marking_id}
     prev = getattr(instance, "_previous_marking_id", None)
@@ -160,8 +171,24 @@ def refresh_date_range_on_cover_marking_save(sender, instance, **kwargs):
 def refresh_date_range_on_cover_marking_delete(sender, instance, **kwargs):
     if recompute_suppressed():
         return
-    # Fires per instance even for queryset/cascade deletes; a marking being
-    # deleted in the same cascade ends up as a 0-row UPDATE (harmless).
     refresh_marking_date_ranges({instance.marking_id})
+
+
+@receiver(post_save, sender=CoverRecycleBin, dispatch_uid="date_range_coverbin_post_save")
+def refresh_date_range_on_cover_bin_save(sender, instance, **kwargs):
+    if kwargs.get("raw") or recompute_suppressed():
+        return
+    refresh_marking_date_ranges(
+        markings_affected_by_date_seen("COVER", instance.cover_id)
+    )
+
+
+@receiver(post_delete, sender=CoverRecycleBin, dispatch_uid="date_range_coverbin_post_delete")
+def refresh_date_range_on_cover_bin_delete(sender, instance, **kwargs):
+    if recompute_suppressed():
+        return
+    refresh_marking_date_ranges(
+        markings_affected_by_date_seen("COVER", instance.cover_id)
+    )
 
 ###################################################################################################

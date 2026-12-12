@@ -25,6 +25,7 @@
 #   WOCO_HOSTNAME   public hostname for ALLOWED_HOSTS/CSRF (default: woco.dev)
 #   WOCO_APP_USER   service account that owns /srv/woco (default: wocod)
 #   WOCO_ROOT       repo checkout path (default: /srv/woco)
+#   WOCO_DB_NAME    database name (default: worldcovers)
 #   WOCO_REPO_REF   git ref to deploy (default: staging)
 #   WOCO_FORCE      1 = regenerate mysql.cnf and backend/.env (default: unset)
 
@@ -33,6 +34,7 @@ set -euo pipefail
 HOSTNAME_APP="${WOCO_HOSTNAME:-woco.dev}"
 APP_USER="${WOCO_APP_USER:-wocod}"
 ROOT="${WOCO_ROOT:-/srv/woco}"
+DB_NAME="${WOCO_DB_NAME:-worldcovers}"
 REPO_REF="${WOCO_REPO_REF:-staging}"
 FORCE="${WOCO_FORCE:-0}"
 NODE_MAJOR=22
@@ -43,6 +45,8 @@ if [[ $EUID -ne 0 ]]; then
   echo "Must run as root (sudo $0)." >&2
   exit 1
 fi
+[[ "$APP_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || { echo "Invalid WOCO_APP_USER: $APP_USER" >&2; exit 1; }
+[[ "$DB_NAME" =~ ^[A-Za-z0-9_]+$ ]] || { echo "Invalid WOCO_DB_NAME: $DB_NAME" >&2; exit 1; }
 if [[ ! -f "${ROOT}/pyproject.toml" || ! -d "${ROOT}/tools" ]]; then
   echo "Repo not found at ${ROOT}. Clone it there first, then re-run." >&2
   echo "  git clone <repo-url> ${ROOT}" >&2
@@ -112,12 +116,14 @@ if [[ -f "$MYSQL_CNF" && "$FORCE" != "1" ]]; then
 else
   DB_PASS="$(python3 -c 'import secrets,string; print("".join(secrets.choice(string.ascii_letters+string.digits) for _ in range(32)))')"
 fi
+DB_PASS_SQL="${DB_PASS//\\/\\\\}"
+DB_PASS_SQL="${DB_PASS_SQL//\'/\'\'}"
 mariadb <<SQL
-CREATE DATABASE IF NOT EXISTS worldcovers CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER IF NOT EXISTS '${APP_USER}'@'localhost' IDENTIFIED BY '${DB_PASS}';
-ALTER USER '${APP_USER}'@'localhost' IDENTIFIED BY '${DB_PASS}';
-GRANT ALL PRIVILEGES ON worldcovers.* TO '${APP_USER}'@'localhost';
-GRANT ALL PRIVILEGES ON test_worldcovers.* TO '${APP_USER}'@'localhost';
+CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS '${APP_USER}'@'localhost' IDENTIFIED BY '${DB_PASS_SQL}';
+ALTER USER '${APP_USER}'@'localhost' IDENTIFIED BY '${DB_PASS_SQL}';
+GRANT ALL PRIVILEGES ON \`${DB_NAME}\`.* TO '${APP_USER}'@'localhost';
+GRANT ALL PRIVILEGES ON \`test_${DB_NAME}\`.* TO '${APP_USER}'@'localhost';
 FLUSH PRIVILEGES;
 SQL
 
@@ -143,7 +149,7 @@ else
 DJANGO_SETTINGS_MODULE=woco.settings
 PYTHONPATH=backend
 DEBUG=False
-DB_NAME=worldcovers
+DB_NAME=${DB_NAME}
 DJANGO_APP_HOSTNAME=${HOSTNAME_APP}
 DJANGO_SECRET_KEY=${SECRET}
 # Demo box: never send real mail. Outbound mail prints to the gunicorn journal.
@@ -161,7 +167,15 @@ ENV
 fi
 
 log "Installing systemd unit"
-install -m 644 "${ROOT}/deploy/worldcovers.service" /etc/systemd/system/worldcovers.service
+sed \
+  -e "s|^User=.*|User=${APP_USER}|" \
+  -e "s|^Group=.*|Group=${APP_USER}|" \
+  -e "s|^WorkingDirectory=.*|WorkingDirectory=${ROOT}/backend|" \
+  -e "s|^Environment=PYTHONPATH=.*|Environment=PYTHONPATH=${ROOT}/backend|" \
+  -e "s|^Environment=DB_NAME=.*|Environment=DB_NAME=${DB_NAME}|" \
+  -e "s|^ExecStart=/srv/woco/|ExecStart=${ROOT}/|" \
+  "${ROOT}/deploy/worldcovers.service" > /etc/systemd/system/worldcovers.service
+chmod 644 /etc/systemd/system/worldcovers.service
 systemctl daemon-reload
 systemctl enable worldcovers
 
@@ -171,7 +185,8 @@ install -o root -g root -m 0755 "${ROOT}/deploy/worldcovers-apply-unit.sh" /usr/
 log "Installing the automated backup system"
 # A freshly provisioned box has scheduled backups from minute one, rather than
 # waiting for someone to remember. Idempotent; safe to re-run.
-"${ROOT}/deploy/install-backup.sh"
+WOCO_APP_USER="${APP_USER}" WOCO_ROOT="${ROOT}" WOCO_DB_NAME="${DB_NAME}" \
+  "${ROOT}/deploy/install-backup.sh"
 
 log "Installing sudoers drop-in for ${APP_USER} (staging deploy commands only)"
 cat > /etc/sudoers.d/wocod-deploy <<SUDO

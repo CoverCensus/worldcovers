@@ -126,7 +126,7 @@ describe("BPMC config-driven Region tiers and labels (T126)", () => {
       { isStaff: true, regionLabel: regionFieldLabel(BPMC_SITE) },
     );
     const countyRows = rows.filter((r) => r.label === "County");
-    expect(countyRows.map((r) => r.value)).toEqual(["Kent", ""]);
+    expect(countyRows.map((r) => r.value)).toEqual(["Kent"]);
     expect(rows.some((r) => r.label === "State/Territory")).toBe(false);
   });
 

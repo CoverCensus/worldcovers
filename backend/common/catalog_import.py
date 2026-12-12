@@ -261,7 +261,7 @@ def office_candidates(items, edition, actor, publish=False):
                 raise CommandError(f"Expected one Collection Region for Post Office {code}.")
             region = by_code[linked.pop()]
             office_regions[code] = region
-            office_names[region.abbrev, office_key(data["row"]["name"])] += 1
+            office_names[region.pk, office_key(data["row"]["name"])] += 1
     collections = {}
     queue_regions = {r for r in office_regions.values() if r}
     if not publish and None in office_regions.values():
@@ -274,12 +274,14 @@ def office_candidates(items, edition, actor, publish=False):
             raise CommandError(f"The {region.name} Collection is inactive.")
         collections[region.pk] = collection
     offices = defaultdict(list)
-    for region_abbrev in {r.abbrev for r in office_regions.values() if r}:
+    for region in sorted(queue_regions, key=lambda r: r.pk):
         local = PostOffice.objects.filter(
-            post_office_regions__region__in=regions.filter(abbrev=region_abbrev)
+            post_office_regions__region__in=Region.including_counties(
+                Region.objects.filter(pk=region.pk)
+            )
         ).distinct()
         for obj in local:
-            offices[region_abbrev, office_key(obj.name)].append(obj)
+            offices[region.pk, office_key(obj.name)].append(obj)
     return office_regions, collections, offices, office_names
 
 
@@ -369,7 +371,7 @@ def import_catalog(
             row = data["row"]
             if kind == "OFFICE":
                 region = office_regions[code]
-                name_key = (region.abbrev if region else None, office_key(row["name"]))
+                name_key = (region.pk if region else None, office_key(row["name"]))
             old = model.objects.filter(code=code).first()
             if old and fresh:
                 # Adopt a previous direct import only when provenance agrees.

@@ -45,7 +45,7 @@ export function EntryAssociatedThumbnailsCard({
   onMoveBy?: (index: number, offset: -1 | 1) => void;
   onSetDefault?: (index: number) => void;
   onDeleteImage?: (index: number) => void;
-  /** Reassign the image to another subject (issue #48), e.g. cover → marking. */
+  /** Reassign the image to another subject (issue #48), e.g. cover -> marking. */
   onMoveImage?: (index: number) => void;
   moveImageLabel?: string;
   /**
@@ -110,7 +110,7 @@ export function EntryAssociatedThumbnailsCard({
                     className="h-full w-full object-contain bg-muted"
                   />
                 </button>
-                {(canReorder || onDeleteImage || onMoveImage || onRotateImage) && (
+                {(canReorder || onDeleteImage || onMoveImage || onCropImage || onRotateImage || onEditCaption) && (
                   <div className="flex flex-col items-center gap-0.5">
                     {canReorder && onMoveBy && onSetDefault && (
                       <div className="flex items-center justify-center gap-0.5">

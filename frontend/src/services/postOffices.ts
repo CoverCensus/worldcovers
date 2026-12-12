@@ -32,19 +32,6 @@ export interface PostOfficeOption {
   state?: string;
 }
 
-function mapApiResultToOption(item: PostOfficeApiResultItem): PostOfficeOption {
-  return {
-    id: item.post_office_id,
-    referenceCode: item.reference_code,
-    name: item.current_name ?? "",
-    type: item.current_type ?? "",
-    latitude: item.latitude,
-    longitude: item.longitude,
-    town: (item.current_name ?? "").trim() || undefined,
-    state: (item.state_name ?? "").trim() || undefined,
-  };
-}
-
 /** One item from GET /post-offices/town-options/ */
 export interface TownOptionItem {
   town: string;

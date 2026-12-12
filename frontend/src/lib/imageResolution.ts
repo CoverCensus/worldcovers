@@ -150,9 +150,12 @@ export function imageDpiFromBytes(bytes: Uint8Array): ImageDpi | null {
   return null;
 }
 
+const HEADER_SLICE_BYTES = 262144;
+
 export async function measureImageDpi(file: Blob): Promise<ImageDpi | null> {
   try {
-    return imageDpiFromBytes(new Uint8Array(await file.arrayBuffer()));
+    const head = typeof file.slice === "function" ? file.slice(0, HEADER_SLICE_BYTES) : file;
+    return imageDpiFromBytes(new Uint8Array(await head.arrayBuffer()));
   } catch {
     return null;
   }

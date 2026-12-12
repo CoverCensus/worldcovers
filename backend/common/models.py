@@ -1,4 +1,3 @@
-import hashlib
 import uuid
 from datetime import date as date_cls
 from django.db import models
@@ -184,6 +183,8 @@ class Marking(TimestampedModel):
 
     def clean(self):
         super().clean()
+        if self.code is not None and not str(self.code).strip():
+            self.code = None
         if self.is_manuscript:
             if self.lettering_id is not None:
                 raise ValidationError({'lettering': 'Must be null when is_manuscript is true.'})
@@ -196,13 +197,26 @@ class Marking(TimestampedModel):
                 self.is_irreg = False
 
     def save(self, *args, **kwargs):
+        if self.code is not None and not str(self.code).strip():
+            self.code = None
+        update_fields = kwargs.get("update_fields")
+        extra_fields = set()
         if self.is_manuscript:
-            self.lettering = None
-            self.shape = None
-            self.is_irreg = None
+            if self.lettering_id is not None:
+                self.lettering = None
+                extra_fields.add("lettering")
+            if self.shape_id is not None:
+                self.shape = None
+                extra_fields.add("shape")
+            if self.is_irreg is not None:
+                self.is_irreg = None
+                extra_fields.add("is_irreg")
         else:
             if self.is_irreg is None:
                 self.is_irreg = False
+                extra_fields.add("is_irreg")
+        if update_fields is not None and extra_fields:
+            kwargs["update_fields"] = list(dict.fromkeys([*update_fields, *extra_fields]))
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -253,6 +267,16 @@ class Submission(TimestampedModel):
         ordering = ['-created_date']
         permissions = [
             ('review_submission', 'Can review (approve / reject) submissions'),
+        ]
+        indexes = [
+            models.Index(
+                fields=['collection', 'status', 'created_date'],
+                name='submission_col_status_idx',
+            ),
+            models.Index(
+                fields=['contributor', 'status'],
+                name='submission_contrib_status_idx',
+            ),
         ]
 
     def __str__(self):
@@ -484,7 +508,6 @@ class MarkingVersion(models.Model):
         ordering = ["-version_no", "-id"]
         unique_together = [["marking", "version_no"]]
         indexes = [
-            models.Index(fields=["marking", "version_no"]),
             models.Index(fields=["created_at"]),
         ]
 
@@ -522,7 +545,6 @@ class CoverVersion(models.Model):
         ordering = ["-version_no", "-id"]
         unique_together = [["cover", "version_no"]]
         indexes = [
-            models.Index(fields=["cover", "version_no"]),
             models.Index(fields=["created_at"]),
         ]
 
@@ -657,19 +679,6 @@ class Image(TimestampedModel):
             if self.image_view not in self.COVER_VIEW_CHOICES:
                 raise ValidationError({'image_view': f'Must be one of {self.COVER_VIEW_CHOICES} when subject_type=COVER.'})
 
-    def save(self, *args, **kwargs):
-        if not self.file_checksum and hasattr(self, 'file_object'):
-            self.file_checksum = self.generate_checksum(self.file_object)
-        super().save(*args, **kwargs)
-
-    @staticmethod
-    def generate_checksum(file_object):
-        sha256_hash = hashlib.sha256()
-        for byte_block in iter(lambda: file_object.read(4096), b''):
-            sha256_hash.update(byte_block)
-        file_object.seek(0)
-        return sha256_hash.hexdigest()
-
     def __str__(self):
         return f'{self.subject_type} #{self.subject_id} - {self.original_filename}'
 
@@ -690,15 +699,6 @@ class Postcover(TimestampedModel):
     def __str__(self):
         return f'{self.postcover_key} (Owner: {self.owner_user})'
 
-
-    def __str__(self):
-        return f'{self.postcover} - {self.original_filename}'
-
-    def save(self, *args, **kwargs):
-        """Generate file checksum if not provided"""
-        if not self.file_checksum and hasattr(self, 'file_object'):
-            self.file_checksum = Image.generate_checksum(self.file_object)
-        super().save(*args, **kwargs)
 
 class Collection(TimestampedModel):
     """
@@ -906,6 +906,16 @@ class Region(TimestampedModel):
             return by_name
         return matches.order_by("pk").first()
 
+    def clean(self):
+        super().clean()
+        if self.code is not None and not str(self.code).strip():
+            self.code = None
+
+    def save(self, *args, **kwargs):
+        if self.code is not None and not str(self.code).strip():
+            self.code = None
+        super().save(*args, **kwargs)
+
 class PostOffice(TimestampedModel):
     """
     A postal facility identified as a fixed geographic place. Its political
@@ -927,10 +937,23 @@ class PostOffice(TimestampedModel):
         verbose_name = 'Post Office'
         verbose_name_plural = 'Post Offices'
         ordering = ['name']
+        indexes = [
+            models.Index(fields=['name'], name='post_office_name_idx'),
+        ]
 
     def __str__(self):
         r = self.region
         return f'{self.name} ({r})' if r is not None else self.name
+
+    def clean(self):
+        super().clean()
+        if self.code is not None and not str(self.code).strip():
+            self.code = None
+
+    def save(self, *args, **kwargs):
+        if self.code is not None and not str(self.code).strip():
+            self.code = None
+        super().save(*args, **kwargs)
 
     @property
     def region(self):
@@ -1029,8 +1052,8 @@ class PostOfficeRegion(TimestampedModel):
     @classmethod
     def primary_links(cls) -> models.QuerySet:
         """Use the same Region order for single offices and catalog pages."""
-        return cls.objects.exclude(
-            region__region_tier__in=Region.configured_subregion_tiers(),
+        return cls.objects.filter(
+            region__region_tier__in=Region.configured_primary_tiers(),
         ).select_related('region').order_by(
             F('region__defunct_date').desc(nulls_first=True),
             F('region__established_date').desc(nulls_last=True),
@@ -1204,6 +1227,16 @@ class Shape(TimestampedModel):
         verbose_name_plural = 'Shapes'
         ordering = ['name']
 
+    def clean(self):
+        super().clean()
+        if self.code is not None and not str(self.code).strip():
+            self.code = None
+
+    def save(self, *args, **kwargs):
+        if self.code is not None and not str(self.code).strip():
+            self.code = None
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return self.name
 
@@ -1271,7 +1304,14 @@ class Cover(TimestampedModel):
         ordering = ['id']
         base_manager_name = 'all_objects'
 
+    def clean(self):
+        super().clean()
+        if self.code is not None and not str(self.code).strip():
+            self.code = None
+
     def save(self, *args, **kwargs):
+        if self.code is not None and not str(self.code).strip():
+            self.code = None
         super().save(*args, **kwargs)
         if self.code:
             return
@@ -1601,6 +1641,9 @@ class CoverMarking(TimestampedModel):
         verbose_name = 'Cover Marking'
         verbose_name_plural = 'Cover Markings'
         unique_together = [['cover', 'marking']]
+        indexes = [
+            models.Index(fields=['marking', 'review_status'], name='cover_marking_status_idx'),
+        ]
 
     def __str__(self):
         return f'Cover #{self.cover_id} <-> Marking #{self.marking_id}'
@@ -1627,6 +1670,16 @@ class ReferenceWork(TimestampedModel):
         verbose_name = 'Reference Work'
         verbose_name_plural = 'Reference Works'
         ordering = ['title']
+
+    def clean(self):
+        super().clean()
+        if self.code is not None and not str(self.code).strip():
+            self.code = None
+
+    def save(self, *args, **kwargs):
+        if self.code is not None and not str(self.code).strip():
+            self.code = None
+        super().save(*args, **kwargs)
 
     def __str__(self):
         label = self.code or self.title
@@ -1660,6 +1713,9 @@ class Citation(TimestampedModel):
         verbose_name = 'Citation'
         verbose_name_plural = 'Citations'
         ordering = ['reference_work', 'subject_type', 'subject_id']
+        indexes = [
+            models.Index(fields=['subject_type', 'subject_id'], name='citation_subject_idx'),
+        ]
         constraints = [
             models.CheckConstraint(
                 check=Q(subject_type__in=['COVER', 'MARKING']),
@@ -1692,9 +1748,25 @@ class CatalogSourceItem(models.Model):
     applied = models.BooleanField(default=False)
 
     class Meta:
+        indexes = [
+            models.Index(
+                fields=["reference_work", "kind", "applied"],
+                name="catalog_source_lookup_idx",
+            ),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=["reference_work", "kind", "source_key"],
                 name="catalog_source_item_unique",
             )
         ]
+
+
+class CatalogRequestMarking(Marking):
+    """Proxy that scopes the Marking changelist to user-contributed entries
+    awaiting / under editorial review."""
+
+    class Meta:
+        proxy = True
+        verbose_name = 'Catalog request'
+        verbose_name_plural = 'Catalog requests'

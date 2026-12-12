@@ -70,7 +70,8 @@ export function EntryImageGalleryCard({
             {slides.map((img, index) => {
               const src = img.imageUrl || imageNotAvailable;
               const alt = img.originalFilename || `Image ${index + 1}`;
-              const isPlaceholder = !img.imageUrl;
+              const isPlaceholder =
+                images.length === 0 || !img.imageUrl || img.imageUrl === imageNotAvailable;
               const showDefaultAction =
                 canSetDefaultImage === true &&
                 onSetDefaultImage != null &&
@@ -93,7 +94,7 @@ export function EntryImageGalleryCard({
                 <CarouselItem key={index}>
                   <figure>
                     <div className="relative">
-                      {img.imageUrl ? (
+                      {!isPlaceholder && img.imageUrl ? (
                         <a
                           href={img.imageUrl}
                           target="_blank"

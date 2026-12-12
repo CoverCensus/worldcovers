@@ -5,7 +5,8 @@
  * with many Editor assignments. Administrators (superusers) create / update
  * Collections and assign Editors; Editors and Contributors can list/retrieve.
  */
-import apiClient from "@/lib/api";
+import apiClient, { ensureCsrfToken } from "@/lib/api";
+import { fetchAllPages } from "@/lib/apiHelpers";
 
 export interface CollectionRegion {
   id: number;
@@ -40,10 +41,9 @@ export interface CollectionEditor {
 }
 
 export async function listCollections(): Promise<CollectionRecord[]> {
-  const res = await apiClient.get<CollectionListResponse | CollectionRecord[]>("/collections/");
-  const data = res.data;
-  if (Array.isArray(data)) return data;
-  return Array.isArray(data.results) ? data.results : [];
+  return fetchAllPages<CollectionRecord>("/collections/", {
+    label: "Collections API",
+  });
 }
 
 export async function createCollection(payload: {
@@ -52,19 +52,13 @@ export async function createCollection(payload: {
   region_id: number;
   is_active?: boolean;
 }): Promise<CollectionRecord> {
+  await ensureCsrfToken();
   const res = await apiClient.post<CollectionRecord>("/collections/", payload);
   return res.data;
 }
 
-export async function updateCollection(
-  id: number,
-  payload: Partial<{ name: string; description: string; region_id: number; is_active: boolean }>,
-): Promise<CollectionRecord> {
-  const res = await apiClient.patch<CollectionRecord>(`/collections/${id}/`, payload);
-  return res.data;
-}
-
 export async function deleteCollection(id: number): Promise<void> {
+  await ensureCsrfToken();
   await apiClient.delete(`/collections/${id}/`);
 }
 
@@ -74,9 +68,11 @@ export async function listCollectionEditors(id: number): Promise<CollectionEdito
 }
 
 export async function assignEditor(collectionId: number, userId: number): Promise<void> {
+  await ensureCsrfToken();
   await apiClient.post(`/collections/${collectionId}/assign-editor/`, { user_id: userId });
 }
 
 export async function unassignEditor(collectionId: number, userId: number): Promise<void> {
+  await ensureCsrfToken();
   await apiClient.delete(`/collections/${collectionId}/unassign-editor/${userId}/`);
 }

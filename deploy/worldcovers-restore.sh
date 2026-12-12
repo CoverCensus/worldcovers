@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# worldcovers-restore — restore a snapshot taken by worldcovers-backup.
+# worldcovers-restore -- restore a snapshot taken by worldcovers-backup.
 # Installed to /usr/local/sbin/worldcovers-restore by deploy/install-backup.sh.
 #
 #   # rehearsal: load into a scratch DB, touch nothing else
@@ -50,6 +50,8 @@ while (( $# )); do
 done
 
 [[ -n "$SNAPSHOT" ]] || { usage; die "--snapshot is required"; }
+[[ "$SNAPSHOT" =~ ^[A-Za-z0-9._-]+$ && "$SNAPSHOT" != "." && "$SNAPSHOT" != ".." ]] \
+  || die "invalid snapshot name: $SNAPSHOT"
 [[ -n "$INTO" ]] || { usage; die "--into is required"; }
 [[ "$INTO" =~ ^[A-Za-z0-9_]+$ ]] || die "invalid database name: $INTO"
 
@@ -77,6 +79,8 @@ log "[1/6] verifying snapshot integrity"
   || die "SHA256SUMS mismatch -- this snapshot is damaged, do not restore it"
 
 DUMP_REL="$(json_get file)"
+[[ -n "$DUMP_REL" && "$DUMP_REL" =~ ^[A-Za-z0-9._/-]+$ && "$DUMP_REL" != /* && "/$DUMP_REL/" != */../* ]] \
+  || die "unsafe dump path in MANIFEST.json: $DUMP_REL"
 DUMP="$SNAP_DIR/$DUMP_REL"
 [[ -f "$DUMP" ]] || die "dump missing from snapshot: $DUMP_REL"
 
@@ -133,17 +137,14 @@ if (( IS_LIVE )); then
     die "could not stop $SERVICE (the NOPASSWD grant in /etc/sudoers.d/wocod-deploy is missing?).
   Refusing to restore under a running app: it would write to a half-restored database."
   fi
-  trap 'if (( STOPPED )); then log "restarting $SERVICE after failure"; sudo -n /bin/systemctl start "$SERVICE" || true; fi' EXIT
+  trap 'if (( STOPPED )); then log "ERROR: live restore failed; leaving $SERVICE STOPPED to protect against a partial database. Inspect and start $SERVICE manually once fixed."; fi' EXIT
 else
   log "[3/6] rehearsal into '$INTO' -- leaving $SERVICE running"
 fi
 
 # --- 4. load --------------------------------------------------------------
 log "[4/6] loading into $INTO"
-"${MYSQL[@]}" -e "CREATE DATABASE IF NOT EXISTS \`$INTO\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-if (( IS_LIVE )); then
-  "${MYSQL[@]}" -e "DROP DATABASE \`$INTO\`; CREATE DATABASE \`$INTO\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-fi
+"${MYSQL[@]}" -e "DROP DATABASE IF EXISTS \`$INTO\`; CREATE DATABASE \`$INTO\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
 zstdcat "$DUMP" | "${MYSQL[@]}" "$INTO"
 
 # --- 5. assert ------------------------------------------------------------
@@ -153,10 +154,18 @@ zstdcat "$DUMP" | "${MYSQL[@]}" "$INTO"
 # off-by-a-few. Structure must match exactly; counts are evidence for a human.
 log "[5/6] asserting against manifest"
 python3 - "$SNAP_DIR/MANIFEST.json" "$INTO" "$MYSQL_CNF" <<'PY'
-import json, subprocess, sys
+import json, re, subprocess, sys
 manifest, dbname, cnf = sys.argv[1], sys.argv[2], sys.argv[3]
-m = json.load(open(manifest))
+if not re.fullmatch(r"[A-Za-z0-9_]+", dbname):
+    print(f"  FAIL: invalid database name: {dbname!r}")
+    sys.exit(1)
+with open(manifest, encoding="utf-8") as fh:
+    m = json.load(fh)
 expected = m["db"]["row_counts"]
+for t in expected:
+    if not isinstance(t, str) or not re.fullmatch(r"[A-Za-z0-9_]+", t):
+        print(f"  FAIL: unsafe table name in manifest: {t!r}")
+        sys.exit(1)
 
 def q(sql):
     out = subprocess.run(["mysql", f"--defaults-file={cnf}", "--protocol=socket",

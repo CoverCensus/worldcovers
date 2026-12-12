@@ -1,7 +1,7 @@
 /**
  * Letterings (v2 Lettering entity): GET /letterings/.
  */
-import apiClient from "@/lib/api";
+import { fetchAllPages } from "@/lib/apiHelpers";
 
 /** One item from GET /letterings/ */
 export interface LetteringApiResultItem {
@@ -46,20 +46,8 @@ function mapApiResultToOption(item: LetteringApiResultItem): LetteringOption {
  * Fetches letterings from GET /letterings/.
  */
 export async function getLetterings(): Promise<LetteringOption[]> {
-  const allResults: LetteringOption[] = [];
-  let nextUrl: string | null = "/letterings/";
-  let safetyCounter = 0;
-
-  while (nextUrl && safetyCounter < 50) {
-    const res = await apiClient.get<LetteringApiResponse>(nextUrl);
-    const data = res.data;
-    if (!Array.isArray(data.results)) {
-      throw new Error("Letterings API: invalid response (missing results array)");
-    }
-    allResults.push(...data.results.map(mapApiResultToOption));
-    nextUrl = typeof data.next === "string" && data.next.trim() !== "" ? data.next : null;
-    safetyCounter += 1;
-  }
-
-  return allResults.filter((x) => x.id > 0 && x.name.trim() !== "");
+  const rows = await fetchAllPages<LetteringApiResultItem>("/letterings/", {
+    label: "Letterings API",
+  });
+  return rows.map(mapApiResultToOption).filter((x) => x.id > 0 && x.name.trim() !== "");
 }

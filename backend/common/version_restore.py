@@ -248,7 +248,7 @@ def _marking_scalars(marking: Marking, snapshot: dict[str, Any]) -> dict[str, An
         "shape_id": snapshot.get("shape_id"),
         "lettering_id": snapshot.get("lettering_id"),
         "color_id": snapshot.get("color_id"),
-        "is_manuscript": bool(snapshot.get("is_manuscript")),
+        "is_manuscript": bool(_keep_if_missing(snapshot, "is_manuscript", marking.is_manuscript)),
         "impression": snapshot.get("impression"),
         "is_irreg": snapshot.get("is_irreg"),
         "width": snapshot.get("width"),
@@ -298,10 +298,11 @@ def _cover_scalars(cover: Cover, snapshot: dict[str, Any]) -> dict[str, Any]:
         "code": _keep_if_missing(snapshot, "code", cover.code),
         "type": snapshot.get("type"),
         "color_id": snapshot.get("color_id"),
-        "has_adhesive": bool(snapshot.get("has_adhesive")),
+        "has_adhesive": bool(_keep_if_missing(snapshot, "has_adhesive", cover.has_adhesive)),
         "height": snapshot.get("height"),
         "width": snapshot.get("width"),
         "is_institutional": snapshot.get("is_institutional"),
+        "description": _keep_if_missing(snapshot, "description", cover.description),
     }
 
 
@@ -323,6 +324,7 @@ def _cover_field_rows(cover: Cover, scalars: dict[str, Any]) -> list[FieldRow]:
         _row("height", "Height (mm)", cover.height, scalars["height"], _decimal_text, compare=_decimal),
         _row("width", "Width (mm)", cover.width, scalars["width"], _decimal_text, compare=_decimal),
         _row("is_institutional", "Institutional", cover.is_institutional, scalars["is_institutional"], _bool_text),
+        _row("description", "Description", cover.description, scalars["description"], _text),
     ]
 
 
@@ -378,6 +380,9 @@ def _plan_images(subject_type: str, subject_id: int, snapshot: dict[str, Any], l
                 )
             )
             continue
+        default_view = "FULL" if subject_type == Image.SUBJECT_MARKING else "FRONT"
+        if not updates["image_view"]:
+            updates["image_view"] = default_view
         plan.add.append(
             {
                 "subject_type": subject_type,
@@ -607,7 +612,8 @@ def plan_cover_restore(cover: Cover, snapshot: Any) -> RestorePlan:
         "cover_markings": _plan_cover_markings(cover, snapshot, limitations),
         "valuations": _plan_valuations(cover, snapshot, limitations),
     }
-    limitations.append(LIMIT_COVER_DESCRIPTION)
+    if "description" not in snapshot:
+        limitations.append(LIMIT_COVER_DESCRIPTION)
     return RestorePlan("cover", cover, scalars, fields, relations, _unique(limitations))
 
 

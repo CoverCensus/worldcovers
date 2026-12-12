@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { ColorOption } from '@/lib/api';
 import { getColors } from '@/services/colors';
 import { getShapes } from '@/services/shapes';
@@ -24,11 +24,6 @@ interface UseFilterOptionsReturn {
   error: string | null;
   refetch: () => Promise<void>;
 }
-
-// function mapToColorOption(name: string): ColorOption {
-//   const value = name.toLowerCase().trim();
-//   return { value: value || name, label: name };
-// }
 
 interface UseFilterOptionsOptions {
   /** When true, only states assigned to the user (Dashboard). When false, all states (Search). */
@@ -59,8 +54,10 @@ export const useFilterOptions = (options?: UseFilterOptionsOptions): UseFilterOp
   const shapeValues = options?.shapeValues ?? "id";
   const brand = resolveSiteBrand(useSiteInfo());
   const primaryTiersKey = brand.primaryRegionTiers.join(",");
+  const seqRef = useRef(0);
 
   const fetchOptions = useCallback(async () => {
+    const seq = ++seqRef.current;
     setIsLoading(true);
     setError(null);
     try {
@@ -70,6 +67,7 @@ export const useFilterOptions = (options?: UseFilterOptionsOptions): UseFilterOp
         getShapes(),
         getRegions(assignedStatesOnly, primaryTiers),
       ]);
+      if (seq !== seqRef.current) return;
       setColorOptions(colors.map((c) => ({ value: c.name, label: c.name })));
       setShapeOptions(shapes.map((s) => ({
         value: shapeValues === "name" ? s.name : String(s.id),
@@ -77,6 +75,7 @@ export const useFilterOptions = (options?: UseFilterOptionsOptions): UseFilterOp
       })));
       setStateOptions(states);
     } catch (err) {
+      if (seq !== seqRef.current) return;
       const errorMessage = err instanceof Error ? err.message : 'Failed to fetch filter options';
       setError(errorMessage);
       console.error('Error fetching filter options:', errorMessage);
@@ -84,12 +83,17 @@ export const useFilterOptions = (options?: UseFilterOptionsOptions): UseFilterOp
       setShapeOptions([]);
       setStateOptions([]);
     } finally {
-      setIsLoading(false);
+      if (seq === seqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [assignedStatesOnly, shapeValues, primaryTiersKey]);
 
   useEffect(() => {
     fetchOptions();
+    return () => {
+      seqRef.current += 1;
+    };
   }, [fetchOptions]);
 
   return {

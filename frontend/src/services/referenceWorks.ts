@@ -3,6 +3,7 @@
  * signed-in user; POST and PATCH for Editors and Administrators (S19).
  */
 import apiClient, { ensureCsrfToken } from "@/lib/api";
+import { fetchAllPages } from "@/lib/apiHelpers";
 
 /** User object in createdBy/modifiedBy */
 export interface ReferenceWorkUser {
@@ -131,18 +132,10 @@ export function formatReferenceWorkLabel(
  * Fetches reference works from GET /reference-works/.
  */
 export async function getReferenceWorks(): Promise<ReferenceWorkRecord[]> {
-  const works: ReferenceWorkRecord[] = [];
-  let next: string | null = "/reference-works/";
-  while (next) {
-    const res = await apiClient.get<ReferenceWorkApiResponse>(next);
-    const data = res.data;
-    if (!Array.isArray(data.results)) {
-      throw new Error("Reference works API: invalid response (missing results array)");
-    }
-    works.push(...data.results.map(mapApiResultToRecord));
-    next = data.next;
-  }
-  return works;
+  const rows = await fetchAllPages<ReferenceWorkApiResultItem>("/reference-works/", {
+    label: "Reference works API",
+  });
+  return rows.map(mapApiResultToRecord);
 }
 
 /**

@@ -357,7 +357,7 @@ class DateSeenPermissionTests(TestCase):
         """
         self.client.force_authenticate(self.editor)
         with mock.patch(
-            "common.api.v2.views.create_marking_version",
+            "common.api.v2.views.covers.create_marking_version",
             side_effect=IntegrityError("Duplicate entry for key 'marking_id'"),
         ):
             with self.assertRaises(IntegrityError):

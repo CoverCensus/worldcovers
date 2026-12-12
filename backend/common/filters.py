@@ -8,6 +8,7 @@ from django.conf import settings
 import django_filters
 from django.db.models import Q
 from rest_framework import filters
+from rest_framework.exceptions import ValidationError as DRFValidationError
 
 from .models import Citation, Submission, CoverMarking, Marking, MarkingType, Region, Shape
 
@@ -311,6 +312,8 @@ class MarkingListFilter(django_filters.FilterSet):
         if value is None:
             return queryset
         year = int(value)
+        if not (1 <= year <= 9999):
+            raise DRFValidationError({name: "Year must be between 1 and 9999."})
         return queryset.filter(earliest_seen__gte=date(year, 1, 1))
 
     @staticmethod
@@ -318,6 +321,8 @@ class MarkingListFilter(django_filters.FilterSet):
         if value is None:
             return queryset
         year = int(value)
+        if not (1 <= year <= 9999):
+            raise DRFValidationError({name: "Year must be between 1 and 9999."})
         return queryset.filter(latest_seen__lte=date(year, 12, 31))
 
     @staticmethod
@@ -410,44 +415,6 @@ class MarkingListFilter(django_filters.FilterSet):
             reference_work__code__iexact=code,
         ).values_list("subject_id", flat=True)
         return queryset.filter(pk__in=cited_marking_ids)
-
-
-class MarkingFilter(django_filters.FilterSet):
-    """Advanced filters for Marking objects."""
-
-    q = django_filters.CharFilter(method="filter_q", label="Search (code, catalog/inscription text)")
-    type = django_filters.ChoiceFilter(field_name='type', choices=MarkingType.choices, label='Marking type')
-    state = django_filters.CharFilter(method="filter_by_state", label="Region (name or abbreviation)")
-    color = django_filters.CharFilter(field_name="color__name", lookup_expr="iexact", label="Color")
-    has_images = django_filters.BooleanFilter(method="filter_has_images", label="Has Images")
-
-    class Meta:
-        model = Marking
-        fields = ["type", "is_manuscript", "shape", "lettering", "color", "date_fmt"]
-
-    def filter_q(self, queryset, name, value):
-        if not value:
-            return queryset
-        return queryset.filter(
-            Q(code__icontains=value)
-            | Q(catalog_txt__icontains=value)
-            | Q(inscription_txt__icontains=value)
-            | Q(desc__icontains=value)
-        )
-
-    def filter_by_state(self, queryset, name, value):
-        return filter_markings_by_state_term(queryset, value)
-
-    def filter_has_images(self, queryset, name, value):
-        if value is None:
-            return queryset
-        from .models import Image
-        marking_ids_with_images = Image.objects.filter(
-            subject_type=Image.SUBJECT_MARKING,
-        ).values_list('subject_id', flat=True)
-        if value:
-            return queryset.filter(pk__in=marking_ids_with_images)
-        return queryset.exclude(pk__in=marking_ids_with_images)
 
 
 class CoverMarkingFilter(django_filters.FilterSet):
@@ -554,8 +521,8 @@ class SubmissionListFilter(django_filters.FilterSet):
             | Q(contributor__username__icontains=text)
         )
         # An all-digit query is also an entry number. Bounded so a 40-digit
-        # string cannot reach the INT column comparison and raise.
-        if text.isdigit() and len(text) <= 9:
+        # string or Unicode numeral cannot reach the INT column comparison and raise.
+        if text.isascii() and text.isdigit() and len(text) <= 9:
             predicate |= Q(pk=int(text))
         return queryset.filter(predicate)
 
@@ -609,7 +576,7 @@ class SubmissionListFilter(django_filters.FilterSet):
         text = str(value or "").strip()
         if not text:
             return queryset
-        if text.isdigit():
+        if text.isascii() and text.isdigit() and len(text) <= 9:
             text = Shape.objects.filter(pk=int(text)).values_list(
                 "name", flat=True,
             ).first() or text

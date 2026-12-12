@@ -79,7 +79,11 @@ def _get_user_assigned_collections(user):
 
 def _support_email():
     """Address to send a blocked user to. LOGIN_REQUEST_ADMIN_EMAIL is optional."""
-    return getattr(settings, "LOGIN_REQUEST_ADMIN_EMAIL", "") or "info@worldcovers.org"
+    configured = getattr(settings, "LOGIN_REQUEST_ADMIN_EMAIL", "")
+    if configured:
+        return configured
+    site_cfg = getattr(settings, "WOCO_SITE_CONFIG", None)
+    return getattr(site_cfg, "contact_email", "") or "info@worldcovers.org"
 
 
 _resolve_login_identifier = resolve_login_identifier
@@ -270,10 +274,14 @@ class LogoutView(APIView):
                     fields={
                         "id": serializers.IntegerField(),
                         "username": serializers.CharField(),
-                        "email": serializers.EmailField(),
-                        "first_name": serializers.CharField(allow_blank=True),
-                        "last_name": serializers.CharField(allow_blank=True),
+                        "email": serializers.EmailField(allow_blank=True),
+                        "is_staff": serializers.BooleanField(),
+                        "is_superuser": serializers.BooleanField(),
                         "role": serializers.CharField(),
+                        "assigned_collections": serializers.ListField(
+                            child=serializers.DictField(),
+                            required=False,
+                        ),
                     },
                 ),
             },
@@ -425,8 +433,8 @@ class ForgotPasswordApiView(APIView):
             user = User.objects.get(email__iexact=email)
         except User.DoesNotExist:
             return Response(
-                {"detail": "No account found for that email address."},
-                status=status.HTTP_400_BAD_REQUEST,
+                {"detail": "If an account exists for that email, a reset link has been sent."},
+                status=status.HTTP_200_OK,
             )
 
         except User.MultipleObjectsReturned:

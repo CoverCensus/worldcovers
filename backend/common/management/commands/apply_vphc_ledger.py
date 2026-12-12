@@ -48,6 +48,7 @@ from django.db import transaction
 
 from common.audit import log_marking_removed
 from common.images import read_image_metadata_from_path
+from common.matching import town_match_key
 from common.models import (
     Citation,
     Collection,
@@ -184,8 +185,8 @@ class Command(BaseCommand):
                 "Postal History Catalog must be seeded before its markings can "
                 "cite it")
 
-        ledger = [json.loads(line) for line in
-                  open(os.path.join(vphc, opts["ledger"]), encoding="utf-8")]
+        with open(os.path.join(vphc, opts["ledger"]), encoding="utf-8") as fh:
+            ledger = [json.loads(line) for line in fh]
         crosswalk = read_csv(os.path.join(vphc, opts["crosswalk"]))
         self.media_src = os.path.join(vphc, "extract", "media")
 
@@ -375,7 +376,7 @@ class Command(BaseCommand):
         # ways: on 58 of 58 the live colour equalled `match_color`, and on 58 of
         # 58 the payload colour equalled `sheet_colors[0]`. Issue #117.
         #
-        # ⚠ The old comment here recorded "3 of the 310 edits changed, one of
+        # WARNING: The old comment here recorded "3 of the 310 edits changed, one of
         # them RED -> BLACK." That was the delta between two *candidate
         # implementations* (`colours[0]` vs `recognised[0]`), never a claim that
         # only 3 differed from the live marking -- but it was read as
@@ -517,7 +518,8 @@ class Command(BaseCommand):
                 payload["width_mm"] = str(marking.width)
             if "height_mm" not in payload and marking.height is not None:
                 payload["height_mm"] = str(marking.height)
-            payload["is_irreg"] = bool(marking.is_irreg)
+            if not is_manuscript:
+                payload["is_irreg"] = bool(marking.is_irreg)
             # Citations are the one field where silence is not an option: the
             # payload has to name VPHC1 to add it, and naming any id states the
             # complete desired set. So the marking's existing bibliography --
@@ -532,13 +534,20 @@ class Command(BaseCommand):
                 if rid != self.reference.pk
             ]
 
-        status = (Submission.STATUS_APPROVED
-                  if line.get("why_unmatched") in self.auto
-                  else Submission.STATUS_PENDING)
-        Submission.objects.create(
+        auto_approve = line.get("why_unmatched") in self.auto
+        sub = Submission.objects.create(
             contributor=actor, collection=self.collections[state],
-            submitted_data=payload, status=status,
+            submitted_data=payload, status=Submission.STATUS_PENDING,
             created_by=actor, modified_by=actor)
+        if auto_approve:
+            from common.api.v2.views import _approve_submission
+
+            _approve_submission(
+                sub,
+                actor=actor,
+                review_notes="Auto-approved VPHC ingest.",
+            )
+            totals["submissions auto-approved"] += 1
         totals[f"submissions created ({'edit' if edit_code else 'new'})"] += 1
         if flags:
             totals["submissions carrying a flag"] += 1
@@ -561,7 +570,7 @@ class Command(BaseCommand):
                     region__region_tier="STATE",
                     region__abbrev__in=list(self.collections)).select_related(
                         "post_office", "region"):
-                key = re.sub(r"[^A-Z0-9]", "", por.post_office.name.upper())
+                key = town_match_key(por.post_office.name)
                 self._town_states.setdefault(key, por.region.abbrev.upper())
         state = self._town_states.get(town_key)
         return state if state in self.collections else None
@@ -594,7 +603,7 @@ class Command(BaseCommand):
             parts.append(row["catalog_marker"])
         if "type_defaulted" in flags:
             parts.append(f"[VPHC: device code {row['sheet_type'] or 'unknown'!r} "
-                         f"not recognised — type defaulted to {DEFAULT_TYPE}, "
+                         f"not recognised -- type defaulted to {DEFAULT_TYPE}, "
                          f"please correct]")
         return " ".join(parts)
 
@@ -657,7 +666,7 @@ class Command(BaseCommand):
             if MarkingRecycleBin.objects.filter(marking=marking).exists():
                 totals["archives skipped (already archived)"] += 1
                 continue
-            reason = (f"Duplicate of {line['after'].get('duplicate_of')} — "
+            reason = (f"Duplicate of {line['after'].get('duplicate_of')} -- "
                       f"{line['after'].get('reason')}")
             log_marking_removed(marking, actor, reason)
             MarkingRecycleBin.objects.create(

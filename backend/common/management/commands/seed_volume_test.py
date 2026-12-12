@@ -91,13 +91,13 @@ class Command(BaseCommand):
         ds_map = defaultdict(list)
         for row in DateSeen.objects.filter(
             subject_type="MARKING", subject_id__in=base_ids
-        ).values("subject_id", "date", "granularity"):
+        ).values("subject_id", "date", "granularity", "date_year", "date_month", "date_day"):
             ds_map[row["subject_id"]].append(row)
 
         cit_map = defaultdict(list)
         for row in Citation.objects.filter(
             subject_type="MARKING", subject_id__in=base_ids
-        ).values("subject_id", "reference_work_id", "citation_detail"):
+        ).values("subject_id", "reference_work_id", "catalog_number", "citation_detail"):
             cit_map[row["subject_id"]].append(row)
 
         base_pos = list(PostOffice.objects.order_by("id").values("id", "name"))
@@ -150,14 +150,23 @@ class Command(BaseCommand):
                     ds_objs, cit_objs = [], []
                     for m, new_id in zip(chunk, new_ids):
                         for d in ds_map.get(m["id"], ()):
-                            ds_objs.append(DateSeen(
-                                subject_type="MARKING", subject_id=new_id,
-                                date=d["date"], granularity=d["granularity"], **audit,
-                            ))
+                            ds = DateSeen(
+                                subject_type="MARKING",
+                                subject_id=new_id,
+                                date=d["date"],
+                                granularity=d["granularity"],
+                                date_year=d["date_year"],
+                                date_month=d["date_month"],
+                                date_day=d["date_day"],
+                                **audit,
+                            )
+                            ds.normalize_date_parts()
+                            ds_objs.append(ds)
                         for c in cit_map.get(m["id"], ()):
                             cit_objs.append(Citation(
                                 subject_type="MARKING", subject_id=new_id,
                                 reference_work_id=c["reference_work_id"],
+                                catalog_number=c["catalog_number"],
                                 citation_detail=c["citation_detail"], **audit,
                             ))
                     DateSeen.objects.bulk_create(ds_objs, batch_size=batch)
@@ -235,15 +244,20 @@ class Command(BaseCommand):
                      for c, m in zip(cover_ids, chunk)],
                     batch_size=batch,
                 )
-                DateSeen.objects.bulk_create(
-                    [
-                        DateSeen(subject_type="COVER", subject_id=c,
-                                 date=date_by_marking[m], granularity="DAY", **audit)
-                        for c, m in zip(cover_ids, chunk)
-                        if m in date_by_marking
-                    ],
-                    batch_size=batch,
-                )
+                cover_ds = []
+                for c, m in zip(cover_ids, chunk):
+                    if m not in date_by_marking:
+                        continue
+                    ds = DateSeen(
+                        subject_type="COVER",
+                        subject_id=c,
+                        date=date_by_marking[m],
+                        granularity="DAY",
+                        **audit,
+                    )
+                    ds.normalize_date_parts()
+                    cover_ds.append(ds)
+                DateSeen.objects.bulk_create(cover_ds, batch_size=batch)
         self.stdout.write(f"Covers: synthesized {len(marking_ids)} (target {want}).")
 
     @staticmethod

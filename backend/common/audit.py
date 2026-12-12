@@ -192,14 +192,18 @@ def log_submission_transaction(
 
 
 def create_marking_version(marking: Marking, transaction: SubmissionTransaction | None, actor=None) -> MarkingVersion:
-    latest = MarkingVersion.objects.filter(marking=marking).aggregate(max_no=Max("version_no"))["max_no"] or 0
-    return MarkingVersion.objects.create(
-        marking=marking,
-        version_no=latest + 1,
-        snapshot=build_marking_snapshot(marking),
-        transaction=transaction,
-        created_by=actor if getattr(actor, "is_authenticated", False) else None,
-    )
+    from django.db import transaction as db_transaction
+
+    with db_transaction.atomic():
+        Marking.all_objects.select_for_update().filter(pk=marking.pk).exists()
+        latest = MarkingVersion.objects.filter(marking=marking).aggregate(max_no=Max("version_no"))["max_no"] or 0
+        return MarkingVersion.objects.create(
+            marking=marking,
+            version_no=latest + 1,
+            snapshot=build_marking_snapshot(marking),
+            transaction=transaction,
+            created_by=actor if getattr(actor, "is_authenticated", False) else None,
+        )
 
 
 def log_marking_removed(marking: Marking, removed_by, reason: str = "") -> SubmissionTransaction:
@@ -301,6 +305,7 @@ def build_cover_snapshot(cover: Cover | None) -> dict[str, Any]:
             "height": cover.height,
             "width": cover.width,
             "is_institutional": cover.is_institutional,
+            "description": cover.description,
             "images": list(images),
             "dates_seen": list(dates_seen),
             "citations": list(citations),
@@ -312,14 +317,18 @@ def build_cover_snapshot(cover: Cover | None) -> dict[str, Any]:
 
 
 def create_cover_version(cover: Cover, transaction: SubmissionTransaction | None, actor=None) -> CoverVersion:
-    latest = CoverVersion.objects.filter(cover=cover).aggregate(max_no=Max("version_no"))["max_no"] or 0
-    return CoverVersion.objects.create(
-        cover=cover,
-        version_no=latest + 1,
-        snapshot=build_cover_snapshot(cover),
-        transaction=transaction,
-        created_by=actor if getattr(actor, "is_authenticated", False) else None,
-    )
+    from django.db import transaction as db_transaction
+
+    with db_transaction.atomic():
+        Cover.all_objects.select_for_update().filter(pk=cover.pk).exists()
+        latest = CoverVersion.objects.filter(cover=cover).aggregate(max_no=Max("version_no"))["max_no"] or 0
+        return CoverVersion.objects.create(
+            cover=cover,
+            version_no=latest + 1,
+            snapshot=build_cover_snapshot(cover),
+            transaction=transaction,
+            created_by=actor if getattr(actor, "is_authenticated", False) else None,
+        )
 
 
 def log_cover_removed(cover: Cover, removed_by, reason: str = "") -> SubmissionTransaction:
@@ -357,15 +366,3 @@ def log_cover_restored(cover: Cover, restored_by) -> SubmissionTransaction:
         extra_payload={"restored_cover_id": cover.pk},
     )
 
-
-def restore_cover_from_snapshot(cover: Cover, snapshot: dict[str, Any], actor) -> Cover:
-    """
-    Restore a Cover to a version snapshot: scalar fields, citations, images
-    (rows whose file is still in storage), dates seen, marking links and the
-    valuation are reconciled to the snapshot by common.version_restore.
-    Mirrors restore_marking_from_snapshot; the caller owns the transaction.
-    """
-    if not isinstance(snapshot, dict):
-        return cover
-    apply_restore_plan(plan_cover_restore(cover, snapshot), actor)
-    return cover

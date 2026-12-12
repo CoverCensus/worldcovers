@@ -104,6 +104,9 @@ def collect_scope(marking_ids, cover_ids) -> list[ScopeEntry]:
         ("common.submissiontransaction", RELINKED,
          catalog.SubmissionTransaction.objects.filter(
              links | Q(submission__marking_id__in=marking_ids))),
+        ("common.catalogsourceitem", RELINKED,
+         catalog.CatalogSourceItem.objects.filter(
+             links | Q(submission__marking_id__in=marking_ids))),
         ("common.image", RELINKED,
          catalog.Image.objects.filter(cropped_from__in=images).exclude(pk__in=images)),
     ]
@@ -340,17 +343,21 @@ def verify_bundle(path: Path, scope: list[ScopeEntry]) -> dict[str, Any]:
     covered = set(files) | set(manifest.get("missing_files", [])) | set(manifest.get("invalid_files", []))
     if covered != names:
         raise CommandError("Archive media manifest does not cover the deleted Image rows.")
-    recorded = dict(
-        deleted_images(scope).exclude(file_checksum="")
+    recorded_by_name: dict[str, set[str]] = {}
+    for name, checksum in (
+        deleted_images(scope)
+        .exclude(file_checksum="")
         .values_list("storage_filename", "file_checksum")
-    )
+    ):
+        recorded_by_name.setdefault(name, set()).add(checksum)
     for name, info in files.items():
         file = safe_path(path / "media", name)
         if (not isinstance(info, dict) or not file.is_file()
                 or file.stat().st_size != info.get("size")
                 or _sha256(file) != info.get("sha256")):
             raise CommandError(f"Missing or damaged archive media: {ascii(name)}")
-        if recorded.get(name, info["sha256"]) != info["sha256"]:
+        recorded_checksums = recorded_by_name.get(name, set())
+        if any(checksum != info["sha256"] for checksum in recorded_checksums):
             raise CommandError(
                 f"Archived file differs from its Image checksum: {ascii(name)}. "
                 "Run verify_media_integrity --check-checksums and repair the row first."

@@ -3,6 +3,7 @@
 ## MPC: 2025/11/15
 ###################################################################################################
 import json
+import os
 from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
@@ -13,13 +14,7 @@ from common.auth_resources import (
     AUTH_BACKUP_SCHEMA,
     auth_dataset_specs,
 )
-
-
-def _dataset_payload(dataset):
-    return {
-        "headers": list(dataset.headers or []),
-        "rows": [dict(row) for row in dataset.dict],
-    }
+from common.dataset_io import dataset_payload as _dataset_payload
 
 
 class Command(BaseCommand):
@@ -85,6 +80,7 @@ class Command(BaseCommand):
             + "\n",
             encoding="utf-8",
         )
+        os.chmod(path, 0o600)
         self.stdout.write(self.style.SUCCESS(f"Exported auth backup to {path}"))
 
     def _write_csv_bundle(self, path):
@@ -92,6 +88,7 @@ class Command(BaseCommand):
             raise CommandError(f"CSV output path exists and is not a directory: {path}")
 
         path.mkdir(parents=True, exist_ok=True)
+        os.chmod(path, 0o700)
         datasets = self._export_datasets()
         for spec in auth_dataset_specs():
             file_path = path / spec.filename
@@ -99,6 +96,7 @@ class Command(BaseCommand):
                 datasets[spec.name].export("csv"),
                 encoding="utf-8",
             )
+            os.chmod(file_path, 0o600)
             self.stdout.write(
                 self.style.SUCCESS(
                     f"Exported {spec.label} to {file_path}"

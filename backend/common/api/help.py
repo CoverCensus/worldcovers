@@ -51,7 +51,7 @@ class HelpDocsView(APIView):
             return Response({"results": items})
 
         for md_file in sorted(
-            docs_dir.rglob("*.md"),
+            docs_dir.glob("*.md"),
             key=lambda p: str(p.relative_to(docs_dir)).lower(),
         ):
             slug = slugify(md_file.stem) or md_file.stem.lower()

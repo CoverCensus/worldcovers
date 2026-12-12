@@ -2,8 +2,58 @@ import { useEffect, useMemo, useState } from "react";
 import { marked } from "marked";
 import { Search } from "lucide-react";
 import { useNavigate, useParams } from "react-router-dom";
+import apiClient from "@/lib/api";
 import { Navigation } from "@/components/Navigation";
 import { Footer } from "@/components/Footer";
+
+const FORBIDDEN_HTML_TAGS = new Set([
+  "script",
+  "style",
+  "iframe",
+  "object",
+  "embed",
+  "form",
+  "input",
+  "button",
+  "textarea",
+  "select",
+  "meta",
+  "link",
+  "base",
+]);
+
+function isSafeHelpHref(raw: string): boolean {
+  const value = raw.trim();
+  if (!value) return false;
+  if (value.startsWith("#") || value.startsWith("/")) return true;
+  return /^(https?:|mailto:)/i.test(value);
+}
+
+function sanitizeHelpHtml(rawHtml: string): string {
+  if (typeof DOMParser === "undefined") {
+    return rawHtml.replace(/<script[\s\S]*?<\/script>/gi, "");
+  }
+  const doc = new DOMParser().parseFromString(rawHtml, "text/html");
+  for (const el of Array.from(doc.body.querySelectorAll("*"))) {
+    if (FORBIDDEN_HTML_TAGS.has(el.tagName.toLowerCase())) {
+      el.remove();
+      continue;
+    }
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.toLowerCase();
+      if (name.startsWith("on") || name === "srcdoc") {
+        el.removeAttribute(attr.name);
+        continue;
+      }
+      if (name === "href" || name === "src") {
+        if (!isSafeHelpHref(attr.value)) {
+          el.removeAttribute(attr.name);
+        }
+      }
+    }
+  }
+  return doc.body.innerHTML;
+}
 
 type HelpDoc = {
   slug: string;
@@ -58,14 +108,12 @@ const Help = ({ singleDocSlug }: { singleDocSlug?: string }) => {
   const [query, setQuery] = useState("");
 
   useEffect(() => {
+    let cancelled = false;
     const fetchDocs = async () => {
       try {
-        const response = await fetch("/api/v2/help-docs/");
-        if (!response.ok) {
-          throw new Error(`Failed to load help docs (${response.status})`);
-        }
-        const data = (await response.json()) as { results?: unknown[] } | unknown[];
-        const rawItems = Array.isArray(data) ? data : data.results || [];
+        const res = await apiClient.get<{ results?: unknown[] } | unknown[]>("/help-docs/");
+        const data = res.data;
+        const rawItems = Array.isArray(data) ? data : data?.results || [];
         const items: HelpDoc[] = rawItems
           .map((raw) => {
             if (!raw || typeof raw !== "object") return null;
@@ -78,15 +126,18 @@ const Help = ({ singleDocSlug }: { singleDocSlug?: string }) => {
             return { slug, title, sourceFile, markdown };
           })
           .filter(Boolean) as HelpDoc[];
-        setDocs(items);
+        if (!cancelled) setDocs(items);
       } catch {
-        setDocs([]);
+        if (!cancelled) setDocs([]);
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     };
 
     void fetchDocs();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const renderedDocs = useMemo(
@@ -94,7 +145,7 @@ const Help = ({ singleDocSlug }: { singleDocSlug?: string }) => {
       docs.map((doc) => ({
         ...doc,
         category: getDocCategory(doc),
-        html: marked.parse(doc.markdown) as string,
+        html: sanitizeHelpHtml(marked.parse(doc.markdown) as string),
       })),
     [docs],
   );

@@ -18,7 +18,6 @@ import uuid
 
 from django.contrib.auth import get_user_model
 from django.db.models import CharField as DjangoCharField, TextField as DjangoTextField
-from django.utils import timezone
 
 from import_export import resources, fields
 from import_export.widgets import (
@@ -29,16 +28,20 @@ from import_export.widgets import (
 
 from common.admin import IsoDateTimeWidget, NullableCharWidget
 from common.auth_resources import (
-    AuthDatasetSpec,
     ExportOnlyIdMixin,
     TimestampedRestoreMixin,
     _fallback_audit_user,
+)
+from common.submission_payload import (
+    is_cover_payload as _is_cover_submission_payload,
+    parse_positive_int as _parse_positive_int,
 )
 from common.models import (
     Citation,
     Collection,
     Color,
     Submission,
+    SubmissionRecycleBin,
     Cover,
     CoverMarking,
     CoverRecycleBin,
@@ -163,54 +166,7 @@ class NullableJSONWidget(JSONWidget):
         return super().clean(value, row=row, **kwargs)
 
     def render(self, value, obj=None, **kwargs):
-        if value is None or value == "" or value == {} or value == []:
-            return value
         return value
-
-
-class RegionNaturalKeyWidget(Widget):
-    """JSON-encoded natural key for a Region: {name, abbrev, tier}.
-
-    Region.name is NOT unique on its own; abbrev + tier disambiguates the
-    common cases. Two regions sharing all three are rare and will collapse
-    -- documented in marking_resources.py and the backup_marking docstring.
-    """
-
-    def clean(self, value, row=None, **kwargs):
-        if value in (None, "", {}):
-            return None
-        if isinstance(value, str):
-            try:
-                data = json.loads(value)
-            except json.JSONDecodeError:
-                return None
-        elif isinstance(value, dict):
-            data = value
-        else:
-            return None
-
-        name = (data.get("name") or "").strip()
-        abbrev = (data.get("abbrev") or "").strip()
-        tier = (data.get("tier") or "").strip()
-        if not (name and tier):
-            return None
-        return Region.objects.filter(
-            name=name,
-            abbrev=abbrev,
-            region_tier=tier,
-        ).first()
-
-    def render(self, value, obj=None, **kwargs):
-        if value is None:
-            return ""
-        return json.dumps(
-            {
-                "name": value.name,
-                "abbrev": value.abbrev,
-                "tier": value.region_tier,
-            },
-            sort_keys=True,
-        )
 
 
 def encode_region_key(region):
@@ -226,14 +182,185 @@ def encode_region_key(region):
     )
 
 
-def _parse_positive_int(value):
-    if value in (None, ""):
+def _resolve_region_key(value):
+    if value in (None, "", {}):
         return None
-    try:
-        parsed = int(value)
-    except (TypeError, ValueError):
+    if isinstance(value, str):
+        try:
+            data = json.loads(value)
+        except json.JSONDecodeError:
+            return None
+    elif isinstance(value, dict):
+        data = value
+    else:
         return None
-    return parsed if parsed > 0 else None
+    if not isinstance(data, dict):
+        return None
+
+    name = (data.get("name") or "").strip()
+    abbrev = (data.get("abbrev") or "").strip()
+    tier = (data.get("tier") or "").strip()
+    if not (name and tier):
+        return None
+    return Region.objects.filter(
+        name=name,
+        abbrev=abbrev,
+        region_tier=tier,
+    ).first()
+
+
+def _encode_post_office_key(post_office):
+    if post_office is None:
+        return ""
+    payload = {
+        "name": post_office.name,
+        "region_key": encode_region_key(post_office.region),
+    }
+    if post_office.code:
+        payload["code"] = post_office.code
+    return json.dumps(payload, sort_keys=True)
+
+
+def _resolve_post_office_by_region(name, primary_region, *, allow_unlinked=False):
+    name = (name or "").strip()
+    if not name:
+        return None
+    candidates = list(PostOffice.objects.filter(name=name).order_by("pk"))
+    if not candidates:
+        return None
+    if primary_region is None:
+        return candidates[0]
+    for candidate in candidates:
+        if candidate.region == primary_region:
+            return candidate
+    if allow_unlinked:
+        for candidate in candidates:
+            if candidate.region is None:
+                return candidate
+    return None
+
+
+def _resolve_post_office_from_key(po_key_raw, *, allow_unlinked=False):
+    po_data = _json_object(po_key_raw)
+    name = (po_data.get("name") or "").strip()
+    code = (po_data.get("code") or "").strip()
+    if code:
+        by_code = PostOffice.objects.filter(code=code).first()
+        if by_code is not None:
+            return name or by_code.name, by_code
+    if not name:
+        return "", None
+    primary_key_raw = po_data.get("region_key") or ""
+    primary_region = _resolve_region_key(primary_key_raw) if primary_key_raw else None
+    if primary_key_raw and primary_region is None:
+        return name, None
+    return name, _resolve_post_office_by_region(
+        name,
+        primary_region,
+        allow_unlinked=allow_unlinked,
+    )
+
+
+def _resolve_region_key_or_name(value):
+    resolved = _resolve_region_key(value)
+    if resolved is not None:
+        return resolved
+    if isinstance(value, str):
+        text = value.strip()
+        if text and not text.startswith("{"):
+            return (
+                Region.primary_for_state_term(text)
+                or Region.objects.filter(name=text).order_by("pk").first()
+            )
+    return None
+
+
+class RegionNaturalKeyWidget(Widget):
+    """JSON-encoded natural key for a Region: {name, abbrev, tier}.
+
+    Region.name is NOT unique on its own; abbrev + tier disambiguates the
+    common cases. Two regions sharing all three are rare and will collapse
+    -- documented in marking_resources.py and the backup_marking docstring.
+    """
+
+    def clean(self, value, row=None, **kwargs):
+        return _resolve_region_key(value)
+
+    def render(self, value, obj=None, **kwargs):
+        return encode_region_key(value)
+
+
+class RegionOrLegacyNameWidget(RegionNaturalKeyWidget):
+    """RegionNaturalKeyWidget that also accepts legacy plain Region names."""
+
+    def clean(self, value, row=None, **kwargs):
+        return _resolve_region_key_or_name(value)
+
+
+class ReferenceWorkNaturalKeyWidget(Widget):
+    """ReferenceWork FK widget supporting both coded and code=None works."""
+
+    def clean(self, value, row=None, **kwargs):
+        if value in (None, "", {}):
+            return None
+        if isinstance(value, dict):
+            data = value
+        elif isinstance(value, str) and value.strip().startswith("{"):
+            data = _json_object(value)
+        else:
+            code = str(value).strip()
+            if not code:
+                return None
+            return ReferenceWork.objects.filter(code=code).first()
+        code = (data.get("code") or "").strip()
+        if code:
+            return ReferenceWork.objects.filter(code=code).first()
+        title = (data.get("title") or "").strip()
+        pub_year = data.get("publication_year")
+        if not title or pub_year in (None, ""):
+            return None
+        try:
+            pub_year_int = int(pub_year)
+        except (TypeError, ValueError):
+            return None
+        return ReferenceWork.objects.filter(
+            code__isnull=True,
+            title=title,
+            publication_year=pub_year_int,
+        ).first()
+
+    def render(self, value, obj=None, **kwargs):
+        if value is None:
+            return ""
+        if (value.code or "").strip():
+            return value.code.strip()
+        return json.dumps(
+            {
+                "title": value.title,
+                "publication_year": value.publication_year,
+            },
+            sort_keys=True,
+        )
+
+
+class CollectionNaturalKeyWidget(ForeignKeyWidget):
+    """Resolve Collection by name, falling back to collection_region_key."""
+
+    def __init__(self, **kwargs):
+        super().__init__(Collection, "name", **kwargs)
+
+    def clean(self, value, row=None, **kwargs):
+        if value not in (None, ""):
+            found = Collection.objects.filter(name=str(value).strip()).first()
+            if found is not None:
+                return found
+        if isinstance(row, dict):
+            region = _resolve_region_key_or_name(row.get("collection_region_key"))
+            if region is not None:
+                found = Collection.objects.filter(region=region).order_by("pk").first()
+                if found is not None:
+                    return found
+        return super().clean(value, row=row, **kwargs)
 
 
 def _json_object(value):
@@ -248,13 +375,16 @@ def _json_object(value):
     return {}
 
 
-def _is_cover_submission_payload(payload):
-    kind = str(payload.get("submission_kind") or payload.get("submissionKind") or "")
-    return kind.strip().lower() == "cover"
-
-
 def _marking_code_from_payload(payload):
-    for key in ("parent_marking_id", "marking_id", "marking", "edit_marking_id"):
+    for key in (
+        "parent_marking_id",
+        "parentMarkingId",
+        "marking_id",
+        "markingId",
+        "marking",
+        "edit_marking_id",
+        "editMarkingId",
+    ):
         marking_id = _parse_positive_int(payload.get(key))
         if marking_id is None:
             continue
@@ -265,7 +395,13 @@ def _marking_code_from_payload(payload):
 
 
 def _cover_code_from_payload(payload):
-    for key in ("edit_cover_id", "editCoverId", "cover_id", "materialized_cover_id"):
+    for key in (
+        "edit_cover_id",
+        "editCoverId",
+        "cover_id",
+        "coverId",
+        "materialized_cover_id",
+    ):
         cover_id = _parse_positive_int(payload.get(key))
         if cover_id is None:
             continue
@@ -275,38 +411,59 @@ def _cover_code_from_payload(payload):
     return ""
 
 
-def _remap_cover_payload_ids(payload, marking_code, cover_code):
+def _coerce_id_like(raw_value, pk):
+    if isinstance(raw_value, int) and not isinstance(raw_value, bool):
+        return pk
+    return str(pk)
+
+
+def _remap_submission_payload_ids(payload, marking_code, cover_code):
     data = dict(payload)
     marking = None
     if marking_code:
         marking = Marking.all_objects.filter(code=marking_code).first()
     if marking is not None:
-        marking_id = str(marking.pk)
-        for key in ("parent_marking_id", "marking_id"):
-            if key in data:
-                data[key] = marking_id
+        for key in (
+            "parent_marking_id",
+            "parentMarkingId",
+            "marking_id",
+            "markingId",
+            "marking",
+            "edit_marking_id",
+            "editMarkingId",
+        ):
+            if key in data and _parse_positive_int(data.get(key)) is not None:
+                data[key] = _coerce_id_like(data[key], marking.pk)
 
     cover = None
     if cover_code:
         cover = Cover.all_objects.filter(code=cover_code).first()
     if cover is not None:
-        cover_id = str(cover.pk)
-        for key in ("edit_cover_id", "cover_id", "materialized_cover_id"):
-            if key in data:
-                data[key] = cover_id
+        for key in (
+            "edit_cover_id",
+            "editCoverId",
+            "cover_id",
+            "coverId",
+            "materialized_cover_id",
+        ):
+            if key in data and _parse_positive_int(data.get(key)) is not None:
+                data[key] = _coerce_id_like(data[key], cover.pk)
 
     if marking is not None and cover is not None:
         link = CoverMarking.objects.filter(cover=cover, marking=marking).first()
         if link is not None:
-            link_id = str(link.pk)
             for key in (
                 "edit_cover_marking_id",
+                "editCoverMarkingId",
                 "cover_marking_id",
                 "materialized_cover_marking_id",
             ):
-                if key in data:
-                    data[key] = link_id
+                if key in data and _parse_positive_int(data.get(key)) is not None:
+                    data[key] = _coerce_id_like(data[key], link.pk)
     return data
+
+
+_remap_cover_payload_ids = _remap_submission_payload_ids
 
 
 ###################################################################################################
@@ -477,9 +634,8 @@ class MarkingLetteringResource(PortableTimestampedResource):
 
 
 class MarkingReferenceWorkResource(PortableTimestampedResource):
-    """ReferenceWork.code is unique but NULLABLE. Use the triple
-    (code, title, publication_year) as the natural key -- when code is null,
-    title+year still uniquely identify the work in practice."""
+    """ReferenceWork.code is unique but NULLABLE. Match by unique code first;
+    when code is null, fall back to (code=NULL, title, publication_year)."""
 
     class Meta(PortableTimestampedResource.Meta):
         model = ReferenceWork
@@ -501,6 +657,20 @@ class MarkingReferenceWorkResource(PortableTimestampedResource):
         )
         import_id_fields = ("code", "title", "publication_year")
 
+    def get_instance(self, instance_loader, row):
+        code = self.fields["code"].clean(row)
+        if code:
+            return ReferenceWork.objects.filter(code=code).first()
+        title = self.fields["title"].clean(row)
+        pub_year = self.fields["publication_year"].clean(row)
+        if title and pub_year is not None:
+            return ReferenceWork.objects.filter(
+                code__isnull=True,
+                title=title,
+                publication_year=pub_year,
+            ).first()
+        return None
+
 
 class MarkingCollectionResource(
     TimestampedRestoreMixin,
@@ -517,7 +687,7 @@ class MarkingCollectionResource(
     region = fields.Field(
         column_name="region",
         attribute="region",
-        widget=ForeignKeyWidget(Region, "name"),
+        widget=RegionOrLegacyNameWidget(),
     )
 
     class Meta:
@@ -557,6 +727,7 @@ class MarkingRegionResource(PortableTimestampedResource):
         model = Region
         fields = (
             "id",
+            "code",
             "name",
             "abbrev",
             "region_tier",
@@ -585,7 +756,9 @@ class MarkingPostOfficeResource(PortableTimestampedResource):
         model = PostOffice
         fields = (
             "id",
+            "code",
             "name",
+            "population",
             "primary_region_key",
             "created_date",
             "modified_date",
@@ -598,19 +771,19 @@ class MarkingPostOfficeResource(PortableTimestampedResource):
         return encode_region_key(obj.region)
 
     def get_instance(self, instance_loader, row):
+        code = (row.get("code") or "").strip()
+        if code:
+            by_code = PostOffice.objects.filter(code=code).first()
+            if by_code is not None:
+                return by_code
         name = (row.get("name") or "").strip()
         if not name:
             return None
+        primary_key_raw = row.get("primary_region_key")
         primary_region = self.fields["primary_region_key"].clean(row)
-        candidates = list(PostOffice.objects.filter(name=name))
-        if not candidates:
+        if primary_key_raw not in (None, "", {}) and primary_region is None:
             return None
-        if primary_region is None:
-            return candidates[0]
-        for candidate in candidates:
-            if candidate.region == primary_region:
-                return candidate
-        return candidates[0]
+        return _resolve_post_office_by_region(name, primary_region)
 
 
 class MarkingPostOfficeRegionResource(PortableTimestampedResource):
@@ -631,6 +804,8 @@ class MarkingPostOfficeRegionResource(PortableTimestampedResource):
             "id",
             "post_office_key",
             "region_key",
+            "valid_from",
+            "valid_to",
             "created_date",
             "modified_date",
             "created_by",
@@ -639,92 +814,34 @@ class MarkingPostOfficeRegionResource(PortableTimestampedResource):
         import_id_fields = ("post_office_key", "region_key")
 
     def dehydrate_post_office_key(self, obj):
-        return json.dumps(
-            {
-                "name": obj.post_office.name,
-                "region_key": encode_region_key(obj.post_office.region),
-            },
-            sort_keys=True,
-        )
+        return _encode_post_office_key(obj.post_office)
 
     def get_instance(self, instance_loader, row):
         po_key_raw = row.get("post_office_key") or ""
         region = self.fields["region_key"].clean(row)
         if not po_key_raw or region is None:
             return None
-        try:
-            po_data = json.loads(po_key_raw) if isinstance(po_key_raw, str) else po_key_raw
-        except json.JSONDecodeError:
-            return None
-        name = (po_data.get("name") or "").strip()
-        if not name:
-            return None
-        primary_key_raw = po_data.get("region_key") or ""
-        try:
-            primary_data = (
-                json.loads(primary_key_raw)
-                if isinstance(primary_key_raw, str) and primary_key_raw
-                else primary_key_raw
-            )
-        except json.JSONDecodeError:
-            primary_data = None
-        primary_region = None
-        if isinstance(primary_data, dict):
-            primary_region = Region.objects.filter(
-                name=(primary_data.get("name") or "").strip(),
-                abbrev=(primary_data.get("abbrev") or "").strip(),
-                region_tier=(primary_data.get("tier") or "").strip(),
-            ).first()
-
-        candidates = PostOffice.objects.filter(name=name)
-        if primary_region is not None:
-            for candidate in candidates:
-                if candidate.region == primary_region:
-                    return PostOfficeRegion.objects.filter(
-                        post_office=candidate, region=region
-                    ).first()
-        candidate = candidates.first()
+        _name, candidate = _resolve_post_office_from_key(
+            po_key_raw,
+            allow_unlinked=True,
+        )
         if candidate is None:
             return None
+        valid_from = None
+        if "valid_from" in row and row.get("valid_from") not in (None, ""):
+            valid_from = self.fields["valid_from"].clean(row)
         return PostOfficeRegion.objects.filter(
-            post_office=candidate, region=region
+            post_office=candidate,
+            region=region,
+            valid_from=valid_from,
         ).first()
 
     def before_save_instance(self, instance, row, **kwargs):
         if getattr(instance, "post_office_id", None) is None:
-            po_key_raw = row.get("post_office_key") or ""
-            try:
-                po_data = (
-                    json.loads(po_key_raw) if isinstance(po_key_raw, str) else po_key_raw
-                )
-            except json.JSONDecodeError:
-                po_data = {}
-            name = (po_data.get("name") or "").strip()
-            primary_key_raw = po_data.get("region_key") or ""
-            try:
-                primary_data = (
-                    json.loads(primary_key_raw)
-                    if isinstance(primary_key_raw, str) and primary_key_raw
-                    else primary_key_raw
-                )
-            except json.JSONDecodeError:
-                primary_data = None
-            primary_region = None
-            if isinstance(primary_data, dict):
-                primary_region = Region.objects.filter(
-                    name=(primary_data.get("name") or "").strip(),
-                    abbrev=(primary_data.get("abbrev") or "").strip(),
-                    region_tier=(primary_data.get("tier") or "").strip(),
-                ).first()
-            candidates = list(PostOffice.objects.filter(name=name))
-            chosen = None
-            if primary_region is not None:
-                for candidate in candidates:
-                    if candidate.region == primary_region:
-                        chosen = candidate
-                        break
-            if chosen is None and candidates:
-                chosen = candidates[0]
+            name, chosen = _resolve_post_office_from_key(
+                row.get("post_office_key") or "",
+                allow_unlinked=True,
+            )
             if chosen is None:
                 raise ValueError(
                     f"PostOfficeRegion row references unknown PostOffice: {name!r}"
@@ -778,19 +895,12 @@ class MarkingCoverResource(PortableTimestampedResource):
         super().before_save_instance(instance, row, **kwargs)
 
 
-class MarkingCoverRecycleBinResource(
+class _BaseRecycleBinResource(
     ExportOnlyIdMixin,
     resources.ModelResource,
 ):
-    """Soft-delete sidecar for Cover. Has its own removed_at (auto_now_add) and
-    removed_by (PROTECT), so we substitute the audit user if the original is
-    missing on the destination."""
+    """Shared soft-delete sidecar resource for CoverRecycleBin and MarkingRecycleBin."""
 
-    cover = fields.Field(
-        column_name="cover_code",
-        attribute="cover",
-        widget=AllObjectsForeignKeyWidget(Cover, "code"),
-    )
     removed_by = fields.Field(
         column_name="removed_by",
         attribute="removed_by",
@@ -804,20 +914,31 @@ class MarkingCoverRecycleBinResource(
     )
 
     class Meta:
-        model = CoverRecycleBin
-        fields = ("cover", "removed_by", "removed_at", "reason")
-        import_id_fields = ("cover",)
+        abstract = True
 
     def before_save_instance(self, instance, row, **kwargs):
         if getattr(instance, "removed_by_id", None) is None:
             fallback = _fallback_audit_user()
             if fallback is None:
                 raise ValueError(
-                    "Cannot restore CoverRecycleBin: removed_by user missing "
-                    "and no fallback audit user exists."
+                    f"Cannot restore {self._meta.model.__name__}: removed_by user "
+                    "missing and no fallback audit user exists."
                 )
             instance.removed_by = fallback
         super().before_save_instance(instance, row, **kwargs)
+
+
+class MarkingCoverRecycleBinResource(_BaseRecycleBinResource):
+    cover = fields.Field(
+        column_name="cover_code",
+        attribute="cover",
+        widget=AllObjectsForeignKeyWidget(Cover, "code"),
+    )
+
+    class Meta(_BaseRecycleBinResource.Meta):
+        model = CoverRecycleBin
+        fields = ("cover", "removed_by", "removed_at", "reason")
+        import_id_fields = ("cover",)
 
 
 class MarkingCoverValuationResource(PortableTimestampedResource):
@@ -839,7 +960,7 @@ class MarkingCoverValuationResource(PortableTimestampedResource):
             "created_by",
             "modified_by",
         )
-        import_id_fields = ("cover", "appraisal_date", "amt")
+        import_id_fields = ("cover", "appraisal_date")
 
 
 ###################################################################################################
@@ -902,13 +1023,7 @@ class MarkingMarkingResource(PortableTimestampedResource):
     def dehydrate_post_office_key(self, obj):
         if obj.post_office_id is None:
             return ""
-        return json.dumps(
-            {
-                "name": obj.post_office.name,
-                "region_key": encode_region_key(obj.post_office.region),
-            },
-            sort_keys=True,
-        )
+        return _encode_post_office_key(obj.post_office)
 
     def before_save_instance(self, instance, row, **kwargs):
         if not (instance.code or "").strip():
@@ -917,39 +1032,10 @@ class MarkingMarkingResource(PortableTimestampedResource):
                 "because Marking has no fallback minting."
             )
         if getattr(instance, "post_office_id", None) is None:
-            po_key_raw = row.get("post_office_key") or ""
-            try:
-                po_data = (
-                    json.loads(po_key_raw) if isinstance(po_key_raw, str) else po_key_raw
-                )
-            except json.JSONDecodeError:
-                po_data = {}
-            name = (po_data.get("name") or "").strip()
-            primary_key_raw = po_data.get("region_key") or ""
-            try:
-                primary_data = (
-                    json.loads(primary_key_raw)
-                    if isinstance(primary_key_raw, str) and primary_key_raw
-                    else primary_key_raw
-                )
-            except json.JSONDecodeError:
-                primary_data = None
-            primary_region = None
-            if isinstance(primary_data, dict):
-                primary_region = Region.objects.filter(
-                    name=(primary_data.get("name") or "").strip(),
-                    abbrev=(primary_data.get("abbrev") or "").strip(),
-                    region_tier=(primary_data.get("tier") or "").strip(),
-                ).first()
-            candidates = list(PostOffice.objects.filter(name=name))
-            chosen = None
-            if primary_region is not None:
-                for candidate in candidates:
-                    if candidate.region == primary_region:
-                        chosen = candidate
-                        break
-            if chosen is None and candidates:
-                chosen = candidates[0]
+            name, chosen = _resolve_post_office_from_key(
+                row.get("post_office_key") or "",
+                allow_unlinked=True,
+            )
             if chosen is None:
                 raise ValueError(
                     f"Marking row references unknown PostOffice: {name!r}"
@@ -958,42 +1044,17 @@ class MarkingMarkingResource(PortableTimestampedResource):
         super().before_save_instance(instance, row, **kwargs)
 
 
-class MarkingRecycleBinResource(
-    ExportOnlyIdMixin,
-    resources.ModelResource,
-):
+class MarkingRecycleBinResource(_BaseRecycleBinResource):
     marking = fields.Field(
         column_name="marking_code",
         attribute="marking",
         widget=AllObjectsForeignKeyWidget(Marking, "code"),
     )
-    removed_by = fields.Field(
-        column_name="removed_by",
-        attribute="removed_by",
-        widget=UsernameForeignKeyWidget(),
-    )
-    removed_at = fields.Field(
-        column_name="removed_at",
-        attribute="removed_at",
-        widget=IsoDateTimeWidget(),
-        readonly=True,
-    )
 
-    class Meta:
+    class Meta(_BaseRecycleBinResource.Meta):
         model = MarkingRecycleBin
         fields = ("marking", "removed_by", "removed_at", "reason")
         import_id_fields = ("marking",)
-
-    def before_save_instance(self, instance, row, **kwargs):
-        if getattr(instance, "removed_by_id", None) is None:
-            fallback = _fallback_audit_user()
-            if fallback is None:
-                raise ValueError(
-                    "Cannot restore MarkingRecycleBin: removed_by user "
-                    "missing and no fallback audit user exists."
-                )
-            instance.removed_by = fallback
-        super().before_save_instance(instance, row, **kwargs)
 
 
 ###################################################################################################
@@ -1109,7 +1170,11 @@ class MarkingSubmissionResource(PortableTimestampedResource):
     collection = fields.Field(
         column_name="collection",
         attribute="collection",
-        widget=ForeignKeyWidget(__import__("common.models", fromlist=["Collection"]).Collection, "name"),
+        widget=CollectionNaturalKeyWidget(),
+    )
+    collection_region_key = fields.Field(
+        column_name="collection_region_key",
+        readonly=True,
     )
     reviewer = fields.Field(
         column_name="reviewer",
@@ -1139,6 +1204,7 @@ class MarkingSubmissionResource(PortableTimestampedResource):
             "target_marking_code",
             "target_cover_code",
             "collection",
+            "collection_region_key",
             "submitted_data",
             "status",
             "reviewer",
@@ -1150,6 +1216,11 @@ class MarkingSubmissionResource(PortableTimestampedResource):
         )
         import_id_fields = ("marking",)
 
+    def dehydrate_collection_region_key(self, obj):
+        if obj.collection_id is None:
+            return ""
+        return encode_region_key(obj.collection.region)
+
     def dehydrate_target_marking_code(self, obj):
         payload = obj.submitted_data or {}
         return _marking_code_from_payload(payload) or getattr(obj.marking, "code", "")
@@ -1160,11 +1231,13 @@ class MarkingSubmissionResource(PortableTimestampedResource):
 
     def before_import_row(self, row, **kwargs):
         payload = _json_object(row.get("submitted_data"))
-        if payload and _is_cover_submission_payload(payload):
-            row["submitted_data"] = _remap_cover_payload_ids(
+        target_marking_code = (row.get("target_marking_code") or "").strip()
+        target_cover_code = (row.get("target_cover_code") or "").strip()
+        if payload and (target_marking_code or target_cover_code):
+            row["submitted_data"] = _remap_submission_payload_ids(
                 payload,
-                (row.get("target_marking_code") or "").strip(),
-                (row.get("target_cover_code") or "").strip(),
+                target_marking_code,
+                target_cover_code,
             )
         super().before_import_row(row, **kwargs)
 
@@ -1174,61 +1247,78 @@ class MarkingSubmissionResource(PortableTimestampedResource):
             return Submission.objects.filter(marking=marking).first()
 
         payload = _json_object(row.get("submitted_data"))
-        if not _is_cover_submission_payload(payload):
-            return None
-
         contributor = self.fields["contributor"].clean(row)
         if contributor is None:
             return None
         status = row.get("status")
-        target_marking = str(
-            payload.get("parent_marking_id") or payload.get("marking_id") or ""
-        ).strip()
-        target_cover = str(
-            payload.get("edit_cover_id") or payload.get("cover_id") or ""
-        ).strip()
-        catalog_code = str(payload.get("catalog_code") or "").strip()
-        checksum = ""
-        first_meta = payload.get("image_meta")
-        if isinstance(first_meta, dict):
-            checksum = str(first_meta.get("file_checksum") or "").strip()
-
         candidates = Submission.objects.filter(
             contributor=contributor,
             marking__isnull=True,
         )
         if status:
             candidates = candidates.filter(status=status)
-        for candidate in candidates.order_by("pk"):
-            candidate_payload = candidate.submitted_data or {}
-            if not _is_cover_submission_payload(candidate_payload):
-                continue
-            candidate_marking = str(
-                candidate_payload.get("parent_marking_id")
-                or candidate_payload.get("marking_id")
-                or ""
+
+        if _is_cover_submission_payload(payload):
+            target_marking = str(
+                payload.get("parent_marking_id") or payload.get("marking_id") or ""
             ).strip()
-            if target_marking and candidate_marking != target_marking:
-                continue
-            candidate_cover = str(
-                candidate_payload.get("edit_cover_id")
-                or candidate_payload.get("cover_id")
-                or ""
+            target_cover = str(
+                payload.get("edit_cover_id") or payload.get("cover_id") or ""
             ).strip()
-            if target_cover and candidate_cover != target_cover:
-                continue
-            candidate_code = str(candidate_payload.get("catalog_code") or "").strip()
-            if catalog_code and candidate_code != catalog_code:
-                continue
-            candidate_checksum = ""
-            candidate_meta = candidate_payload.get("image_meta")
-            if isinstance(candidate_meta, dict):
-                candidate_checksum = str(
-                    candidate_meta.get("file_checksum") or ""
+            catalog_code = str(payload.get("catalog_code") or "").strip()
+            checksum = ""
+            first_meta = payload.get("image_meta")
+            if isinstance(first_meta, dict):
+                checksum = str(first_meta.get("file_checksum") or "").strip()
+
+            for candidate in candidates.order_by("pk"):
+                candidate_payload = candidate.submitted_data or {}
+                if not _is_cover_submission_payload(candidate_payload):
+                    continue
+                candidate_marking = str(
+                    candidate_payload.get("parent_marking_id")
+                    or candidate_payload.get("marking_id")
+                    or ""
                 ).strip()
-            if checksum and candidate_checksum != checksum:
-                continue
-            return candidate
+                if target_marking and candidate_marking != target_marking:
+                    continue
+                candidate_cover = str(
+                    candidate_payload.get("edit_cover_id")
+                    or candidate_payload.get("cover_id")
+                    or ""
+                ).strip()
+                if target_cover and candidate_cover != target_cover:
+                    continue
+                candidate_code = str(candidate_payload.get("catalog_code") or "").strip()
+                if catalog_code and candidate_code != catalog_code:
+                    continue
+                candidate_checksum = ""
+                candidate_meta = candidate_payload.get("image_meta")
+                if isinstance(candidate_meta, dict):
+                    candidate_checksum = str(
+                        candidate_meta.get("file_checksum") or ""
+                    ).strip()
+                if checksum and candidate_checksum != checksum:
+                    continue
+                return candidate
+            return None
+
+        edit_marking_id = _parse_positive_int(
+            payload.get("edit_marking_id") or payload.get("editMarkingId")
+        )
+        if edit_marking_id is not None:
+            for candidate in candidates.order_by("pk"):
+                candidate_payload = candidate.submitted_data or {}
+                if _is_cover_submission_payload(candidate_payload):
+                    continue
+                cand_edit_id = _parse_positive_int(
+                    candidate_payload.get("edit_marking_id")
+                    or candidate_payload.get("editMarkingId")
+                )
+                if cand_edit_id != edit_marking_id:
+                    continue
+                if candidate_payload == payload:
+                    return candidate
         return None
 
     def before_save_instance(self, instance, row, **kwargs):
@@ -1245,16 +1335,199 @@ class MarkingSubmissionResource(PortableTimestampedResource):
         super().before_save_instance(instance, row, **kwargs)
 
 
-class MarkingVersionResource(
+class MarkingSubmissionRecycleBinResource(
+    ExportOnlyIdMixin,
+    resources.ModelResource,
+):
+    """Archive sidecar for Submission rows in single-marking backups."""
+
+    submission = fields.Field(
+        column_name="submission_marking_code",
+        attribute="submission",
+        widget=SubmissionMarkingCodeWidget(),
+    )
+    submission_contributor = fields.Field(
+        column_name="submission_contributor",
+        readonly=True,
+    )
+    submission_status = fields.Field(
+        column_name="submission_status",
+        readonly=True,
+    )
+    submission_target_marking_code = fields.Field(
+        column_name="submission_target_marking_code",
+        readonly=True,
+    )
+    submission_target_cover_code = fields.Field(
+        column_name="submission_target_cover_code",
+        readonly=True,
+    )
+    submission_catalog_code = fields.Field(
+        column_name="submission_catalog_code",
+        readonly=True,
+    )
+    archived_by = fields.Field(
+        column_name="archived_by",
+        attribute="archived_by",
+        widget=UsernameForeignKeyWidget(),
+    )
+    archived_at = fields.Field(
+        column_name="archived_at",
+        attribute="archived_at",
+        widget=IsoDateTimeWidget(),
+        readonly=True,
+    )
+
+    class Meta:
+        model = SubmissionRecycleBin
+        fields = (
+            "submission",
+            "submission_contributor",
+            "submission_status",
+            "submission_target_marking_code",
+            "submission_target_cover_code",
+            "submission_catalog_code",
+            "archived_by",
+            "archived_at",
+            "reason",
+        )
+        import_id_fields = ("submission",)
+
+    def dehydrate_submission_contributor(self, obj):
+        sub = getattr(obj, "submission", None)
+        return getattr(getattr(sub, "contributor", None), "username", "") or ""
+
+    def dehydrate_submission_status(self, obj):
+        sub = getattr(obj, "submission", None)
+        return getattr(sub, "status", "") or ""
+
+    def dehydrate_submission_target_marking_code(self, obj):
+        sub = getattr(obj, "submission", None)
+        if sub is None:
+            return ""
+        return _marking_code_from_payload(sub.submitted_data or {}) or getattr(
+            sub.marking, "code", ""
+        )
+
+    def dehydrate_submission_target_cover_code(self, obj):
+        sub = getattr(obj, "submission", None)
+        if sub is None:
+            return ""
+        return _cover_code_from_payload(sub.submitted_data or {})
+
+    def dehydrate_submission_catalog_code(self, obj):
+        sub = getattr(obj, "submission", None)
+        if sub is None or not isinstance(sub.submitted_data, dict):
+            return ""
+        return str(sub.submitted_data.get("catalog_code") or "").strip()
+
+    def _resolve_submission(self, row):
+        marking_code = (row.get("submission_marking_code") or "").strip()
+        if marking_code:
+            found = Submission.objects.filter(marking__code=marking_code).first()
+            if found is not None:
+                return found
+        username = (row.get("submission_contributor") or "").strip()
+        if not username:
+            return None
+        qs = Submission.objects.filter(
+            contributor__username=username,
+            marking__isnull=True,
+        )
+        status = (row.get("submission_status") or "").strip()
+        if status:
+            qs = qs.filter(status=status)
+        target_marking_code = (row.get("submission_target_marking_code") or "").strip()
+        target_cover_code = (row.get("submission_target_cover_code") or "").strip()
+        catalog_code = (row.get("submission_catalog_code") or "").strip()
+        target_marking = (
+            Marking.all_objects.filter(code=target_marking_code).first()
+            if target_marking_code
+            else None
+        )
+        target_cover = (
+            Cover.all_objects.filter(code=target_cover_code).first()
+            if target_cover_code
+            else None
+        )
+        for candidate in qs.order_by("pk"):
+            data = candidate.submitted_data or {}
+            if not isinstance(data, dict):
+                continue
+            if catalog_code and str(data.get("catalog_code") or "").strip() != catalog_code:
+                continue
+            if target_marking is not None:
+                ref_marking = None
+                for key in (
+                    "parent_marking_id",
+                    "parentMarkingId",
+                    "marking_id",
+                    "markingId",
+                    "marking",
+                    "edit_marking_id",
+                    "editMarkingId",
+                ):
+                    ref_marking = _parse_positive_int(data.get(key))
+                    if ref_marking is not None:
+                        break
+                if ref_marking != target_marking.pk:
+                    continue
+            if target_cover is not None:
+                ref_cover = None
+                for key in (
+                    "edit_cover_id",
+                    "editCoverId",
+                    "cover_id",
+                    "coverId",
+                    "materialized_cover_id",
+                ):
+                    ref_cover = _parse_positive_int(data.get(key))
+                    if ref_cover is not None:
+                        break
+                if ref_cover != target_cover.pk:
+                    continue
+            return candidate
+        return None
+
+    def get_instance(self, instance_loader, row):
+        submission = self._resolve_submission(row)
+        if submission is None:
+            return None
+        return SubmissionRecycleBin.objects.filter(submission=submission).first()
+
+    def before_save_instance(self, instance, row, **kwargs):
+        if getattr(instance, "submission_id", None) is None:
+            submission = self._resolve_submission(row)
+            if submission is not None:
+                instance.submission = submission
+        if getattr(instance, "archived_by_id", None) is None:
+            fallback = _fallback_audit_user()
+            if fallback is None:
+                raise ValueError(
+                    "Cannot restore SubmissionRecycleBin: archived_by user "
+                    "missing and no fallback audit user exists."
+                )
+            instance.archived_by = fallback
+        super().before_save_instance(instance, row, **kwargs)
+
+    def skip_row(self, instance, original, row, import_validation_errors=None):
+        if instance is None or getattr(instance, "submission_id", None) is None:
+            return True
+        return super().skip_row(
+            instance,
+            original,
+            row,
+            import_validation_errors=import_validation_errors,
+        )
+
+
+class _BaseVersionResource(
     ExportOnlyIdMixin,
     RestoreNoDiffMixin,
     resources.ModelResource,
 ):
-    marking = fields.Field(
-        column_name="marking_code",
-        attribute="marking",
-        widget=AllObjectsForeignKeyWidget(Marking, "code"),
-    )
+    """Shared version snapshot resource for MarkingVersion and CoverVersion."""
+
     transaction = fields.Field(
         column_name="transaction_uuid",
         attribute="transaction",
@@ -1278,6 +1551,22 @@ class MarkingVersionResource(
     )
 
     class Meta(RestoreNoDiffMixin.Meta):
+        abstract = True
+
+    def before_save_instance(self, instance, row, **kwargs):
+        if getattr(instance, "snapshot", None) is None:
+            instance.snapshot = {}
+        super().before_save_instance(instance, row, **kwargs)
+
+
+class MarkingVersionResource(_BaseVersionResource):
+    marking = fields.Field(
+        column_name="marking_code",
+        attribute="marking",
+        widget=AllObjectsForeignKeyWidget(Marking, "code"),
+    )
+
+    class Meta(_BaseVersionResource.Meta):
         model = MarkingVersion
         fields = (
             "id",
@@ -1290,45 +1579,15 @@ class MarkingVersionResource(
         )
         import_id_fields = ("marking", "version_no")
 
-    def before_save_instance(self, instance, row, **kwargs):
-        if getattr(instance, "snapshot", None) is None:
-            instance.snapshot = {}
-        super().before_save_instance(instance, row, **kwargs)
 
-
-class MarkingCoverVersionResource(
-    ExportOnlyIdMixin,
-    RestoreNoDiffMixin,
-    resources.ModelResource,
-):
+class MarkingCoverVersionResource(_BaseVersionResource):
     cover = fields.Field(
         column_name="cover_code",
         attribute="cover",
         widget=AllObjectsForeignKeyWidget(Cover, "code"),
     )
-    transaction = fields.Field(
-        column_name="transaction_uuid",
-        attribute="transaction",
-        widget=UuidForeignKeyWidget(SubmissionTransaction, "transaction_uuid"),
-    )
-    created_by = fields.Field(
-        column_name="created_by",
-        attribute="created_by",
-        widget=UsernameForeignKeyWidget(),
-    )
-    snapshot = fields.Field(
-        column_name="snapshot",
-        attribute="snapshot",
-        widget=NullableJSONWidget(),
-    )
-    created_at = fields.Field(
-        column_name="created_at",
-        attribute="created_at",
-        widget=IsoDateTimeWidget(),
-        readonly=True,
-    )
 
-    class Meta(RestoreNoDiffMixin.Meta):
+    class Meta(_BaseVersionResource.Meta):
         model = CoverVersion
         fields = (
             "id",
@@ -1340,11 +1599,6 @@ class MarkingCoverVersionResource(
             "created_at",
         )
         import_id_fields = ("cover", "version_no")
-
-    def before_save_instance(self, instance, row, **kwargs):
-        if getattr(instance, "snapshot", None) is None:
-            instance.snapshot = {}
-        super().before_save_instance(instance, row, **kwargs)
 
 
 ###################################################################################################
@@ -1444,11 +1698,14 @@ class MarkingImageResource(PolymorphicPortableResource):
         attribute="uploaded_by",
         widget=UsernameForeignKeyWidget(),
     )
+    cropped_from_key = fields.Field(
+        column_name="cropped_from_key",
+        readonly=True,
+    )
 
     class Meta(PortableTimestampedResource.Meta):
         model = Image
         fields = (
-            "image_id",
             "subject_kind",
             "subject_code",
             "subject_type",
@@ -1464,6 +1721,7 @@ class MarkingImageResource(PolymorphicPortableResource):
             "image_description",
             "is_tracing",
             "display_order",
+            "cropped_from_key",
             "uploaded_by",
             "created_date",
             "modified_date",
@@ -1473,10 +1731,28 @@ class MarkingImageResource(PolymorphicPortableResource):
         import_id_fields = (
             "subject_type",
             "subject_id",
-            "file_checksum",
-            "image_view",
-            "display_order",
+            "storage_filename",
         )
+
+    def dehydrate_cropped_from_key(self, obj):
+        source = getattr(obj, "cropped_from", None)
+        if source is None:
+            return ""
+        code = self._poly_code_lookup.get((source.subject_type, source.subject_id), "")
+        if not code:
+            return ""
+        return json.dumps(
+            {
+                "subject_kind": source.subject_type,
+                "subject_code": code,
+                "storage_filename": source.storage_filename,
+            },
+            sort_keys=True,
+        )
+
+    def before_import_row(self, row, **kwargs):
+        row.pop("image_id", None)
+        super().before_import_row(row, **kwargs)
 
     def before_save_instance(self, instance, row, **kwargs):
         if getattr(instance, "uploaded_by_id", None) is None:
@@ -1487,6 +1763,21 @@ class MarkingImageResource(PolymorphicPortableResource):
                     "no fallback audit user exists."
                 )
             instance.uploaded_by = fallback
+        crop_key = _json_object(row.get("cropped_from_key"))
+        if crop_key and self._poly_resolver is not None:
+            kind = (crop_key.get("subject_kind") or "").strip()
+            code = (crop_key.get("subject_code") or "").strip()
+            storage = (crop_key.get("storage_filename") or "").strip()
+            if kind and code and storage:
+                parent_subject_id = self._poly_resolver(kind, code)
+                if parent_subject_id is not None:
+                    parent_image = Image.objects.filter(
+                        subject_type=kind,
+                        subject_id=parent_subject_id,
+                        storage_filename=storage,
+                    ).first()
+                    if parent_image is not None:
+                        instance.cropped_from = parent_image
         super().before_save_instance(instance, row, **kwargs)
 
 
@@ -1494,7 +1785,7 @@ class MarkingCitationResource(PolymorphicPortableResource):
     reference_work = fields.Field(
         column_name="reference_work_key",
         attribute="reference_work",
-        widget=ForeignKeyWidget(ReferenceWork, "code"),
+        widget=ReferenceWorkNaturalKeyWidget(),
     )
 
     def before_import(self, dataset, **kwargs):
@@ -1610,6 +1901,11 @@ MARKING_DATASET_SPECS = (
         "submissions",
         "submissions",
         MarkingSubmissionResource,
+    ),
+    MarkingDatasetSpec(
+        "submission_recycle_bin",
+        "submission recycle bin",
+        MarkingSubmissionRecycleBinResource,
     ),
     MarkingDatasetSpec(
         "submission_transactions",

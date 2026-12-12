@@ -5,18 +5,16 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from django.conf import settings
 
 from common.catalog_import import import_catalog
+from common.catalog_package import CatalogImportCommand, load_bodger
 from common.fphc_foreign_review import foreign_markings
 from django.contrib.auth import get_user_model
-from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.core.management.base import BaseCommand, CommandError
-from import_export.exceptions import ImportExportError
+from django.core.management.base import CommandError
 
 
 def check_package(directory, manifest, media, dry_run):
@@ -67,9 +65,8 @@ def check_package(directory, manifest, media, dry_run):
                         raise ValueError("Conflicting media file: " + str(name))
 
 
-class Command(BaseCommand):
+class Command(CatalogImportCommand):
     help = __doc__
-    requires_system_checks = ()
 
     def add_arguments(self, parser):
         commands = parser.add_subparsers(dest="stage", required=True)
@@ -92,13 +89,6 @@ class Command(BaseCommand):
         mode.add_argument("--main-catalog", action="store_true")
         mode.add_argument("--queue", action="store_true", help="Send Entries to Editor review.")
         load.add_argument("--media-dir", type=Path, help="Package media root containing fl/.")
-
-    def handle(self, *args, **opts):
-        try:
-            self.run_stage(opts)
-        except (ValueError, OSError, KeyError, ObjectDoesNotExist, ValidationError,
-                ImportExportError, subprocess.CalledProcessError) as exc:
-            raise CommandError(ascii(str(exc))) from exc
 
     def run_stage(self, opts):
         if opts["stage"] == "import":
@@ -130,16 +120,7 @@ class Command(BaseCommand):
             import_catalog(directory, actor, opts["dry_run"], self.stdout, report, opts["refresh_pending"], edition="FPHC2", publish=publish, foreign=foreign)
             self.stdout.write(f"Review report: {report}")
             return
-        repo = Path(__file__).resolve().parents[4]
-        sys.path.insert(0, str(repo / "tools"))
-        try:
-            from bodger_tools import BodgerError, installation
-            try:
-                root, python = installation()
-            except BodgerError as exc:
-                raise CommandError(str(exc)) from exc
-        finally:
-            sys.path.pop(0)
+        repo, root, python = load_bodger()
         tools = root / "tools"
         wip = tools / "wip"
         if opts["stage"] == "extract":

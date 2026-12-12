@@ -18,6 +18,7 @@ import re
 from decimal import Decimal
 
 from django.db.models import F, OuterRef, Subquery
+from django.db.models.functions import Coalesce
 
 from common.models import PostOfficeRegion, Region
 
@@ -73,16 +74,35 @@ def primary_region_subquery(field):
     are actually complete. The planned denormalized state_region_id column
     removes even that; this is its no-migration precursor.
     """
-    return Subquery(
+    primary = Subquery(
         PostOfficeRegion.objects
-        .filter(post_office_id=OuterRef("post_office_id"))
-        .exclude(region__region_tier__in=Region.configured_subregion_tiers())
+        .filter(
+            post_office_id=OuterRef("post_office_id"),
+            region__region_tier__in=Region.configured_primary_tiers(),
+        )
         .order_by(
             F("region__defunct_date").desc(nulls_first=True),
             F("region__established_date").desc(nulls_last=True),
         )
         .values(f"region__{field}")[:1]
     )
+    if not Region.has_subregion_county():
+        return primary
+    county_parent = Subquery(
+        PostOfficeRegion.objects
+        .filter(
+            post_office_id=OuterRef("post_office_id"),
+            region__region_tier="COUNTY",
+            region__parent_region__region_tier__in=Region.configured_primary_tiers(),
+        )
+        .order_by(
+            F("region__parent_region__defunct_date").desc(nulls_first=True),
+            F("region__parent_region__established_date").desc(nulls_last=True),
+            "pk",
+        )
+        .values(f"region__parent_region__{field}")[:1]
+    )
+    return Coalesce(primary, county_parent)
 
 
 # ------------------------------------------------------------------ keys

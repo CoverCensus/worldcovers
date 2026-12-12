@@ -9,8 +9,8 @@ This command deletes:
     * Revision rows that become empty after Version rows are deleted
 
 This command preserves:
-    * Marking and Cover Version rows created by direct admin edits
-    * the newest KEEP_PER_OBJECT Version rows for every object, even when those
+    * the newest KEEP_PER_OBJECT Version rows for every tracked object (including
+      Marking and Cover versions created by direct admin edits), even when those
       rows are older than RETENTION_DAYS
     * non-empty Revision rows that still contain at least one retained Version
 
@@ -27,6 +27,7 @@ Expected exit code: 0.
 """
 from datetime import timedelta
 
+from django.apps import apps
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core.management.base import BaseCommand, CommandError
@@ -34,22 +35,16 @@ from django.db import transaction
 from django.utils import timezone
 from reversion.models import Revision, Version
 
-from common.models import (
-    CoverRecycleBin,
-    CoverVersion,
-    MarkingRecycleBin,
-    MarkingVersion,
-    SubmissionTransaction,
-)
+from common.apps import REVERSION_EXCLUDED_MODELS
 
 
-EXCLUDED_MODELS = (
-    SubmissionTransaction,
-    MarkingVersion,
-    CoverVersion,
-    MarkingRecycleBin,
-    CoverRecycleBin,
-)
+def _excluded_models():
+    app_config = apps.get_app_config("common")
+    return tuple(
+        model
+        for model in app_config.get_models()
+        if not model._meta.abstract and model._meta.model_name in REVERSION_EXCLUDED_MODELS
+    )
 
 
 class Command(BaseCommand):
@@ -125,7 +120,7 @@ class Command(BaseCommand):
 
     def _purge_excluded_model_versions(self, verbosity):
         total = 0
-        for model in EXCLUDED_MODELS:
+        for model in _excluded_models():
             content_type = ContentType.objects.get_for_model(
                 model,
                 for_concrete_model=True,

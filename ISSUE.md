@@ -87,6 +87,7 @@ not repeated here.
 | [T84](https://trello.com/c/smLXK7tJ) | Finish hosted acceptance of verified-email Contributor signup. Depends on T30. | Testing | Signup, email verification, login, and password change pass on `hellowoco.app`; acceptance. |
 | [T104](https://trello.com/c/caXNQ4VL) | Document and verify production signup and Editor assignment by Collection. Resolve stranded staging signups and verify pending Georgia assignments after signup. | Doing | The procedure works end to end, with the staging signups and Georgia access statuses recorded. |
 | [T107](https://trello.com/c/XuNSaaes) | Keep `woco.dev` for upgrade testing. Verify the account cleanup and correct its site role. | Testing | Approved test accounts still work, regular Editor and Contributor access is retired, and `woco.dev` reports `staging` and points signup to production. |
+| [T142](https://trello.com/c/LqZjCBmK) | Return the user to the page they wanted after signing in or signing up. | Doing | Sign-in and sign-up return to the requested page; hosted check and acceptance. |
 
 ## F2 Collection Discovery
 
@@ -103,6 +104,10 @@ not repeated here.
 | Issue 31 / [T24](https://trello.com/c/2GkfHBtv) | Decide whether a Territory Region also parents under, or aliases to, its successor state for search. Today `region=MI` does not return Michigan Territory Markings. Region filtering is per Post Office, not per Marking. | Doing | Decision recorded in DECISIONS.md, "Account For Historical Regions In Search". |
 | (no card) | Hosted check that Manuscript Markings hide Shape and Dimensions in search results, and that Manuscripts: Only clears those filters. | Not recorded | Check passes on both sites, or a card is opened. |
 | [T126](https://trello.com/c/Akpo6NzG) | Make primary Region tiers, subregion tiers, Region/Editor UI labels, and the VA/WV split rule site-configurable so county-based Collections work without changing APMC. See [bpmc.plan](docs/devel/bpmc.plan). | Testing | APMC tests pass unchanged; BPMC tests verify COUNTY-tier Collections in Search, Submissions, catalog codes, and Editor permissions. |
+| [T134](https://trello.com/c/FWfkgNKQ) | Keep the searcher's place in catalog search: filters never lock, result count is announced, and focus returns to the row after Back. | Doing | Hosted check passes on both sites; acceptance. |
+| [T135](https://trello.com/c/LCCItpOV) | Move between Markings without a blank page, make Back one step, and open zoom from the picture. | Doing | Hosted check passes on both sites; acceptance. |
+| [T138](https://trello.com/c/0cqIyVDe) | Make "Markings from this town" on the Post Office page return that office only. | Doing | Hosted check passes on both sites; acceptance. |
+| [T143](https://trello.com/c/PUMItGev) | Open catalog search with three initial filters and a visible Sort menu. | Doing | Hosted check passes on both sites; acceptance. |
 
 ## F3 Submission Workflow
 
@@ -138,6 +143,14 @@ not repeated here.
 | [T121](https://trello.com/c/jBlywPqG) | Notify the submitter and Editor on the Cover form and review page when an entered Cover date becomes the Marking's earliest or latest date. | To Do | Qualifying dates show the notice on both screens, partial and unknown dates do not, and wording is accepted. |
 | [T124](https://trello.com/c/7cGnpSsa) | Show "Submit for Review" and "Submit & Approve" buttons for Editors on the Marking and Cover forms, reusing the existing approval endpoint. | Testing | Hosted check passes on both sites for assigned Collections, refused approval keeps a pending Submission, and linked Covers still review separately; acceptance. |
 | [S35](https://trello.com/c/bR07CJPm) | Verify bulk approval. Known limit: the unknown-field safeguard that disables Approve on the single review page does not apply to bulk review. | Doing | Acceptance. |
+| [T130](https://trello.com/c/kXGGoHx9) | Keep a half-filled submission form when the session check or reference list fails. | Doing | Hosted check passes on both sites; acceptance. |
+| [T131](https://trello.com/c/0nxafEX8) | Prevent Enter and double clicks from accidentally submitting a form. | Doing | Hosted check passes on both sites; acceptance. |
+| [T132](https://trello.com/c/YyXRH7fU) | Make bulk approve and reject ask for confirmation and act only on rows shown as selected. | Doing | Hosted check passes on both sites; acceptance. |
+| [T136](https://trello.com/c/HV1SAIgD) | Show loading, empty, and failed states truthfully and place errors beside the field, not only in a toast. | Doing | Hosted check passes on both sites; acceptance. |
+| [T137](https://trello.com/c/rlhTdlxN) | Entry form details: warn when Town drops a character, accept pasted dates, label required fields, support keyboard crop, and use worded delete dialogs. | Doing | Hosted check passes on both sites; acceptance. |
+| [T140](https://trello.com/c/qjr9vfMm) | Show "Contribute" in the top menu for signed-in users. | Doing | Hosted check passes on both sites; acceptance. |
+| [T141](https://trello.com/c/3tMIZYb1) | Show a clear next step on the signed-in home page. | Doing | Hosted check passes on both sites; acceptance. |
+| [T149](https://trello.com/c/6Ad2jVxn) | Preserve existing Entry catalog codes on edit approvals, scope `/submissions/ids/` identically to `list()`, exclude recycle-binned Covers from Marking date-range caches, and fix partial-edit merge and PNG handling. | To Do | Regression tests pass for edit code preservation, `/submissions/ids/` filtering, Cover date cache, partial-edit merge, and PNG normalization; hosted check and acceptance. |
 
 ## F5 Image Attachments
 
@@ -152,6 +165,7 @@ not repeated here.
 | [T92](https://trello.com/c/GRCAFvqL) | Hosted check of the Cover draft offered from a whole-cover upload during a Marking edit. Known limit: an image already saved with an edit draft gets no offer on resume. | Testing | Acceptance. |
 | [T110](https://trello.com/c/Ko7cZzFg) | Hosted check of the "Open full size" upload link and root-cause check of reported image softness against original uploaded pixel dimensions. | Doing | Cause is established and either fixed or documented for contributors. |
 | [T120](https://trello.com/c/TnlXOZsT) | Show full uncropped markings in associated-markings thumbnails and other affected grids. | Testing | Hosted check passes on both sites; acceptance. |
+| [T145](https://trello.com/c/lENdN0oc) | Offer "Add a picture" from a listing that has no images. | Doing | Hosted check passes on both sites; acceptance. |
 
 ## F6 Reference Work Management
 
@@ -200,6 +214,7 @@ not repeated here.
 | [T51](https://trello.com/c/os08ghUA) | Operator dry-run of `purge_recycle_bin` and `verify_media_integrity` on each site. | Testing | Acceptance. |
 | [T51](https://trello.com/c/os08ghUA) | Decide whether to add an orphan-file sweep. Files on disk are never deleted today. | Testing | Decision recorded in DECISIONS.md, "Archive Before A Permanent Purge". |
 | [T127](https://trello.com/c/K4u6CFFD) | [BPMC] Migrate APMC staging on `woco.dev` (`wocod` / `/srv/woco` / `worldcovers` -> `apmc` / `/srv/apmc` / `apmc`) and provision an isolated `uk.woco.dev` instance (`bpmc` user, `/srv/bpmc`, `bpmc` database, port 8001, shared nginx `log_format`, certbot TLS, independent nightly backups) plus redirect from `britishpostmarkcatalog.org` to `https://uk.woco.dev`. See [bpmc.plan](docs/devel/bpmc.plan). | Testing | `woco.dev` runs APMC cleanly under `apmc`, `hellowoco.app` stays untouched, `uk.woco.dev` serves BPMC staging with closed signup, `britishpostmarkcatalog.org` redirects to it, and isolated backups succeed for both instances. |
+| [T150](https://trello.com/c/XBsmfLV2) | Fix Django admin inline saves, audit attribution, and `Postcover` crash; add `CatalogSourceItem` to purge archive scope; fix `marking_resources`, Collection transfer, and backup/import integrity bugs. | To Do | Admin, purge archive, backup/restore, and Collection transfer regression tests pass; acceptance. |
 
 ## F11 Catalog Data Pipeline
 
@@ -248,7 +263,7 @@ and Reference Work before loading data or asking for review.
 
 | ID | Open work | State | Done when |
 |---|---|---|---|
-| [T128](https://trello.com/c/ytMtRcld) | [BPMC] Inspect one real British county catalog sample (from available county catalog sources) for pre-decimal rates, county abbreviations, non-county tiers, Reference Work citations/rights, and ASCII handling before schema changes or import to `uk.woco.dev`. See [bpmc.plan](docs/devel/bpmc.plan). | To Do | Findings and decisions are recorded, and one British county catalog is loaded and browsable on `uk.woco.dev` with verified Collections, catalog codes, and citations. |
+| [T128](https://trello.com/c/ytMtRcld) | [BPMC] Verify the BPMC catalog pipeline (`woco bccph`, `woco pmos`, `Citation.catalog_number`, `ISLES` tier, site rate units) against a real British county catalog sample and load the first county catalog to `uk.woco.dev`. See [bpmc.plan](docs/devel/bpmc.plan). | Doing | Findings and decisions are recorded, and one British county catalog is loaded and browsable on `uk.woco.dev` with verified Collections, catalog codes, and citations. |
 | [T85](https://trello.com/c/EEVZea3W) | Scope ASCC Volumes II and III. Confirm the proposed Volume III-first order, page ranges, usable source files, permission, and import logistics. | Doing | Agreed order, scope, permissions, and logistics recorded before import. |
 | [T94](https://trello.com/c/3PutrcL0) | Scope the Maine Philatelic Society data import. | Backlog | Scope recorded on the card. |
 | [T58](https://trello.com/c/MhF6jQex) | Verify a clean install of the optional bodger checkout per [PIPELINE.md](docs/devel/PIPELINE.md#optional-bodger-setup). | Testing | Install verified; acceptance. |
@@ -268,6 +283,15 @@ and Reference Work before loading data or asking for review.
 | [T79](https://trello.com/c/XLmTGnjK) | Acceptance of the faster backend test timing (MD5 test password hasher under `TESTING`). | Testing | Acceptance. |
 | [T90](https://trello.com/c/A3dTmufk) | Acceptance of the Django REST framework 3.18.3 upgrade. | Testing | Acceptance. |
 | [T125](https://trello.com/c/iMxSsa7i) | Add `WOCO_SITE_DIR` site packs (`sites/apmc` and `sites/bpmc`), move branding, Help docs, favicons, and default catalog code to site config, and show a closed-signup notice on `/auth` when a staging site has no production URL. See [bpmc.plan](docs/devel/bpmc.plan). | Testing | Existing tests pass under `sites/apmc`; new tests under `sites/bpmc` verify BPMC branding, staging closed-signup notice, fail-closed startup, and no APMC/USPCS leakage. |
+| [T129](https://trello.com/c/X1b7a2XK) | Visual refresh trial: restore focus rings, dropdown highlight contrast, and reserved image space. | Doing | Checks pass on the trial build and after deploy; acceptance. |
+| [T133](https://trello.com/c/yKY3YgQT) | Interaction basics: consistent focus ring, pressed state, reduced motion, dialogs that return focus, and a title per page. | Doing | Hosted check passes on both sites; acceptance. |
+| [T139](https://trello.com/c/8aeQeNOx) | Use plain error messages without "HTTP", status numbers, or raw client text. | Doing | Hosted check passes on both sites; acceptance. |
+| [T144](https://trello.com/c/OOM0C18p) | Readability polish: one main button color, clear result titles, badge contrast, and 44 px targets. | Doing | Hosted check passes on both sites; acceptance. |
+| [T146](https://trello.com/c/BFTYbpCh) | Remove dead backend/frontend code, obsolete commands and one-off repair scripts, and unused Python/npm dependencies. | To Do | Dead files, commands, and unused dependencies are removed; docs updated; full verification suites pass with no migrations. |
+| [T147](https://trello.com/c/mFZsQeBE) | Split backend monoliths (`views.py`, `submission_apply.py`) into packages and deduplicate shared helpers, commands, and resources. | To Do | Packages and shared mixins/helpers replace monoliths with no behavior regressions and full backend/tools tests passing. |
+| [T148](https://trello.com/c/G4hEpWhn) | Split `frontend/src/services/markings.ts` behind a barrel and deduplicate paired frontend pages after T129-T145 merges. | To Do | Markings service split lands without conflicts; page splits land cleanly after T129-T145 with frontend checks passing. |
+| [T151](https://trello.com/c/YAGHXfKq) | Harden cross-Collection direct API write permissions, staging unit helper, SPA view, `settings.py` defaults, deploy/restore scripts, transactions, and 400/404 input guards. | To Do | Permission, SPA view, transaction, and script regression tests pass; `DECISIONS.md` updated; hosted security check recorded under T3. |
+| [T152](https://trello.com/c/YrDsHqDm) | Fix broken API/frontend workflows, BPMC tier/label parity, missing database indexes, and N+1 query/request bottlenecks. | To Do | Index migration applies cleanly, regression and query-count tests pass, and APMC/BPMC hosted checks pass. |
 
 ## F13 Project Administration
 

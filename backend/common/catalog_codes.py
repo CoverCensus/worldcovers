@@ -4,11 +4,16 @@ from dataclasses import dataclass
 from typing import Any
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import BigIntegerField, Max, Model, TextField, Value
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast, Coalesce, NullIf, Substr, Trim
 
 from common.models import Citation, Submission, Cover, Marking, ReferenceWork, Region
+from common.submission_payload import (
+    is_cover_payload,
+    parse_positive_int as _parse_positive_int,
+)
 
 
 DEFAULT_REFERENCE_CODE = "APMC"
@@ -95,6 +100,14 @@ def validate_unique_catalog_code(
     return normalized
 
 
+def _existing_entry_code(subject_type: str, subject_id: int | None) -> str:
+    if subject_id is None:
+        return ""
+    model = _model_for_subject(subject_type)
+    raw = model.all_objects.filter(pk=subject_id).values_list("code", flat=True).first()
+    return normalize_catalog_code(raw)
+
+
 def suggest_for_submission(
     contrib: Submission,
     *,
@@ -104,6 +117,15 @@ def suggest_for_submission(
     existing = code_value_from_payload(payload)
     if existing and not force:
         return _suggestion_from_existing(contrib, existing)
+
+    if not force:
+        subject_type = "COVER" if _payload_is_cover(payload) else "MARKING"
+        target_code = _existing_entry_code(
+            subject_type,
+            _existing_subject_id(contrib, subject_type, payload),
+        )
+        if target_code:
+            return _suggestion_from_existing(contrib, target_code)
 
     suggestion = _build_submission_suggestion(contrib, payload)
     payload["catalog_code"] = suggestion.catalog_code
@@ -121,17 +143,22 @@ def final_code_for_submission(
     requested_code: str | None,
 ) -> CatalogCodeSuggestion:
     payload = dict(contrib.submitted_data or {})
+    subject_type = "COVER" if _payload_is_cover(payload) else "MARKING"
+    exclude_id = _existing_subject_id(contrib, subject_type, payload)
     override = normalize_catalog_code(requested_code)
     if override:
         suggestion = _suggestion_from_existing(contrib, override)
     else:
         stored = code_value_from_payload(payload)
-        suggestion = (
-            _suggestion_from_existing(contrib, stored)
-            if stored
-            else _build_submission_suggestion(contrib, payload)
-        )
-    exclude_id = _existing_subject_id(contrib, suggestion.subject_type, payload)
+        if stored:
+            suggestion = _suggestion_from_existing(contrib, stored)
+        else:
+            existing_entry_code = _existing_entry_code(subject_type, exclude_id)
+            suggestion = (
+                _suggestion_from_existing(contrib, existing_entry_code)
+                if existing_entry_code
+                else _build_submission_suggestion(contrib, payload)
+            )
     final_code = validate_unique_catalog_code(
         subject_type=suggestion.subject_type,
         code=suggestion.catalog_code,
@@ -158,10 +185,18 @@ def final_code_for_submission(
 def suggest_direct_catalog_code(payload: dict[str, Any]) -> CatalogCodeSuggestion:
     subject_type = _subject_type_from_payload(payload)
     if subject_type == "COVER":
+        edit_cover_id = _parse_positive_int(
+            payload.get("edit_cover_id") or payload.get("editCoverId")
+        )
+        existing_code = _existing_entry_code("COVER", edit_cover_id)
+        if existing_code:
+            return _suggestion_from_existing_code("COVER", existing_code)
         parent_marking = _parent_marking_from_payload(payload)
         region = _region_for_marking(parent_marking, subject_type="COVER")
         reference_code = _reference_code_for_cover(parent_marking)
-        exclude_id = _parse_positive_int(payload.get("exclude_id") or payload.get("cover_id"))
+        exclude_id = _parse_positive_int(
+            payload.get("exclude_id") or payload.get("cover_id") or edit_cover_id
+        )
         return _build_suggestion(
             subject_type="COVER",
             prefix_letter="C",
@@ -171,9 +206,17 @@ def suggest_direct_catalog_code(payload: dict[str, Any]) -> CatalogCodeSuggestio
             source="direct_cover",
         )
 
+    edit_marking_id = _parse_positive_int(
+        payload.get("edit_marking_id") or payload.get("editMarkingId")
+    )
+    existing_code = _existing_entry_code("MARKING", edit_marking_id)
+    if existing_code:
+        return _suggestion_from_existing_code("MARKING", existing_code)
     region = _region_from_payload(payload)
     reference_code = _reference_code_from_selected_payload(payload)
-    exclude_id = _parse_positive_int(payload.get("exclude_id") or payload.get("marking_id"))
+    exclude_id = _parse_positive_int(
+        payload.get("exclude_id") or payload.get("marking_id") or edit_marking_id
+    )
     return _build_suggestion(
         subject_type="MARKING",
         prefix_letter="M",
@@ -230,6 +273,9 @@ def _build_suggestion(
             f"Catalog {_model_for_subject(subject_type).__name__} code."
         )
     prefix = "{}-{}-{}".format(reference, region_abbrev, prefix_letter)
+    if transaction.get_connection().in_atomic_block:
+        # Serialize serial minting for the same Region inside an active approval transaction.
+        Region.objects.select_for_update().filter(pk=region.pk).exists()
     serial = _next_serial(
         subject_type=subject_type,
         prefix=prefix,
@@ -326,12 +372,10 @@ def _max_serial(queryset, *, code_expr, prefix) -> int:
     return row["_max"] or 0
 
 
-def _suggestion_from_existing(
-    contrib: Submission,
+def _suggestion_from_existing_code(
+    subject_type: str,
     code: str,
 ) -> CatalogCodeSuggestion:
-    payload = dict(contrib.submitted_data or {})
-    subject_type = "COVER" if _payload_is_cover(payload) else "MARKING"
     normalized = normalize_catalog_code(code)
     parts = normalized.split("-")
     reference_code = parts[0] if len(parts) >= 3 else default_reference_code()
@@ -345,6 +389,15 @@ def _suggestion_from_existing(
         subject_type=subject_type,
         source="existing",
     )
+
+
+def _suggestion_from_existing(
+    contrib: Submission,
+    code: str,
+) -> CatalogCodeSuggestion:
+    payload = dict(contrib.submitted_data or {})
+    subject_type = "COVER" if _payload_is_cover(payload) else "MARKING"
+    return _suggestion_from_existing_code(subject_type, code)
 
 
 def _model_for_subject(subject_type: str) -> type[Model]:
@@ -369,13 +422,7 @@ def _subject_type_from_payload(payload: dict[str, Any]) -> str:
 
 
 def _payload_is_cover(payload: dict[str, Any]) -> bool:
-    kind = str(payload.get("submission_kind") or payload.get("submissionKind") or "").strip().lower()
-    if kind == "cover":
-        return True
-    if kind in {"marking", "townmark", "ratemark", "auxmark"}:
-        return False
-    type_value = str(payload.get("type") or "").strip().upper()
-    return type_value in Cover.COVER_TYPE_CODES or bool(payload.get("parent_marking_id"))
+    return is_cover_payload(payload)
 
 
 def _existing_subject_id(
@@ -519,12 +566,3 @@ def _first_reference_work_id(payload: dict[str, Any]) -> int | None:
                     return value
     return _parse_positive_int(raw)
 
-
-def _parse_positive_int(value: Any) -> int | None:
-    if value in (None, ""):
-        return None
-    try:
-        parsed = int(value)
-    except (TypeError, ValueError):
-        return None
-    return parsed if parsed > 0 else None
