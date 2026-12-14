@@ -21,7 +21,7 @@ from common.audit import (
     log_cover_restored,
     log_submission_transaction,
 )
-from common.filters import CoverMarkingFilter
+from common.filters import CoverFilter, CoverMarkingFilter
 from common.models import (
     Citation,
     Cover,
@@ -30,8 +30,10 @@ from common.models import (
     CoverValuation,
     CoverVersion,
     DateSeen,
+    Image,
     Marking,
     PostOfficeRegion,
+    Submission,
     SubmissionTransaction,
 )
 from common.submission_payload import parse_positive_int
@@ -46,6 +48,7 @@ from ..permissions import (
     _get_user_assigned_regions,
     _user_is_responsible_for_cover,
     _user_is_responsible_for_marking,
+    user_assigned_collection_ids,
     user_can_review_submissions,
     user_is_responsible_for_subject,
 )
@@ -119,29 +122,64 @@ def _assigned_region_ids_for_context(user):
     return set(_get_user_assigned_regions(user).values_list("pk", flat=True))
 
 
-def _cover_is_responsible_with_assigned(cover, assigned_ids) -> bool:
+def _assigned_collection_ids_for_context(user):
+    if not user or not getattr(user, "is_authenticated", False):
+        return set()
+    if user.is_superuser:
+        return "ALL"
+    if not user_can_review_submissions(user):
+        return set()
+    return set(user_assigned_collection_ids(user))
+
+
+def _cover_is_responsible_with_assigned(cover, assigned_ids, assigned_collection_ids=None) -> bool:
     if assigned_ids == "ALL":
         return True
     if not assigned_ids:
         return False
-    region_ids = set()
-    for cm in cover.cover_markings.all():
-        post_office = cm.marking.post_office if cm.marking_id and cm.marking else None
-        region = post_office.region if post_office else None
-        if region is None:
-            return False
-        region_ids.add(region.pk)
-    return bool(region_ids) and region_ids.issubset(assigned_ids)
+    cms = list(cover.cover_markings.all())
+    if cms:
+        region_ids = set()
+        for cm in cms:
+            post_office = cm.marking.post_office if cm.marking_id and cm.marking else None
+            region = post_office.region if post_office else None
+            if region is None:
+                return False
+            region_ids.add(region.pk)
+        return bool(region_ids) and region_ids.issubset(assigned_ids)
+    if not assigned_collection_ids:
+        return False
+    sub_col_ids = getattr(cover, "_approved_submission_collection_ids", None)
+    if sub_col_ids is None:
+        sub_col_ids = set(
+            Submission.objects.filter(
+                cover_id=cover.pk,
+                status=Submission.STATUS_APPROVED,
+                collection__isnull=False,
+            ).values_list("collection_id", flat=True)
+        )
+    return bool(sub_col_ids) and sub_col_ids.issubset(assigned_collection_ids)
 
 
 def _preload_cover_fields(covers, user):
     cover_list = [c for c in covers if c is not None]
+    assigned_regions = _assigned_region_ids_for_context(user)
+    assigned_collections = _assigned_collection_ids_for_context(user)
     if not cover_list:
-        return {"assigned_region_ids": _assigned_region_ids_for_context(user)}
+        return {
+            "assigned_region_ids": assigned_regions,
+            "assigned_collection_ids": assigned_collections,
+        }
     by_id = {c.pk: c for c in cover_list}
+    all_marking_ids = set()
     for c in by_id.values():
         c._cover_dates_seen = []
         c._cover_is_removed = False
+        c._cover_thumbnail_image = None
+        c._approved_submission_collection_ids = set()
+        for cm in c.cover_markings.all():
+            if cm.marking_id:
+                all_marking_ids.add(cm.marking_id)
     for ds in DateSeen.objects.filter(
         subject_type=DateSeen.SUBJECT_COVER,
         subject_id__in=by_id,
@@ -151,14 +189,57 @@ def _preload_cover_fields(covers, user):
         "cover_id", flat=True
     ):
         by_id[cover_id]._cover_is_removed = True
-    return {"assigned_region_ids": _assigned_region_ids_for_context(user)}
+    for img in Image.objects.filter(
+        subject_type=Image.SUBJECT_COVER,
+        subject_id__in=by_id,
+    ).order_by("subject_id", "display_order", "image_id"):
+        target = by_id[img.subject_id]
+        if target._cover_thumbnail_image is None:
+            target._cover_thumbnail_image = img
+    active_marking_ids = (
+        set(Marking.objects.filter(pk__in=all_marking_ids).values_list("pk", flat=True))
+        if all_marking_ids
+        else set()
+    )
+    for c in by_id.values():
+        summary = []
+        for cm in c.cover_markings.all():
+            if cm.marking_id not in active_marking_ids:
+                continue
+            marking = cm.marking
+            po = marking.post_office if marking and marking.post_office_id else None
+            region = po.region if po is not None else None
+            summary.append(
+                {
+                    "id": marking.pk,
+                    "type": marking.type,
+                    "inscription_txt": marking.inscription_txt or "",
+                    "town": po.name if po is not None else "",
+                    "state": (region.abbrev or region.name or "") if region is not None else "",
+                    "is_backstamp": bool(cm.is_backstamp),
+                    "placement": cm.placement or "",
+                }
+            )
+        c._cover_markings_summary = summary
+    unlinked_ids = [cid for cid, c in by_id.items() if not list(c.cover_markings.all())]
+    if unlinked_ids:
+        for cid, col_id in Submission.objects.filter(
+            cover_id__in=unlinked_ids,
+            status=Submission.STATUS_APPROVED,
+            collection__isnull=False,
+        ).values_list("cover_id", "collection_id"):
+            by_id[cid]._approved_submission_collection_ids.add(col_id)
+    return {
+        "assigned_region_ids": assigned_regions,
+        "assigned_collection_ids": assigned_collections,
+    }
 
 
 class CoverV2ViewSet(AuditedEntryMixin, viewsets.ModelViewSet):
     serializer_class = CoverSerializer
     permission_classes = [IsEditorOrAdminWrite, IsResponsibleForCover]
     filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
-    filterset_fields = ["color", "type", "has_adhesive", "is_institutional"]
+    filterset_class = CoverFilter
     ordering_fields = ["id", "code", "created_date"]
     ordering = ["id"]
     # No raw DELETE: removing a cover goes through POST /covers/<pk>/remove/.
@@ -249,19 +330,29 @@ class CoverV2ViewSet(AuditedEntryMixin, viewsets.ModelViewSet):
         else:
             assigned_regions = _get_user_assigned_regions(user)
             assigned_ids = set(assigned_regions.values_list("pk", flat=True))
-            if not assigned_ids:
+            assigned_col_ids = set(user_assigned_collection_ids(user))
+            if not assigned_ids and not assigned_col_ids:
                 items = []
                 page = self.paginate_queryset(qs.none())
             else:
                 candidates = list(
                     qs.filter(
-                        cover_markings__marking__post_office__post_office_regions__region__in=assigned_regions
+                        Q(
+                            cover_markings__marking__post_office__post_office_regions__region__in=assigned_regions
+                        )
+                        | Q(
+                            cover_markings__isnull=True,
+                            submissions__status=Submission.STATUS_APPROVED,
+                            submissions__collection_id__in=assigned_col_ids,
+                        )
                     ).distinct()
                 )
                 eligible = [
                     cover
                     for cover in candidates
-                    if _cover_is_responsible_with_assigned(cover, assigned_ids)
+                    if _cover_is_responsible_with_assigned(
+                        cover, assigned_ids, assigned_col_ids
+                    )
                 ]
                 page = self.paginate_queryset(eligible)
                 items = list(page) if page is not None else eligible

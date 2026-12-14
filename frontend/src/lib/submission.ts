@@ -182,6 +182,7 @@ const submittedDataFields = {
   parent_marking_id: field(number, "marking_id"), cover_id: field(number),
   edit_cover_id: field(number), edit_cover_marking_id: field(number),
   materialized_cover_marking_id: field(number, "cover_marking_id", "coverMarkingId"),
+  materialized_cover_marking_ids: field(array(number)),
   source_marking_image_id: field(number), source_marking_image_position: field(number),
   routing_deferred: field(boolean), requires_catalog_marking: field(boolean), requires_catalog_office: field(boolean),
   catalog_code: field(text, "code"), catalog_code_source: field(text),

@@ -29,6 +29,7 @@ from common.models import (
     Marking,
     Region,
     Submission,
+    SubmissionBatch,
     SubmissionTransaction,
 )
 from common.submission_apply import (
@@ -47,6 +48,7 @@ from common.submission_payload import (
     is_truthy,
     normalize_storage_filename,
     parse_int,
+    parse_positive_int,
     storage_key_matches,
 )
 
@@ -119,6 +121,21 @@ def _resolve_submission_state_value(data) -> str:
         routed = _region_routing_value_from_post_office(marking.post_office)
         if routed:
             return routed
+    edit_cover_id = parse_positive_int(data.get("edit_cover_id") or data.get("editCoverId"))
+    if edit_cover_id is not None:
+        cover = (
+            Cover.all_objects.filter(pk=edit_cover_id)
+            .prefetch_related("cover_markings__marking__post_office__post_office_regions__region")
+            .first()
+        )
+        if cover is not None:
+            cms = list(cover.cover_markings.all())
+            cms.sort(key=lambda cm: (0 if cm.marking and cm.marking.type == "TOWNMARK" else 1, cm.pk))
+            for cm in cms:
+                if cm.marking and cm.marking.post_office:
+                    routed = _region_routing_value_from_post_office(cm.marking.post_office)
+                    if routed:
+                        return routed
     return ""
 
 
@@ -153,17 +170,6 @@ def _resolve_collection_for_submission(
         region = Region.primary_for_state_term(state_value)
         if region:
             collection = Collection.objects.filter(region=region, is_active=True).first()
-
-    if collection is None and is_draft and is_cover_submission:
-        collection = (
-            Collection.objects.filter(is_active=True)
-            .select_related("region")
-            .order_by("pk")
-            .first()
-        )
-        if collection and collection.region_id and not effective_state:
-            r = collection.region
-            effective_state = (r.abbrev or "").strip() or (r.name or "").strip()
 
     return region, collection, effective_state
 
@@ -870,6 +876,31 @@ def handle_submission_post(request):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+    batch = None
+    batch_raw = data.get("batch_id")
+    if batch_raw in (None, ""):
+        batch_raw = data.get("batchId")
+    if batch_raw not in (None, ""):
+        batch_pk = parse_positive_int(batch_raw)
+        if batch_pk is None:
+            return Response(
+                {"detail": "Invalid batch_id."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        batch = SubmissionBatch.objects.filter(
+            pk=batch_pk, contributor=request.user
+        ).first()
+        if batch is None:
+            return Response(
+                {"detail": "Submission batch not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        if batch.status != SubmissionBatch.STATUS_DRAFT:
+            return Response(
+                {"detail": "Cannot modify submissions in a submitted batch."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
     abandon_draft = is_truthy(data.get("abandon_draft") or data.get("abandonDraft"))
     if abandon_draft:
         if edit_pk is None:
@@ -890,7 +921,7 @@ def handle_submission_post(request):
         sd = contrib.submitted_data or {}
         is_cover_draft = _submitted_data_is_cover(sd)
         is_marking_edit_draft = bool(sd.get("edit_marking_id"))
-        if not (is_cover_draft or is_marking_edit_draft):
+        if not (is_cover_draft or is_marking_edit_draft or contrib.batch_id is not None):
             return Response(
                 {"detail": "This draft type cannot be abandoned via this endpoint."},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -906,6 +937,7 @@ def handle_submission_post(request):
                     "submission_id": contrib.pk,
                     "status": contrib.status,
                     "collection_id": contrib.collection_id,
+                    "batch_id": contrib.batch_id,
                     "submitted_data": contrib.submitted_data,
                 },
                 after_payload={},
@@ -914,15 +946,26 @@ def handle_submission_post(request):
             contrib.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+    if batch is not None and not is_draft:
+        return Response(
+            {
+                "detail": (
+                    "Batch submissions must be saved as drafts and submitted "
+                    "through the batch submit endpoint."
+                )
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
     routing_state = _resolve_submission_state_value(data)
     region, collection, state_value = _resolve_collection_for_submission(
         state_value=routing_state,
         is_draft=is_draft,
         is_cover_submission=is_cover_submission,
     )
-    routing_deferred = is_draft and is_cover_submission and not routing_state
+    routing_deferred = is_draft and collection is None and not routing_state
 
-    if collection is None:
+    if collection is None and not routing_deferred:
         if not routing_state:
             return Response(
                 {"detail": "state is required to route the submission to a Collection."},
@@ -1035,6 +1078,8 @@ def handle_submission_post(request):
         "existing_image_descriptions",
         "edit_submission_id",
         "editSubmissionId",
+        "batch_id",
+        "batchId",
         "removed_existing_image_keys",
         "image_order",
         "save_as_draft",
@@ -1101,15 +1146,15 @@ def handle_submission_post(request):
             value_filter = Q(submitted_data__edit_marking_id=epi_str)
             if epi_int is not None:
                 value_filter |= Q(submitted_data__edit_marking_id=epi_int)
-            existing_draft = (
-                Submission.objects.filter(
-                    contributor=request.user,
-                    status=Submission.STATUS_DRAFT,
-                )
-                .filter(value_filter)
-                .order_by("-modified_date")
-                .first()
-            )
+            existing_draft_qs = Submission.objects.filter(
+                contributor=request.user,
+                status=Submission.STATUS_DRAFT,
+            ).filter(value_filter)
+            if batch is not None:
+                existing_draft_qs = existing_draft_qs.filter(batch=batch)
+            else:
+                existing_draft_qs = existing_draft_qs.filter(batch__isnull=True)
+            existing_draft = existing_draft_qs.order_by("-modified_date").first()
             if existing_draft is not None:
                 edit_pk = existing_draft.pk
 
@@ -1135,6 +1180,21 @@ def handle_submission_post(request):
                     else "Draft, pending, or returned submission not found or not editable."
                 )
                 return Response({"detail": detail}, status=status.HTTP_404_NOT_FOUND)
+            if batch is not None and contrib.batch_id not in (None, batch.pk):
+                return Response(
+                    {"detail": "Submission belongs to a different batch."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if (
+                transition_to_pending
+                and contrib.batch_id is not None
+                and contrib.batch is not None
+                and contrib.batch.status == SubmissionBatch.STATUS_DRAFT
+            ):
+                return Response(
+                    {"detail": "Submit this draft through its submission batch."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             existing_sd = dict(contrib.submitted_data or {})
             if "reference_work_ids" in citation_data:
                 for key in CITATION_ID_KEYS:
@@ -1185,6 +1245,8 @@ def handle_submission_post(request):
             else:
                 _clear_replaced_marking_date_boundaries(existing_sd, submitted_data)
             existing_sd.update(submitted_data)
+            if not routing_deferred and collection is not None:
+                existing_sd.pop("routing_deferred", None)
             draft_edit_marking_id = parse_int(existing_sd.get("edit_marking_id"))
             if not is_cover_submission and draft_edit_marking_id is not None:
                 _keep_marking_images_on_edit(existing_sd, draft_edit_marking_id)
@@ -1220,6 +1282,9 @@ def handle_submission_post(request):
                 contrib.collection = collection
                 contrib.modified_by = request.user
                 update_fields = ["submitted_data", "collection", "modified_date", "modified_by"]
+                if batch is not None and contrib.batch_id is None:
+                    contrib.batch = batch
+                    update_fields.append("batch")
                 if transition_to_pending:
                     contrib.status = Submission.STATUS_PENDING
                     contrib.reviewer = None
@@ -1327,6 +1392,7 @@ def handle_submission_post(request):
         with transaction.atomic():
             contrib = Submission.objects.create(
                 contributor=request.user,
+                batch=batch,
                 collection=collection,
                 submitted_data=submitted_data,
                 status=Submission.STATUS_DRAFT if is_draft else Submission.STATUS_PENDING,

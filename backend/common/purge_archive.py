@@ -77,6 +77,15 @@ def collect_scope(marking_ids, cover_ids) -> list[ScopeEntry]:
     )
     images = catalog.Image.objects.filter(subject)
     links = Q(marking_id__in=marking_ids) | Q(cover_id__in=cover_ids)
+    deleted_sub_links = catalog.SubmissionLink.objects.filter(
+        links
+        | Q(cover_submission__marking_id__in=marking_ids)
+        | Q(marking_submission__marking_id__in=marking_ids)
+    )
+    relinked_sub_links = catalog.SubmissionLink.objects.filter(
+        Q(cover_marking__marking_id__in=marking_ids)
+        | Q(cover_marking__cover_id__in=cover_ids)
+    ).exclude(pk__in=deleted_sub_links.values("pk"))
     return [
         ("common.marking", DELETED, catalog.Marking.all_objects.filter(pk__in=marking_ids)),
         ("common.cover", DELETED, catalog.Cover.all_objects.filter(pk__in=cover_ids)),
@@ -84,14 +93,14 @@ def collect_scope(marking_ids, cover_ids) -> list[ScopeEntry]:
          catalog.MarkingRecycleBin.objects.filter(marking_id__in=marking_ids)),
         ("common.coverrecyclebin", DELETED,
          catalog.CoverRecycleBin.objects.filter(cover_id__in=cover_ids)),
-        # Submission's only catalog foreign key is its Marking; a Cover
-        # submission names its Cover inside submitted_data, which no delete
-        # follows, so cover_ids add no Submission rows here.
+        # Marking Submissions cascade via marking_id; Cover Submissions keep
+        # their audit row with cover set to NULL (handled under RELINKED below).
         ("common.submission", DELETED,
          catalog.Submission.objects.filter(marking_id__in=marking_ids)),
         ("common.submissionrecyclebin", DELETED,
          catalog.SubmissionRecycleBin.objects.filter(submission__marking_id__in=marking_ids)),
         ("common.covermarking", DELETED, catalog.CoverMarking.objects.filter(links)),
+        ("common.submissionlink", DELETED, deleted_sub_links),
         ("common.markingversion", DELETED,
          catalog.MarkingVersion.objects.filter(marking_id__in=marking_ids)),
         ("common.coverversion", DELETED,
@@ -101,6 +110,11 @@ def collect_scope(marking_ids, cover_ids) -> list[ScopeEntry]:
         ("common.image", DELETED, images),
         ("common.dateseen", DELETED, catalog.DateSeen.objects.filter(subject)),
         ("common.citation", DELETED, catalog.Citation.objects.filter(subject)),
+        ("common.submission", RELINKED,
+         catalog.Submission.objects.filter(cover_id__in=cover_ids).exclude(
+             marking_id__in=marking_ids
+         )),
+        ("common.submissionlink", RELINKED, relinked_sub_links),
         ("common.submissiontransaction", RELINKED,
          catalog.SubmissionTransaction.objects.filter(
              links | Q(submission__marking_id__in=marking_ids))),

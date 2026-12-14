@@ -46,16 +46,19 @@ def submission_target(submission: Submission) -> SubmissionTarget | None:
         else {}
     )
     if _is_cover_payload(submitted_data):
-        cover_id = _first_positive_int(
-            submitted_data,
-            (
-                "cover_id",
-                "coverId",
-                "edit_cover_id",
-                "editCoverId",
-                "materialized_cover_id",
-                "materializedCoverId",
-            ),
+        cover_id = (
+            _parse_positive_int(submission.cover_id)
+            or _first_positive_int(
+                submitted_data,
+                (
+                    "cover_id",
+                    "coverId",
+                    "edit_cover_id",
+                    "editCoverId",
+                    "materialized_cover_id",
+                    "materializedCoverId",
+                ),
+            )
         )
         if cover_id is None:
             return None
@@ -139,7 +142,7 @@ def consolidate_superseded_submissions(
                 **{f"submitted_data__{key}": tid_str}
             )
     else:
-        target_q = Q()
+        target_q = Q(cover_id=tid_int)
         for key in (
             "cover_id",
             "coverId",

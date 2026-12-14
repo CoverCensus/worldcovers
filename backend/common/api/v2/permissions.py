@@ -87,13 +87,16 @@ def _user_is_responsible_for_marking(user, marking):
 
 def _user_is_responsible_for_cover(user, cover):
     """
-    A cover has no region of its own; its regions are derived from the markings
-    linked to it (CoverMarking -> Marking -> post_office -> region). An editor
-    is responsible for the whole cover only if every one of those regions is in
-    their assigned regions. This prevents an editor from removing a multi-state
-    cover through one assigned marking while lacking authority over its other
-    markings. A cover with no linked markings has no region, so only a
-    superuser can act on it.
+    A cover's regions are derived from the markings linked to it
+    (CoverMarking -> Marking -> post_office -> region). An editor is
+    responsible for the whole cover only if every one of those regions is in
+    their assigned regions.
+
+    When an approved Cover has no CoverMarking rows yet (for example, it was
+    approved before its sibling Marking Submissions in a reverse-workflow
+    batch), fall back to the Collection(s) of its approved Cover Submissions.
+    A Cover with neither linked Markings nor an approved Submission remains
+    superuser-only.
     """
     if not user or not user.is_authenticated:
         return False
@@ -104,19 +107,34 @@ def _user_is_responsible_for_cover(user, cover):
     assigned_ids = set(
         _get_user_assigned_regions(user).values_list("pk", flat=True)
     )
-    if not assigned_ids:
+    assigned_collection_ids = user_assigned_collection_ids(user)
+    if not assigned_ids and not assigned_collection_ids:
         return False
-    region_ids = set()
-    for cm in cover.cover_markings.select_related("marking__post_office").all():
-        post_office = cm.marking.post_office if cm.marking else None
-        # PostOffice.region is a property resolving the most-recent active region.
-        region = post_office.region if post_office else None
-        if region is None:
+    cms = list(cover.cover_markings.select_related("marking__post_office").all())
+    if cms:
+        if not assigned_ids:
             return False
-        region_ids.add(region.pk)
-    if not region_ids:
+        region_ids = set()
+        for cm in cms:
+            post_office = cm.marking.post_office if cm.marking else None
+            # PostOffice.region is a property resolving the most-recent active region.
+            region = post_office.region if post_office else None
+            if region is None:
+                return False
+            region_ids.add(region.pk)
+        return bool(region_ids) and region_ids.issubset(assigned_ids)
+    if not assigned_collection_ids:
         return False
-    return region_ids.issubset(assigned_ids)
+    approved_collection_ids = set(
+        Submission.objects.filter(
+            cover_id=cover.pk,
+            status=Submission.STATUS_APPROVED,
+            collection__isnull=False,
+        ).values_list("collection_id", flat=True)
+    )
+    if not approved_collection_ids:
+        return False
+    return approved_collection_ids.issubset(assigned_collection_ids)
 
 
 class IsSuperuser(BasePermission):

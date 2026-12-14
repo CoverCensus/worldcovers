@@ -100,6 +100,8 @@ from .models import (
     Collection,
     CollectionAssignment,
     Submission,
+    SubmissionBatch,
+    SubmissionLink,
     SubmissionTransaction,
     FAQEntry,
 )
@@ -830,12 +832,44 @@ class CustomUserAdmin(DjangoUserAdmin):
 
 # ========== SUBMISSION ADMIN ==========
 
+@admin.register(SubmissionBatch)
+class SubmissionBatchAdmin(TimestampedModelAdmin):
+    list_display = ["id", "contributor", "status", "created_date", "modified_date"]
+    list_filter = ["status"]
+    search_fields = ["contributor__username", "notes"]
+    readonly_fields = ["created_date", "modified_date", "created_by", "modified_by"]
+
+
+@admin.register(SubmissionLink)
+class SubmissionLinkAdmin(TimestampedModelAdmin):
+    list_display = [
+        "id",
+        "batch",
+        "cover_submission",
+        "cover",
+        "marking_submission",
+        "marking",
+        "is_backstamp",
+        "cover_marking",
+    ]
+    list_filter = ["is_backstamp"]
+    raw_id_fields = [
+        "batch",
+        "cover_submission",
+        "cover",
+        "marking_submission",
+        "marking",
+        "cover_marking",
+    ]
+    readonly_fields = ["created_date", "modified_date", "created_by", "modified_by"]
+
+
 @admin.register(Submission)
 class SubmissionAdmin(TimestampedModelAdmin):
-    list_display = ["id", "contributor", "status", "get_state", "get_town", "reviewer", "created_date"]
+    list_display = ["id", "contributor", "batch", "status", "get_state", "get_town", "reviewer", "created_date"]
     list_filter = ["status"]
     search_fields = ["contributor__username", "submitted_data"]
-    readonly_fields = ["created_date", "modified_date", "created_by", "modified_by", "marking"]
+    readonly_fields = ["created_date", "modified_date", "created_by", "modified_by", "marking", "cover"]
     actions = ["reject_submissions"]
 
     def get_state(self, obj):

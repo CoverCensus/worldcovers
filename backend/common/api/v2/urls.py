@@ -48,6 +48,7 @@ router.register(r"cover-valuations", views.CoverValuationViewSet, basename="cove
 
 # Moderation, governance, admin
 router.register(r"submissions", views.SubmissionViewSet, basename="submission")
+router.register(r"submission-batches", views.SubmissionBatchViewSet, basename="submission-batch")
 router.register(r"collections", views.CollectionViewSet, basename="collection")
 
 urlpatterns = [

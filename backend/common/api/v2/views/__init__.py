@@ -33,6 +33,7 @@ from .markings import (
     MarkingViewSet,
     _marking_list_queryset,
 )
+from .submission_batches import SubmissionBatchViewSet
 from .submission_review import (
     SubmissionViewSet,
     _SubmissionNotApplied,
@@ -67,6 +68,7 @@ __all__ = [
     "ReferenceWorkViewSet",
     "RegionViewSet",
     "ShapeViewSet",
+    "SubmissionBatchViewSet",
     "SubmissionViewSet",
     "_SubmissionNotApplied",
     "_approve_submission",

@@ -58,7 +58,9 @@ def apply_cover_submission_to_catalog(contrib) -> dict:
     payload = contrib.submitted_data or {}
     actor = contrib.contributor
 
-    # Parent marking: the form sends both parent_marking_id and marking_id.
+    # Parent marking: legacy submissions send parent_marking_id or marking_id.
+    # Reverse-workflow submissions use SubmissionLink rows (and may be approved
+    # before sibling Marking Submissions, leaving parent_marking=None here).
     parent_id = None
     for k in ("parent_marking_id", "marking_id", "marking"):
         raw = payload.get(k)
@@ -69,18 +71,21 @@ def apply_cover_submission_to_catalog(contrib) -> dict:
             break
         except (TypeError, ValueError):
             continue
-    if parent_id is None:
+
+    edit_cover_id = _parse_int(payload.get("edit_cover_id") or payload.get("editCoverId"))
+    parent_marking = None
+    if parent_id is not None:
+        # all_objects so a recycle-binned parent still resolves (mirrors
+        # _resolve_parent_marking_post_office in common/api/v2/views.py).
+        try:
+            parent_marking = Marking.all_objects.get(pk=parent_id)
+        except Marking.DoesNotExist:
+            raise SubmissionApplyError("Unknown parent marking id: {}".format(parent_id))
+    elif edit_cover_id is None and contrib.batch_id is None and not contrib.cover_links.exists():
         raise SubmissionApplyError(
             "parent_marking_id (or marking_id) is required for a cover submission."
         )
-    # all_objects so a recycle-binned parent still resolves (mirrors
-    # _resolve_parent_marking_post_office in common/api/v2/views.py).
-    try:
-        parent_marking = Marking.all_objects.get(pk=parent_id)
-    except Marking.DoesNotExist:
-        raise SubmissionApplyError("Unknown parent marking id: {}".format(parent_id))
 
-    edit_cover_id = _parse_int(payload.get("edit_cover_id") or payload.get("editCoverId"))
     if edit_cover_id is not None:
         return _apply_cover_edit(
             contrib,
@@ -130,28 +135,30 @@ def apply_cover_submission_to_catalog(contrib) -> dict:
     cover.full_clean(exclude=["code"])
     cover.save()
 
-    is_backstamp = _coerce_optional_bool(payload, "is_backstamp", False)
-    placement = payload.get("placement")
-    if isinstance(placement, str):
-        placement = placement.strip() or None
-    else:
-        placement = None
-    comment_raw = payload.get("contributor_comment") or payload.get("comment_for_editor") or ""
-    comment = comment_raw.strip() if isinstance(comment_raw, str) else str(comment_raw).strip()
+    cover_marking = None
+    if parent_marking is not None:
+        is_backstamp = _coerce_optional_bool(payload, "is_backstamp", False)
+        placement = payload.get("placement")
+        if isinstance(placement, str):
+            placement = placement.strip() or None
+        else:
+            placement = None
+        comment_raw = payload.get("contributor_comment") or payload.get("comment_for_editor") or ""
+        comment = comment_raw.strip() if isinstance(comment_raw, str) else str(comment_raw).strip()
 
-    cover_marking, _created = CoverMarking.objects.get_or_create(
-        cover=cover,
-        marking=parent_marking,
-        defaults=dict(
-            is_backstamp=bool(is_backstamp),
-            placement=placement,
-            contributor_comment=comment or None,
-            review_status=CoverMarking.REVIEW_APPROVED,
-            reviewed_at=timezone.now(),
-            created_by=actor,
-            modified_by=actor,
-        ),
-    )
+        cover_marking, _created = CoverMarking.objects.get_or_create(
+            cover=cover,
+            marking=parent_marking,
+            defaults=dict(
+                is_backstamp=bool(is_backstamp),
+                placement=placement,
+                contributor_comment=comment or None,
+                review_status=CoverMarking.REVIEW_APPROVED,
+                reviewed_at=timezone.now(),
+                created_by=actor,
+                modified_by=actor,
+            ),
+        )
 
     _sync_cover_date_seen(cover.pk, payload, actor)
 
@@ -175,7 +182,8 @@ def apply_cover_submission_to_catalog(contrib) -> dict:
     # AFTER _sync_images on purpose: that function reconciles the cover's
     # images against the full desired set and deletes anything not in it, so a
     # row repointed beforehand would be removed again.
-    _repoint_source_marking_image(payload, cover.pk, parent_marking.pk, actor)
+    if parent_marking is not None:
+        _repoint_source_marking_image(payload, cover.pk, parent_marking.pk, actor)
     _sync_citations("COVER", cover.pk, payload, actor)
     _sync_cover_valuation(cover.pk, payload, actor)
 
@@ -274,56 +282,57 @@ def _apply_cover_edit(
     cover.full_clean(exclude=["code"])
     cover.save()
 
-    # Resolve the existing link. Prefer the explicit cover_marking_id, fall back
-    # to the (cover, parent_marking) pair. NOT get_or_create: a missing link is
-    # a real error for an edit, and creating one risks a second link.
+    # Resolve the existing link when the legacy single-parent edit flow sent
+    # edit_cover_marking_id or parent_marking. Reverse-workflow Cover edits
+    # manage links via SubmissionLink rows instead, so both may be None.
     cover_marking = None
-    if cover_marking_id is not None:
-        cover_marking = CoverMarking.objects.filter(pk=cover_marking_id).first()
-    if cover_marking is None:
-        cover_marking = CoverMarking.objects.filter(
-            cover=cover, marking=parent_marking
-        ).first()
-    if cover_marking is None:
-        raise SubmissionApplyError(
-            "No CoverMarking link found for cover {} and marking {}.".format(
-                cover.pk, parent_marking.pk
+    if cover_marking_id is not None or parent_marking is not None:
+        if cover_marking_id is not None:
+            cover_marking = CoverMarking.objects.filter(pk=cover_marking_id).first()
+        if cover_marking is None and parent_marking is not None:
+            cover_marking = CoverMarking.objects.filter(
+                cover=cover, marking=parent_marking
+            ).first()
+        if cover_marking is None:
+            raise SubmissionApplyError(
+                "No CoverMarking link found for cover {} and marking {}.".format(
+                    cover.pk, parent_marking.pk if parent_marking is not None else "unknown"
+                )
             )
-        )
 
-    cover_marking.is_backstamp = bool(
-        _coerce_optional_bool(payload, "is_backstamp", cover_marking.is_backstamp)
-    )
-    if "placement" in payload:
-        raw_placement = payload.get("placement")
-        cover_marking.placement = (
-            (raw_placement.strip() or None)
-            if isinstance(raw_placement, str)
-            else None
+        cover_marking.is_backstamp = bool(
+            _coerce_optional_bool(payload, "is_backstamp", cover_marking.is_backstamp)
         )
-    if "contributor_comment" in payload or "comment_for_editor" in payload:
-        comment_raw = (
-            payload.get("contributor_comment")
-            or payload.get("comment_for_editor")
-            or ""
+        if "placement" in payload:
+            raw_placement = payload.get("placement")
+            cover_marking.placement = (
+                (raw_placement.strip() or None)
+                if isinstance(raw_placement, str)
+                else None
+            )
+        if "contributor_comment" in payload or "comment_for_editor" in payload:
+            comment_raw = (
+                payload.get("contributor_comment")
+                or payload.get("comment_for_editor")
+                or ""
+            )
+            comment = (
+                comment_raw.strip()
+                if isinstance(comment_raw, str)
+                else str(comment_raw).strip()
+            )
+            cover_marking.contributor_comment = comment or None
+        cover_marking.modified_by = actor
+        # Do NOT touch review_status / reviewer / reviewed_at / created_by here; the
+        # approve view backfills reviewer / review_notes / reviewed_at.
+        cover_marking.save(
+            update_fields=[
+                "is_backstamp",
+                "placement",
+                "contributor_comment",
+                "modified_by",
+            ]
         )
-        comment = (
-            comment_raw.strip()
-            if isinstance(comment_raw, str)
-            else str(comment_raw).strip()
-        )
-        cover_marking.contributor_comment = comment or None
-    cover_marking.modified_by = actor
-    # Do NOT touch review_status / reviewer / reviewed_at / created_by here; the
-    # approve view backfills reviewer / review_notes / reviewed_at.
-    cover_marking.save(
-        update_fields=[
-            "is_backstamp",
-            "placement",
-            "contributor_comment",
-            "modified_by",
-        ]
-    )
 
     _sync_cover_date_seen(cover.pk, payload, actor)
     # Same carried-image rule as the create path (workspace issues.md #181):
@@ -342,7 +351,8 @@ def _apply_cover_edit(
             metas_keys=cover_metas_keys,
             tags_key="cover_image_tags",
         )
-    _repoint_source_marking_image(payload, cover.pk, parent_marking.pk, actor)
+    if parent_marking is not None:
+        _repoint_source_marking_image(payload, cover.pk, parent_marking.pk, actor)
     _sync_citations("COVER", cover.pk, payload, actor)
     _sync_cover_valuation(cover.pk, payload, actor)
 

@@ -10,7 +10,7 @@ from django.db.models import Q
 from rest_framework import filters
 from rest_framework.exceptions import ValidationError as DRFValidationError
 
-from .models import Citation, Submission, CoverMarking, Marking, MarkingType, Region, Shape
+from .models import Citation, Cover, CoverMarking, DateSeen, Marking, MarkingType, Region, Shape, Submission
 
 
 def regions_matching_state_term(value):
@@ -417,6 +417,74 @@ class MarkingListFilter(django_filters.FilterSet):
         return queryset.filter(pk__in=cited_marking_ids)
 
 
+class CoverFilter(django_filters.FilterSet):
+    """Search and filter Covers for the reverse workflow and catalog API."""
+
+    q = django_filters.CharFilter(method="filter_q", label="Search")
+    state = django_filters.CharFilter(method="filter_by_state", label="State/Region")
+    town = django_filters.CharFilter(
+        field_name="cover_markings__marking__post_office__name",
+        lookup_expr="icontains",
+        distinct=True,
+        label="Town (linked marking post office contains)",
+    )
+    year = django_filters.NumberFilter(method="filter_by_year", label="Cover year")
+
+    class Meta:
+        model = Cover
+        fields = ["color", "type", "has_adhesive", "is_institutional"]
+
+    @staticmethod
+    def filter_q(queryset, name, value):
+        text = str(value or "").strip()
+        if not text:
+            return queryset
+        predicate = (
+            Q(code__icontains=text)
+            | Q(description__icontains=text)
+            | Q(cover_markings__marking__inscription_txt__icontains=text)
+            | Q(cover_markings__marking__post_office__name__icontains=text)
+            | Q(cover_markings__marking__post_office__post_office_regions__region__name__icontains=text)
+            | Q(cover_markings__marking__post_office__post_office_regions__region__abbrev__icontains=text)
+        )
+        if text.isascii() and text.isdigit() and len(text) <= 9:
+            num = int(text)
+            predicate |= Q(pk=num)
+            if 1 <= num <= 9999:
+                year_cover_ids = DateSeen.objects.filter(
+                    subject_type=DateSeen.SUBJECT_COVER,
+                    date_year=num,
+                ).values("subject_id")
+                predicate |= Q(pk__in=year_cover_ids)
+        return queryset.filter(predicate).distinct()
+
+    @staticmethod
+    def filter_by_state(queryset, name, value):
+        if not str(value or "").strip():
+            return queryset
+        regions = regions_matching_state_term(value)
+        return queryset.filter(
+            Q(cover_markings__marking__post_office__post_office_regions__region__in=regions)
+            | Q(
+                submissions__status=Submission.STATUS_APPROVED,
+                submissions__collection__region__in=regions,
+            )
+        ).distinct()
+
+    @staticmethod
+    def filter_by_year(queryset, name, value):
+        if value is None:
+            return queryset
+        year = int(value)
+        if not (1 <= year <= 9999):
+            raise DRFValidationError({name: "Year must be between 1 and 9999."})
+        cover_ids = DateSeen.objects.filter(
+            subject_type=DateSeen.SUBJECT_COVER,
+            date_year=year,
+        ).values("subject_id")
+        return queryset.filter(pk__in=cover_ids)
+
+
 class CoverMarkingFilter(django_filters.FilterSet):
     """Filters for CoverMarking list/detail.
 
@@ -487,12 +555,23 @@ class SubmissionListFilter(django_filters.FilterSet):
             ("all", "All"),
         ),
     )
+    batch = django_filters.NumberFilter(field_name="batch_id", label="Batch ID")
+    exclude_batch_drafts = django_filters.BooleanFilter(
+        method="filter_exclude_batch_drafts",
+        label="Exclude drafts belonging to a batch",
+    )
 
     class Meta:
         model = Submission
         # Preserves the viewset's previous `filterset_fields = ["status"]`
         # exactly -- an auto-built ChoiceFilter validated against STATUS_CHOICES.
         fields = ["status"]
+
+    @staticmethod
+    def filter_exclude_batch_drafts(queryset, name, value):
+        if value:
+            return queryset.exclude(status=Submission.STATUS_DRAFT, batch__isnull=False)
+        return queryset
 
     @staticmethod
     def filter_q(queryset, name, value):

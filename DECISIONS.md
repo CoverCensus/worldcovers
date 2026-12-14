@@ -67,8 +67,11 @@ not establish responsibility for a Collection.
 [Image API](backend/common/api/v2/views/images.py) and
 [image write tests](backend/common/tests/test_image_write_permissions.py).
 
-The [T20 decision](https://trello.com/c/yEfLz6cC) keeps existing-record linking
-restricted to Editors and Administrators; Contributor linking was declined.
+The [T20 decision](https://trello.com/c/yEfLz6cC) keeps direct unreviewed
+existing-record linking (`POST /api/v2/cover-markings/` and link removal)
+restricted to Editors and Administrators. Contributors may propose links
+between an existing Cover and an existing Marking inside a reviewed Cover edit
+Submission through `SubmissionLink`, which applies only upon Editor approval.
 
 **Open work:** [T37](ISSUE.md#f3-submission-workflow) covers related image and
 destination workflows, not approval to widen access.
@@ -96,6 +99,53 @@ and permissions.
 
 **Open work:** [T41](ISSUE.md#f3-submission-workflow) covers further rescind and
 inactivity rules. Do not invent an expiry period or automatic deletion rule.
+
+## Submit Covers And Markings Together In A Batch, Approve Each
+
+**Do:** Group multi-Entry drafts in `SubmissionBatch` and proposed
+Cover-to-Marking associations in `SubmissionLink`. Require at least one side of
+every `SubmissionLink` to be a `Submission` (enforced by database constraints)
+so no association bypasses review. Allow `Submission.collection` to be `NULL`
+only while `status == "draft"`, and resolve every child `Collection` and
+validate every child atomically on `POST /api/v2/submission-batches/{id}/submit/`.
+Allow Editors to approve a batch's Cover and Marking Submissions in any order:
+approving a Cover creates the `Cover` immediately and materializes `CoverMarking`
+rows for already-published Markings; approving each sibling Marking later
+auto-creates its `CoverMarking` row, refreshes `Marking` date bounds, and logs
+a `CoverVersion` and `SubmissionTransaction`. Keep responsible Editor access on
+an unlinked approved Cover via its approved creating Submission's `Collection`.
+Warn an Editor who rejects the last pending Marking for an unlinked approved
+Cover. Allow Editors to submit and bulk-approve an entire batch in one flow
+(ordering Markings before Covers in `bulk-approve` while enforcing per-row
+Collection scoping); keep outside Contributor Submissions individually reviewed.
+Route each Cover Submission to its first linked Townmark's Collection by default
+and honor an explicit Region choice among its linked Markings' Regions when a
+Cover spans multiple Collections.
+
+**Don't:** Allow published-to-published `SubmissionLink` rows without a
+`Submission` side, assign an arbitrary fallback `Collection` to an unrouted
+draft, let one Editor bulk-approve Submissions outside their assigned
+Collections, or skip `purge_archive.collect_scope` coverage for new foreign
+keys pointing at `Cover`, `Marking`, `CoverMarking`, or `Submission`.
+
+**Why:** Contributors prefer entering Covers first and submitting related
+Covers and Markings in one pass instead of waiting for multiple approval rounds.
+Separate per-Entry moderation preserves careful Editor review for Contributor
+work while letting Editors fast-track their own batches safely.
+
+**Evidence:** [Models](backend/common/models.py) (`SubmissionBatch`,
+`SubmissionLink`, `Submission`), [batch API](backend/common/api/v2/views/submission_batches.py),
+[review and auto-linking](backend/common/api/v2/views/submission_review.py),
+[Cover permissions](backend/common/api/v2/permissions.py),
+[catalog codes](backend/common/catalog_codes.py),
+[purge scope](backend/common/purge_archive.py);
+[batch tests](backend/common/tests/test_submission_batch.py) and
+[Cover search tests](backend/common/tests/test_cover_search_api.py).
+
+**Open work:** [T154](ISSUE.md#f3-submission-workflow) builds the unified
+3-step frontend workflow Page (`Covers -> Markings -> Review`) and
+[T155](ISSUE.md#f3-submission-workflow) adds batch link panels and draft batch
+views to the review screens and Dashboard.
 
 ## Preserve Data That An Edit Does Not Change
 

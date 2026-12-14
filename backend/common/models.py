@@ -225,11 +225,54 @@ class Marking(TimestampedModel):
         return f'{self.type} #{self.pk}'
 
 
+class SubmissionBatch(TimestampedModel):
+    """
+    Groups one or more draft or submitted Cover and Marking Submissions
+    prepared together in the reverse workflow.
+
+    A batch groups authoring and atomic submit. Editors still review and
+    approve or reject each child Submission independently.
+    """
+    STATUS_DRAFT = "draft"
+    STATUS_SUBMITTED = "submitted"
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_SUBMITTED, "Submitted"),
+    ]
+    contributor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="submission_batches",
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=STATUS_CHOICES,
+        default=STATUS_DRAFT,
+    )
+    notes = models.TextField(blank=True, default="")
+
+    class Meta:
+        db_table = "submission_batches"
+        verbose_name = "Submission Batch"
+        verbose_name_plural = "Submission Batches"
+        ordering = ["-modified_date", "-created_date"]
+        indexes = [
+            models.Index(
+                fields=["contributor", "status"],
+                name="sub_batch_contrib_status_idx",
+            ),
+        ]
+
+    def __str__(self):
+        return f"SubmissionBatch #{self.pk} ({self.status})"
+
+
 class Submission(TimestampedModel):
     """
     Moderation ticket for catalog submissions.
     Submissions create a Submission instead of directly updating the catalog.
-    Editors approve/reject; on approval, submitted_data is applied to Marking.
+    Editors approve/reject; on approval, submitted_data is applied to Marking
+    or Cover.
 
     Inherits TimestampedModel: created_date / modified_date / created_by /
     modified_by. The `contributor` and `reviewer` FKs are workflow roles
@@ -250,11 +293,27 @@ class Submission(TimestampedModel):
     ]
     id = models.AutoField(primary_key=True)
     contributor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='submissions')
+    batch = models.ForeignKey(
+        SubmissionBatch,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="submissions",
+        help_text="Optional batch grouping sibling Cover and Marking submissions.",
+    )
     marking = models.OneToOneField(Marking, on_delete=models.CASCADE, related_name='submission', null=True, blank=True, help_text='Set when approved; Marking created from submitted_data for new entries')
+    cover = models.ForeignKey(
+        'Cover',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='submissions',
+        help_text='Set when approved; Cover created or updated by this submission.',
+    )
     # Routing target: which institutional Collection this submission belongs to.
-    # Resolved at submit time from the contributor-supplied state. NOT NULL -- every
-    # submission must land in a Collection so the right Editors see it.
-    collection = models.ForeignKey('Collection', on_delete=models.PROTECT, related_name='submissions')
+    # Drafts may have collection=NULL until routing is resolved at submit time.
+    # Every non-draft submission must land in a Collection so the right Editors see it.
+    collection = models.ForeignKey('Collection', on_delete=models.PROTECT, null=True, blank=True, related_name='submissions')
     submitted_data = models.JSONField(default=dict, blank=True, help_text='Proposed changes (state, town, type, color, description, etc.)')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_PENDING)
     reviewer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='reviewed_submissions')
@@ -278,6 +337,19 @@ class Submission(TimestampedModel):
                 name='submission_contrib_status_idx',
             ),
         ]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(status="draft") | Q(collection__isnull=False),
+                name="submission_non_draft_requires_collection",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.status != self.STATUS_DRAFT and self.collection_id is None:
+            raise ValidationError(
+                {"collection": "Non-draft submissions must belong to a Collection."}
+            )
 
     def __str__(self):
         return f'Submission #{self.id} ({self.status})'
@@ -285,6 +357,143 @@ class Submission(TimestampedModel):
     def apply_to_catalog(self):
         from common.submission_apply import apply_submission_to_catalog
         return apply_submission_to_catalog(self)
+
+
+class SubmissionLink(TimestampedModel):
+    """
+    Proposed association between a Cover (or Cover Submission) and a Marking
+    (or Marking Submission).
+
+    At least one side must be a Submission so no link bypasses Editor review.
+    Once both sides are published, approval materializes a CoverMarking row
+    and records it on cover_marking.
+    """
+    batch = models.ForeignKey(
+        SubmissionBatch,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="links",
+    )
+    cover_submission = models.ForeignKey(
+        Submission,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="cover_links",
+    )
+    cover = models.ForeignKey(
+        "Cover",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="submission_links",
+    )
+    marking_submission = models.ForeignKey(
+        Submission,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="marking_links",
+    )
+    marking = models.ForeignKey(
+        "Marking",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="submission_links",
+    )
+    is_backstamp = models.BooleanField(default=False)
+    placement = models.CharField(max_length=64, null=True, blank=True)
+    cover_marking = models.ForeignKey(
+        "CoverMarking",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="source_submission_links",
+    )
+
+    class Meta:
+        db_table = "submission_links"
+        verbose_name = "Submission Link"
+        verbose_name_plural = "Submission Links"
+        ordering = ["id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(cover_submission__isnull=False, cover__isnull=True)
+                    | Q(cover_submission__isnull=True, cover__isnull=False)
+                ),
+                name="submission_link_cover_xor",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(marking_submission__isnull=False, marking__isnull=True)
+                    | Q(marking_submission__isnull=True, marking__isnull=False)
+                ),
+                name="submission_link_marking_xor",
+            ),
+            models.CheckConstraint(
+                condition=Q(cover_submission__isnull=False) | Q(marking_submission__isnull=False),
+                name="submission_link_requires_submission",
+            ),
+            models.UniqueConstraint(
+                fields=["cover_submission", "marking_submission"],
+                name="sub_link_uniq_csub_msub",
+            ),
+            models.UniqueConstraint(
+                fields=["cover_submission", "marking"],
+                name="sub_link_uniq_csub_marking",
+            ),
+            models.UniqueConstraint(
+                fields=["cover", "marking_submission"],
+                name="sub_link_uniq_cover_msub",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        from common.submission_payload import is_cover_payload
+
+        has_csub = self.cover_submission_id is not None
+        has_cover = self.cover_id is not None
+        has_msub = self.marking_submission_id is not None
+        has_marking = self.marking_id is not None
+
+        if has_csub == has_cover:
+            raise ValidationError(
+                "Exactly one of cover_submission or cover must be set."
+            )
+        if has_msub == has_marking:
+            raise ValidationError(
+                "Exactly one of marking_submission or marking must be set."
+            )
+        if not has_csub and not has_msub:
+            raise ValidationError(
+                "At least one side of a SubmissionLink must be a Submission."
+            )
+        if has_csub and not is_cover_payload(self.cover_submission.submitted_data):
+            raise ValidationError(
+                {"cover_submission": "cover_submission must be a Cover submission."}
+            )
+        if has_msub and is_cover_payload(self.marking_submission.submitted_data):
+            raise ValidationError(
+                {"marking_submission": "marking_submission must be a Marking submission."}
+            )
+        if self.batch_id is not None:
+            if has_csub and self.cover_submission.batch_id != self.batch_id:
+                raise ValidationError(
+                    {"cover_submission": "cover_submission does not belong to this batch."}
+                )
+            if has_msub and self.marking_submission.batch_id != self.batch_id:
+                raise ValidationError(
+                    {"marking_submission": "marking_submission does not belong to this batch."}
+                )
+
+    def __str__(self):
+        left = f"CoverSub #{self.cover_submission_id}" if self.cover_submission_id else f"Cover #{self.cover_id}"
+        right = f"MarkingSub #{self.marking_submission_id}" if self.marking_submission_id else f"Marking #{self.marking_id}"
+        return f"SubmissionLink #{self.pk}: {left} <-> {right}"
 
 
 class SubmissionRecycleBin(models.Model):

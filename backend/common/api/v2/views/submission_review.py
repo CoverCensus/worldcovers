@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import F, Q, TextField, Value
+from django.db.models import Count, F, Q, TextField, Value
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import NullIf
 from django.utils import timezone
@@ -31,10 +31,12 @@ from common.catalog_codes import (
 from common.filters import AliasedOrderingFilter, SubmissionListFilter
 from common.models import (
     Cover,
+    CoverMarking,
     Marking,
     PostOfficeRegion,
     Region,
     Submission,
+    SubmissionLink,
     SubmissionRecycleBin,
     SubmissionTransaction,
 )
@@ -43,7 +45,7 @@ from common.submission_consolidation import (
     SubmissionTarget,
     consolidate_superseded_submissions,
 )
-from common.submission_payload import is_truthy, parse_int
+from common.submission_payload import is_truthy, parse_int, parse_positive_int
 
 from ..permissions import (
     CanReviewSubmission,
@@ -81,6 +83,157 @@ class _SubmissionNotFound(Exception):
 
 class _SubmissionNotPending(Exception):
     """Submission left pending state before row lock."""
+
+
+def _published_marking_for_submission(sub: Submission | None) -> Marking | None:
+    if sub is None or sub.status != Submission.STATUS_APPROVED:
+        return None
+    if sub.marking_id is not None:
+        return Marking.all_objects.filter(pk=sub.marking_id).first()
+    sd = sub.submitted_data if isinstance(sub.submitted_data, dict) else {}
+    mid = parse_positive_int(sd.get("edit_marking_id") or sd.get("marking_id"))
+    if mid is not None:
+        return Marking.all_objects.filter(pk=mid).first()
+    return None
+
+
+def _published_cover_for_submission(sub: Submission | None) -> Cover | None:
+    if sub is None or sub.status != Submission.STATUS_APPROVED:
+        return None
+    if sub.cover_id is not None:
+        return Cover.all_objects.filter(pk=sub.cover_id).first()
+    sd = sub.submitted_data if isinstance(sub.submitted_data, dict) else {}
+    cid = parse_positive_int(sd.get("cover_id") or sd.get("edit_cover_id"))
+    if cid is not None:
+        return Cover.all_objects.filter(pk=cid).first()
+    return None
+
+
+def _upsert_cover_marking_from_link(
+    *,
+    link: SubmissionLink,
+    cover: Cover,
+    marking: Marking,
+    contributor,
+    actor,
+    review_notes: str,
+) -> CoverMarking:
+    now = timezone.now()
+    cm, created = CoverMarking.objects.get_or_create(
+        cover=cover,
+        marking=marking,
+        defaults=dict(
+            is_backstamp=bool(link.is_backstamp),
+            placement=link.placement or None,
+            review_status=CoverMarking.REVIEW_APPROVED,
+            reviewer=actor,
+            review_notes=review_notes,
+            reviewed_at=now,
+            created_by=contributor,
+            modified_by=actor,
+        ),
+    )
+    if not created:
+        cm.is_backstamp = bool(link.is_backstamp)
+        if link.placement is not None:
+            cm.placement = link.placement or None
+        cm.review_status = CoverMarking.REVIEW_APPROVED
+        cm.reviewer = actor
+        cm.review_notes = review_notes
+        cm.reviewed_at = now
+        cm.modified_by = actor
+        cm.save(
+            update_fields=[
+                "is_backstamp",
+                "placement",
+                "review_status",
+                "reviewer",
+                "review_notes",
+                "reviewed_at",
+                "modified_by",
+                "modified_date",
+            ]
+        )
+    if link.cover_marking_id != cm.pk:
+        link.cover_marking = cm
+        link.modified_by = actor
+        link.save(update_fields=["cover_marking", "modified_by", "modified_date"])
+    return cm
+
+
+def _materialize_ready_submission_links(
+    *,
+    contrib: Submission,
+    actor,
+    review_notes: str,
+    cover: Cover | None = None,
+    marking: Marking | None = None,
+) -> list[CoverMarking]:
+    """Create CoverMarking rows for SubmissionLinks whose other side is published."""
+    materialized: list[CoverMarking] = []
+    if cover is not None:
+        links = list(
+            contrib.cover_links.select_related("marking", "marking_submission").order_by("id")
+        )
+        for link in links:
+            target_marking = (
+                link.marking
+                if link.marking_id is not None
+                else _published_marking_for_submission(link.marking_submission)
+            )
+            if target_marking is None:
+                continue
+            cm = _upsert_cover_marking_from_link(
+                link=link,
+                cover=cover,
+                marking=target_marking,
+                contributor=contrib.contributor,
+                actor=actor,
+                review_notes=review_notes,
+            )
+            materialized.append(cm)
+        return materialized
+
+    if marking is not None:
+        links = list(
+            contrib.marking_links.select_related("cover", "cover_submission").order_by("id")
+        )
+        for link in links:
+            target_cover = (
+                link.cover
+                if link.cover_id is not None
+                else _published_cover_for_submission(link.cover_submission)
+            )
+            if target_cover is None:
+                continue
+            before_cover = build_cover_snapshot(target_cover)
+            cm = _upsert_cover_marking_from_link(
+                link=link,
+                cover=target_cover,
+                marking=marking,
+                contributor=contrib.contributor,
+                actor=actor,
+                review_notes=review_notes,
+            )
+            after_cover = build_cover_snapshot(target_cover)
+            cover_txn = log_submission_transaction(
+                action=SubmissionTransaction.ACTION_RECORD_UPDATE,
+                actor=actor,
+                submission=contrib,
+                marking=marking,
+                cover=target_cover,
+                source=SubmissionTransaction.SOURCE_EDITOR_PORTAL,
+                before_payload=before_cover,
+                after_payload=after_cover,
+                extra_payload={
+                    "submission_link_id": link.pk,
+                    "cover_marking_id": cm.pk,
+                    "auto_linked_on_marking_approval": True,
+                },
+            )
+            create_cover_version(target_cover, cover_txn, actor)
+            materialized.append(cm)
+    return materialized
 
 
 def _approve_submission(
@@ -143,18 +296,37 @@ def _approve_submission(
 
         if isinstance(result, dict) and result.get("kind") == "cover":
             cover = result["cover"]
-            cover_marking = result["cover_marking"]
-            parent_marking = result["parent_marking"]
+            cover_marking = result.get("cover_marking")
+            parent_marking = result.get("parent_marking")
 
-            cover_marking.reviewer = actor
-            cover_marking.review_notes = review_notes
-            cover_marking.modified_by = actor
-            cover_marking.reviewed_at = timezone.now()
-            cover_marking.save(
-                update_fields=["reviewer", "review_notes", "modified_by", "reviewed_at"]
+            if cover_marking is not None:
+                cover_marking.reviewer = actor
+                cover_marking.review_notes = review_notes
+                cover_marking.modified_by = actor
+                cover_marking.reviewed_at = timezone.now()
+                cover_marking.save(
+                    update_fields=["reviewer", "review_notes", "modified_by", "reviewed_at"]
+                )
+
+            materialized_cms = _materialize_ready_submission_links(
+                contrib=contrib,
+                actor=actor,
+                review_notes=review_notes,
+                cover=cover,
+            )
+            all_cms: list[CoverMarking] = []
+            seen_cm_ids: set[int] = set()
+            for cm in ([cover_marking] if cover_marking is not None else []) + materialized_cms:
+                if cm.pk not in seen_cm_ids:
+                    seen_cm_ids.add(cm.pk)
+                    all_cms.append(cm)
+            primary_cm = cover_marking or (all_cms[0] if all_cms else None)
+            primary_marking = parent_marking or (
+                primary_cm.marking if primary_cm is not None else None
             )
 
             contrib.status = Submission.STATUS_APPROVED
+            contrib.cover = cover
             contrib.reviewer = actor
             contrib.review_notes = review_notes
             contrib.modified_by = actor
@@ -166,38 +338,50 @@ def _approve_submission(
             )
             update_fields = [
                 "status",
+                "cover",
                 "reviewer",
                 "review_notes",
                 "submitted_data",
                 "modified_date",
                 "modified_by",
             ]
-            if not Submission.objects.filter(marking=parent_marking).exclude(pk=contrib.pk).exists():
+            if (
+                parent_marking is not None
+                and not Submission.objects.filter(marking=parent_marking).exclude(pk=contrib.pk).exists()
+            ):
                 contrib.marking = parent_marking
                 update_fields.append("marking")
             sd = dict(contrib.submitted_data or {})
             sd["cover_id"] = cover.pk
-            sd["cover_marking_id"] = cover_marking.pk
-            sd["materialized_cover_marking_id"] = cover_marking.pk
+            if primary_cm is not None:
+                sd["cover_marking_id"] = primary_cm.pk
+                sd["materialized_cover_marking_id"] = primary_cm.pk
+            if all_cms:
+                sd["materialized_cover_marking_ids"] = [cm.pk for cm in all_cms]
             contrib.submitted_data = sd
             contrib.save(update_fields=update_fields)
             after_snapshot = build_cover_snapshot(cover)
+            extra_payload = {"review_notes": review_notes}
+            if primary_cm is not None:
+                extra_payload["cover_marking_id"] = primary_cm.pk
+            if all_cms:
+                extra_payload["cover_marking_ids"] = [cm.pk for cm in all_cms]
             txn = log_submission_transaction(
                 action=SubmissionTransaction.ACTION_APPROVE,
                 actor=actor,
                 submission=contrib,
-                marking=parent_marking,
+                marking=primary_marking,
                 cover=cover,
                 source=SubmissionTransaction.SOURCE_EDITOR_PORTAL,
                 before_payload=before_cover_snapshot,
                 after_payload=after_snapshot,
-                extra_payload={
-                    "review_notes": review_notes,
-                    "cover_marking_id": cover_marking.pk,
-                },
+                extra_payload=extra_payload,
             )
             create_cover_version(cover, txn, actor)
-            return {"detail": "Submission approved.", "coverId": cover.pk}
+            body = {"detail": "Submission approved.", "coverId": cover.pk}
+            if all_cms:
+                body["materializedCoverMarkingIds"] = [cm.pk for cm in all_cms]
+            return body
 
         marking = result
         if not marking:
@@ -225,7 +409,18 @@ def _approve_submission(
             contrib.submitted_data = sd
             update_fields.append("submitted_data")
         contrib.save(update_fields=update_fields)
+        materialized_cms = _materialize_ready_submission_links(
+            contrib=contrib,
+            actor=actor,
+            review_notes=review_notes,
+            marking=marking,
+        )
+        if materialized_cms:
+            marking.refresh_from_db()
         after_snapshot = build_marking_snapshot(marking)
+        extra_payload = {"review_notes": review_notes}
+        if materialized_cms:
+            extra_payload["materialized_cover_marking_ids"] = [cm.pk for cm in materialized_cms]
         txn = log_submission_transaction(
             action=SubmissionTransaction.ACTION_APPROVE,
             actor=actor,
@@ -234,12 +429,14 @@ def _approve_submission(
             source=SubmissionTransaction.SOURCE_EDITOR_PORTAL,
             before_payload=before_marking_snapshot,
             after_payload=after_snapshot,
-            extra_payload={"review_notes": review_notes},
+            extra_payload=extra_payload,
         )
         create_marking_version(marking, txn, actor)
         body = {"detail": "Submission approved.", "markingId": marking.pk}
         if pending_cover_child is not None:
             body["pendingCoverSubmissionId"] = pending_cover_child.pk
+        if materialized_cms:
+            body["materializedCoverMarkingIds"] = [cm.pk for cm in materialized_cms]
         return body
 
 
@@ -272,7 +469,44 @@ def _reject_submission(contrib, *, actor, review_notes):
             after_payload=before_submission,
             extra_payload={"review_notes": review_notes},
         )
-    return {"detail": "Submission rejected."}
+        unlinked_cover_ids: list[int] = []
+        if not _submission_submitted_data_is_cover(before_submission):
+            active_statuses = (
+                Submission.STATUS_DRAFT,
+                Submission.STATUS_PENDING,
+                Submission.STATUS_NEEDS_REVISION,
+            )
+            seen_cover_ids: set[int] = set()
+            for link in contrib.marking_links.select_related("cover", "cover_submission").all():
+                target_cover = (
+                    link.cover
+                    if link.cover_id is not None
+                    else _published_cover_for_submission(link.cover_submission)
+                )
+                if target_cover is None or target_cover.pk in seen_cover_ids:
+                    continue
+                seen_cover_ids.add(target_cover.pk)
+                if CoverMarking.objects.filter(cover_id=target_cover.pk).exists():
+                    continue
+                other_pending_exists = (
+                    SubmissionLink.objects.filter(
+                        Q(cover_id=target_cover.pk)
+                        | Q(cover_submission__cover_id=target_cover.pk),
+                        marking_submission__status__in=active_statuses,
+                    )
+                    .exclude(pk=link.pk)
+                    .exists()
+                )
+                if not other_pending_exists:
+                    unlinked_cover_ids.append(target_cover.pk)
+    body = {"detail": "Submission rejected."}
+    if unlinked_cover_ids:
+        labels = ", ".join(f"#{cid}" for cid in sorted(unlinked_cover_ids))
+        body["unlinkedCoverIds"] = sorted(unlinked_cover_ids)
+        body["warning"] = (
+            f"Approved Cover {labels} now has no linked Markings and no pending sibling Markings."
+        )
+    return body
 
 
 def _get_editor_submission_queryset(user):
@@ -345,6 +579,70 @@ def _submission_parent_locations(instances):
             states_by_post_office.get(post_office.id, ""),
         )
     return locations
+
+
+def _cover_submission_link_locations(instances):
+    """{cover_submission_id: (town, state)} from SubmissionLink rows on one page."""
+    cover_subs = [
+        obj
+        for obj in (instances or ())
+        if _submission_submitted_data_is_cover(obj.submitted_data or {})
+        and _submission_target_marking_id(obj) is None
+    ]
+    if not cover_subs:
+        return {}
+    cover_sub_ids = [s.pk for s in cover_subs]
+    links = list(
+        SubmissionLink.objects.filter(cover_submission_id__in=cover_sub_ids)
+        .select_related("marking__post_office", "marking_submission")
+        .prefetch_related("marking__post_office__post_office_regions__region")
+        .order_by("id")
+    )
+    by_csub: dict[int, list[SubmissionLink]] = {}
+    for link in links:
+        by_csub.setdefault(link.cover_submission_id, []).append(link)
+    locations: dict[int, tuple[str, str]] = {}
+    for csub in cover_subs:
+        csub_links = by_csub.get(csub.pk, [])
+        # Prefer TOWNMARK links over RATEMARK/AUXMARK links.
+        def _rank(lnk):
+            if lnk.marking_id is not None and lnk.marking is not None:
+                return 0 if lnk.marking.type == "TOWNMARK" else 1
+            if lnk.marking_submission_id is not None and lnk.marking_submission is not None:
+                mtype = str((lnk.marking_submission.submitted_data or {}).get("type") or "").upper()
+                return 0 if mtype == "TOWNMARK" else 1
+            return 2
+
+        for lnk in sorted(csub_links, key=_rank):
+            if lnk.marking_id is not None and lnk.marking is not None:
+                po = lnk.marking.post_office
+                if po is not None:
+                    region = po.region
+                    locations[csub.pk] = (
+                        po.name or "",
+                        (region.abbrev or region.name or "") if region is not None else "",
+                    )
+                    break
+            elif lnk.marking_submission_id is not None and lnk.marking_submission is not None:
+                msd = lnk.marking_submission.submitted_data or {}
+                town = str(msd.get("town") or "").strip()
+                state = str(msd.get("state") or "").strip()
+                if town or state:
+                    locations[csub.pk] = (town, state)
+                    break
+    return locations
+
+
+def _batch_item_counts(instances) -> dict[int, int]:
+    batch_ids = {obj.batch_id for obj in (instances or ()) if getattr(obj, "batch_id", None) is not None}
+    if not batch_ids:
+        return {}
+    return dict(
+        Submission.objects.filter(batch_id__in=batch_ids)
+        .values("batch_id")
+        .annotate(n=Count("id"))
+        .values_list("batch_id", "n")
+    )
 
 
 class SubmissionViewSet(
@@ -453,6 +751,8 @@ class SubmissionViewSet(
             "contributor",
             "reviewer",
             "marking",
+            "cover",
+            "batch",
             "recycle_bin_entry",
             "recycle_bin_entry__archived_by",
         )
@@ -495,6 +795,8 @@ class SubmissionViewSet(
         if self.action == "list" and args:
             context = kwargs.get("context") or self.get_serializer_context()
             context["parent_marking_locations"] = _submission_parent_locations(args[0])
+            context["cover_submission_locations"] = _cover_submission_link_locations(args[0])
+            context["batch_item_counts"] = _batch_item_counts(args[0])
             kwargs["context"] = context
         return super().get_serializer(*args, **kwargs)
 
@@ -565,7 +867,7 @@ class SubmissionViewSet(
             )
         return Response(approved_response, status=status.HTTP_200_OK)
 
-    def _bulk_review(self, request, *, apply_row, verb):
+    def _bulk_review(self, request, *, apply_row, verb, order_markings_first=False):
         """Shared body for bulk-approve and bulk-reject.
 
         SECURITY: detail=False write action; enforce per-row
@@ -603,8 +905,19 @@ class SubmissionViewSet(
         review_notes = serializer.validated_data.get("review_notes", "")
 
         found = {c.pk: c for c in Submission.objects.filter(pk__in=ids)}
+        ordered_ids = ids
+        if order_markings_first:
+            ordered_ids = sorted(
+                ids,
+                key=lambda pk: (
+                    1
+                    if pk in found
+                    and _submission_submitted_data_is_cover(found[pk].submitted_data or {})
+                    else 0
+                ),
+            )
         succeeded, failed = [], []
-        for pk in ids:
+        for pk in ordered_ids:
             contrib = found.get(pk)
             if contrib is None:
                 failed.append({"id": pk, "reason": "Submission not found."})
@@ -670,7 +983,12 @@ class SubmissionViewSet(
                         payload.pop(key, None)
                     contrib.submitted_data = payload
 
-        return self._bulk_review(request, apply_row=apply_row, verb="approved")
+        return self._bulk_review(
+            request,
+            apply_row=apply_row,
+            verb="approved",
+            order_markings_first=True,
+        )
 
     @action(detail=False, methods=["post"], url_path="bulk-reject")
     def bulk_reject(self, request):
