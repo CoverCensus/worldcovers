@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import Contribute from "./Contribute";
+import SubmissionWorkflow from "./SubmissionWorkflow";
 import { createSubmission, getSubmission } from "@/services/submissions";
 import { getMarkingByIdRaw } from "@/services/markings";
 import { deleteDateSeen } from "@/services/datesSeen";
@@ -27,6 +27,12 @@ jest.mock("@/services/submissions", () => ({
   getSubmission: jest.fn(), createSubmission: jest.fn(),
   getDirectCatalogCodeSuggestion: jest.fn().mockResolvedValue({ catalogCode: "VA-7" }),
   listSubmissions: jest.fn().mockResolvedValue({ items: [] }),
+}));
+jest.mock("@/services/submissionBatches", () => ({
+  createSubmissionBatch: jest.fn().mockResolvedValue({ id: 100, status: "draft", notes: "", submissions: [], links: [] }),
+  updateSubmissionBatch: jest.fn().mockResolvedValue({ id: 100, status: "draft", notes: "", submissions: [], links: [] }),
+  getSubmissionBatch: jest.fn(),
+  submitSubmissionBatch: jest.fn(),
 }));
 jest.mock("@/services/referenceWorks", () => ({
   ...jest.requireActual("@/services/referenceWorks"), getReferenceWorks: jest.fn().mockResolvedValue([]),
@@ -60,8 +66,8 @@ beforeEach(() => {
 
 function openForm(path: string) {
   render(<TooltipProvider><MemoryRouter initialEntries={[path]}><Routes>
-    <Route path="/contribute" element={<Contribute />} />
-    <Route path="/edit/:id" element={<Contribute />} />
+    <Route path="/contribute" element={<SubmissionWorkflow />} />
+    <Route path="/edit/:id" element={<SubmissionWorkflow />} />
     <Route path="/dashboard" element={null} />
   </Routes></MemoryRouter></TooltipProvider>);
 }
@@ -89,7 +95,7 @@ it("keeps a resumed edit draft's own upload editable and the marking's images re
   const strip = await screen.findByTestId("current-marking-images");
   expect(within(strip).getAllByRole("img")).toHaveLength(1);
   expect(await screen.findByText("Saved with draft")).toBeTruthy();
-  expect(screen.getAllByAltText(/Add Marking Images image/)).toHaveLength(1);
+  expect(screen.getAllByAltText(/^Marking image \d+$/)).toHaveLength(1);
   expect(await screen.findByRole("button", { name: "Add date" })).toBeTruthy();
 });
 
@@ -132,7 +138,7 @@ it("hides date controls when the server denies date editing", async () => {
 
 it("lets Editors add and remove dates on a new Marking before it exists", async () => {
   mockRole = "editor";
-  openForm("/contribute");
+  openForm("/contribute?step=markings");
   fireEvent.click(await screen.findByRole("button", { name: "Add date" }));
   expect(screen.queryByText("Recorded date range")).toBeNull();
   fireEvent.change(document.getElementById("date-new-year")!, { target: { value: "1840" } });
@@ -172,17 +178,20 @@ it("restores a new Marking draft's dates and saves an edited list with the draft
       { date_year: 1840, date_month: null, date_day: null, granularity: "YEAR", date: "1840-01-01" },
     ],
   } });
-  (createSubmission as jest.Mock).mockResolvedValue({ id: 1 });
+  (createSubmission as jest.Mock).mockResolvedValue({ submissionId: 1 });
   openForm("/contribute?edit=1");
   await screen.findByText("1840");
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-  fireEvent.change(document.getElementById("date-1-year")!, { target: { value: "1850" } });
+  fireEvent.change(document.getElementById("date--1-year")!, { target: { value: "1850" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await screen.findByText("1850");
-  fireEvent.click(screen.getByRole("button", { name: /save as draft/i }));
-  await waitFor(() => expect(createSubmission).toHaveBeenCalledWith(expect.objectContaining({
-    marking_dates_seen: [{ date_year: 1850, date_month: null, date_day: null }],
-  })));
+  fireEvent.click(screen.getByRole("button", { name: /save draft/i }));
+  await waitFor(() => expect(createSubmission).toHaveBeenCalled());
+  const payload = (createSubmission as jest.Mock).mock.calls[0][0];
+  const datesSent = payload instanceof FormData
+    ? JSON.parse(String(payload.get("marking_dates_seen")))
+    : payload.marking_dates_seen;
+  expect(datesSent).toEqual([{ date_year: 1850, date_month: null, date_day: null }]);
 });
 
 it("does not validate or send hidden boundary dates from a draft with no Dates Seen", async () => {
@@ -191,14 +200,20 @@ it("does not validate or send hidden boundary dates from a draft with no Dates S
     state: "VA", submission_kind: "marking", marking_dates_seen: [],
     marking_erd_date_year: 1850, marking_lrd_date_year: 1840,
   } });
-  (createSubmission as jest.Mock).mockResolvedValue({ id: 1 });
+  (createSubmission as jest.Mock).mockResolvedValue({ submissionId: 1 });
   openForm("/contribute?edit=1");
   await screen.findByText("No dates added to this submission.");
   expect(screen.queryByText("Recorded date range")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: /save as draft/i }));
+  fireEvent.click(screen.getByRole("button", { name: /save draft/i }));
   await waitFor(() => expect(createSubmission).toHaveBeenCalled());
   const payload = (createSubmission as jest.Mock).mock.calls[0][0];
-  expect(payload.marking_dates_seen).toEqual([]);
-  expect(payload.marking_erd_date_year).toBeUndefined();
-  expect(payload.marking_lrd_date_year).toBeUndefined();
+  if (payload instanceof FormData) {
+    expect(JSON.parse(String(payload.get("marking_dates_seen")))).toEqual([]);
+    expect(payload.get("marking_erd_date_year")).toBeNull();
+    expect(payload.get("marking_lrd_date_year")).toBeNull();
+  } else {
+    expect(payload.marking_dates_seen).toEqual([]);
+    expect(payload.marking_erd_date_year).toBeUndefined();
+    expect(payload.marking_lrd_date_year).toBeUndefined();
+  }
 });

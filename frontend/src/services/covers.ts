@@ -150,7 +150,18 @@ function toIdOrNull(v: unknown): number | null {
   return null;
 }
 
-/** Normalized GET /covers/{id}/ payload (aligned with AssociatedCoverDetails). */
+/** Public Marking summary attached to a Cover search/detail row. */
+export interface CoverAssociatedMarkingSummary {
+  id: number;
+  type: string;
+  inscriptionTxt: string;
+  town: string;
+  state: string;
+  isBackstamp: boolean;
+  placement: string;
+}
+
+/** Normalized GET /covers/{id}/ and GET /covers/?q=... payload. */
 export interface CoverDetail {
   id: number;
   code: string | null;
@@ -169,6 +180,8 @@ export interface CoverDetail {
   width: string | null;
   height: string | null;
   datesSeen: CoverDateSeenItem[];
+  thumbnailUrl: string | null;
+  associatedMarkingsSummary: CoverAssociatedMarkingSummary[];
   /** True when this cover is in the recycle bin (soft-removed). */
   isRemoved: boolean;
   /** True when the current user may remove/restore this cover. */
@@ -177,18 +190,59 @@ export interface CoverDetail {
   modifiedDate: string;
 }
 
+function mapAssociatedMarkingSummary(raw: unknown): CoverAssociatedMarkingSummary | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  const id = toIdOrNull(o.id);
+  if (id == null) return null;
+  return {
+    id,
+    type: typeof o.type === "string" ? o.type : "",
+    inscriptionTxt:
+      typeof o.inscriptionTxt === "string"
+        ? o.inscriptionTxt
+        : typeof o.inscription_txt === "string"
+          ? o.inscription_txt
+          : "",
+    town: typeof o.town === "string" ? o.town : "",
+    state: typeof o.state === "string" ? o.state : "",
+    isBackstamp: Boolean(o.isBackstamp ?? o.is_backstamp),
+    placement: typeof o.placement === "string" ? o.placement : "",
+  };
+}
+
 function mapCoverDetail(data: unknown): CoverDetail | null {
   if (!data || typeof data !== "object") return null;
   const o = data as Record<string, unknown>;
   const id = toIdOrNull(o.id);
   if (id == null) return null;
   const colorName =
-    typeof o.color_name === "string" ? o.color_name : "";
-  const datesRaw = Array.isArray(o.dates_seen) ? o.dates_seen : [];
+    typeof o.colorName === "string"
+      ? o.colorName
+      : typeof o.color_name === "string"
+        ? o.color_name
+        : "";
+  const datesRaw = Array.isArray(o.datesSeen)
+    ? o.datesSeen
+    : Array.isArray(o.dates_seen)
+      ? o.dates_seen
+      : [];
   const datesSeen = datesRaw
     .map(mapCoverDateSeen)
     .filter((x): x is CoverDateSeenItem => x !== null);
-  const hasAdhesive = o.has_adhesive == null ? false : Boolean(o.has_adhesive);
+  const markingsSummaryRaw = Array.isArray(o.associatedMarkingsSummary)
+    ? o.associatedMarkingsSummary
+    : Array.isArray(o.associated_markings_summary)
+      ? o.associated_markings_summary
+      : [];
+  const associatedMarkingsSummary = markingsSummaryRaw
+    .map(mapAssociatedMarkingSummary)
+    .filter((x): x is CoverAssociatedMarkingSummary => x !== null);
+  const rawHasAdhesive = o.hasAdhesive ?? o.has_adhesive;
+  const hasAdhesive = rawHasAdhesive == null ? false : Boolean(rawHasAdhesive);
+  const rawInstitutional = o.isInstitutional ?? o.is_institutional;
+  const rawSubmitterName = o.submitterName ?? o.submitter_name;
+  const rawThumb = o.thumbnailUrl ?? o.thumbnail_url;
   return {
     id,
     code: typeof o.code === "string" && o.code ? o.code : null,
@@ -196,24 +250,84 @@ function mapCoverDetail(data: unknown): CoverDetail | null {
     colorName,
     type: typeof o.type === "string" && o.type ? o.type : null,
     hasAdhesive,
-    isInstitutional:
-      o.is_institutional == null ? null : Boolean(o.is_institutional),
-    displaySubmitterName: Boolean(o.display_submitter_name),
-    canChangeSubmitterName: o.can_change_submitter_name === true,
+    isInstitutional: rawInstitutional == null ? null : Boolean(rawInstitutional),
+    displaySubmitterName: Boolean(o.displaySubmitterName ?? o.display_submitter_name),
+    canChangeSubmitterName: (o.canChangeSubmitterName ?? o.can_change_submitter_name) === true,
     submitterName:
-      typeof o.submitter_name === "string" && o.submitter_name
-        ? o.submitter_name
+      typeof rawSubmitterName === "string" && rawSubmitterName
+        ? rawSubmitterName
         : null,
     description: typeof o.description === "string" ? o.description : "",
     width: decimalToString(o.width),
     height: decimalToString(o.height),
     datesSeen,
-    isRemoved: Boolean((o as { is_removed?: boolean }).is_removed),
-    canRemove: Boolean((o as { can_remove?: boolean }).can_remove),
+    thumbnailUrl: typeof rawThumb === "string" && rawThumb ? rawThumb : null,
+    associatedMarkingsSummary,
+    isRemoved: Boolean(o.isRemoved ?? o.is_removed),
+    canRemove: Boolean(o.canRemove ?? o.can_remove),
     createdDate:
-      typeof o.created_date === "string" ? o.created_date : "",
+      typeof o.createdDate === "string"
+        ? o.createdDate
+        : typeof o.created_date === "string"
+          ? o.created_date
+          : "",
     modifiedDate:
-      typeof o.modified_date === "string" ? o.modified_date : "",
+      typeof o.modifiedDate === "string"
+        ? o.modifiedDate
+        : typeof o.modified_date === "string"
+          ? o.modified_date
+          : "",
+  };
+}
+
+export interface SearchCoversParams {
+  q?: string;
+  state?: string;
+  town?: string;
+  year?: number;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface SearchCoversResult {
+  results: CoverDetail[];
+  count: number;
+  next: string | null;
+  previous: string | null;
+}
+
+/** GET /covers/?q=... -- search public Covers for the reverse workflow picker. */
+export async function searchCovers(
+  params?: SearchCoversParams,
+): Promise<SearchCoversResult> {
+  const query: Record<string, string | number> = {};
+  if (params?.q?.trim()) query.q = params.q.trim();
+  if (params?.state?.trim()) query.state = params.state.trim();
+  if (params?.town?.trim()) query.town = params.town.trim();
+  if (params?.year != null) query.year = params.year;
+  if (params?.page != null) query.page = params.page;
+  if (params?.pageSize != null) query.page_size = params.pageSize;
+
+  const res = await apiClient.get("/covers/", { params: query });
+  const data = res.data as Record<string, unknown> | unknown[];
+  const rawList = Array.isArray(data)
+    ? data
+    : Array.isArray(data?.results)
+      ? (data.results as unknown[])
+      : [];
+  const results = rawList
+    .map(mapCoverDetail)
+    .filter((item): item is CoverDetail => item !== null);
+  const count = Array.isArray(data)
+    ? results.length
+    : typeof data?.count === "number"
+      ? data.count
+      : results.length;
+  return {
+    results,
+    count,
+    next: !Array.isArray(data) && typeof data?.next === "string" ? data.next : null,
+    previous: !Array.isArray(data) && typeof data?.previous === "string" ? data.previous : null,
   };
 }
 

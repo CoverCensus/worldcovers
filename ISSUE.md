@@ -63,7 +63,7 @@ implemented. SPA routes are registered in `frontend/src/App.tsx`.
 |---|---|
 | F1 Authentication | SPA `/auth`, `/verify-email`, `/reset-password`; django-allauth under `/accounts/`; `backend/common/api/account.py` |
 | F2 Collection Discovery | SPA `/`, `/search`, `/record/:id`, `/covers/:coverId`. S5 document exports are not built. |
-| F3 Submission Workflow | SPA `/contribute`, `/edit/:id`, `/submission/:id` (`/contribution/:id` redirects), `/dashboard` (single and bulk review). Django `/admin/` has secondary bulk actions. |
+| F3 Submission Workflow | SPA unified workflow Page (`SubmissionWorkflow.tsx`) at `/contribute`, `/edit/:id`, `/covers/:coverId/edit`, `/record/:id/cover/new`, and `/record/:id/cover/:coverId/edit`; review at `/submission/:id` (`/contribution/:id` redirects); `/dashboard` (single and bulk review). Django `/admin/` has secondary bulk actions. |
 | F4 Comment Workflow | Not built (Backlog). A Contributor's note to the Editor travels inside a Submission and is part of F3. |
 | F5 Image Attachments | SPA image upload, crop, and rotate inside the submission forms and Entry detail pages. |
 | F6 Reference Work Management | SPA `/reference-works`; API `/api/v2/reference-works/`; Django `/admin/`. No delete in the application. |

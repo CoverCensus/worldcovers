@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 /**
- * Editor-only "Submit & Approve" on the Marking form (Contribute.tsx) and the
- * Cover form (CoverEdit.tsx). Editors also see "Submit for Review" in place of
+ * Editor-only "Submit & Approve" in the unified SubmissionWorkflow Review step
+ * for Marking and Cover edits. Editors also see "Submit for Review" in place of
  * the mode-specific submit label; contributors see neither change.
  *
  * Run from frontend/: npx jest src/pages/SubmitAndApprove.test.tsx
@@ -10,9 +10,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import Contribute from "./Contribute";
-import CoverEdit from "./CoverEdit";
+import SubmissionWorkflow from "./SubmissionWorkflow";
 import { approveSubmittedEntry, createSubmission, getSubmission } from "@/services/submissions";
+import { submitSubmissionBatch } from "@/services/submissionBatches";
 import { getMarkingByIdRaw, getMarkingCovers } from "@/services/markings";
 import { getCoverById } from "@/services/covers";
 
@@ -34,6 +34,12 @@ jest.mock("@/services/submissions", () => ({
   listSubmissions: jest.fn().mockResolvedValue({ items: [] }),
   getDirectCatalogCodeSuggestion: jest.fn().mockResolvedValue({ catalogCode: "VA-7" }),
 }));
+jest.mock("@/services/submissionBatches", () => ({
+  createSubmissionBatch: jest.fn().mockResolvedValue({ id: 100, status: "draft", notes: "", submissions: [], links: [] }),
+  updateSubmissionBatch: jest.fn().mockResolvedValue({ id: 100, status: "draft", notes: "", submissions: [], links: [] }),
+  getSubmissionBatch: jest.fn(),
+  submitSubmissionBatch: jest.fn(),
+}));
 jest.mock("@/services/referenceWorks", () => ({
   ...jest.requireActual("@/services/referenceWorks"), getReferenceWorks: jest.fn().mockResolvedValue([]),
 }));
@@ -42,6 +48,10 @@ jest.mock("@/services/covers", () => ({ getCoverById: jest.fn() }));
 jest.mock("@/services/markings", () => ({
   ...jest.requireActual("@/services/markings"),
   getMarkingByIdRaw: jest.fn(), getMarkingCovers: jest.fn(),
+  getCoverMarkingsByCover: jest.fn().mockResolvedValue({
+    links: [{ id: 1, coverId: 9, markingId: 7, isBackstamp: false, placement: "" }],
+    error: null,
+  }),
   routingStateFromMarkingRecord: () => "VA",
   getMarkingById: jest.fn().mockResolvedValue({ id: 7, state: "Virginia", stateAbbrev: "VA" }),
   getImagesForSubject: jest.fn().mockResolvedValue([]),
@@ -77,13 +87,17 @@ beforeEach(() => {
 
 function openForm(path: string) {
   render(<TooltipProvider><MemoryRouter initialEntries={[path]}><Routes>
-    <Route path="/edit/:id" element={<Contribute />} />
-    <Route path="/markings/:id/covers/:coverId/edit" element={<CoverEdit />} />
+    <Route path="/edit/:id" element={<SubmissionWorkflow />} />
+    <Route path="/markings/:id/covers/:coverId/edit" element={<SubmissionWorkflow />} />
     <Route path="/dashboard" element={<div>Dashboard page</div>} />
     <Route path="/record/:id" element={<div>Record page</div>} />
     <Route path="/record/:id/cover/:coverId" element={<div>Cover page</div>} />
     <Route path="/submission/:id" element={<div>Submission page</div>} />
   </Routes></MemoryRouter></TooltipProvider>);
+}
+
+async function openReviewStep() {
+  fireEvent.click(await screen.findByRole("button", { name: /3\. Review/i }));
 }
 
 // The cover fixture has no images and no date; full submit requires an image
@@ -95,12 +109,13 @@ async function confirmNoCoverImage() {
 
 const forms = [
   ["Marking", "/edit/7", "Submit Edit to Existing Marking"],
-  ["Cover", "/markings/7/covers/9/edit", "Submit changes for review"],
+  ["Cover", "/markings/7/covers/9/edit", "Submit Edit to Cover"],
 ] as const;
 
 it.each(forms)("%s form: contributors keep the old label and get no approve button", async (_kind, path, oldLabel) => {
   mockUser.role = "contributor";
   openForm(path);
+  await openReviewStep();
   expect(await screen.findByRole("button", { name: oldLabel })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Submit & Approve" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Submit for Review" })).toBeNull();
@@ -108,6 +123,7 @@ it.each(forms)("%s form: contributors keep the old label and get no approve butt
 
 it.each(forms)("%s form: editors see Submit for Review and Submit & Approve", async (_kind, path, oldLabel) => {
   openForm(path);
+  await openReviewStep();
   const submitForReview = await screen.findByRole("button", { name: "Submit for Review" });
   expect(submitForReview).toBeTruthy();
   expect(submitForReview.className).toContain("bg-yellow-500");
@@ -116,11 +132,16 @@ it.each(forms)("%s form: editors see Submit for Review and Submit & Approve", as
 });
 
 it("Marking form: Submit & Approve approves the new submission and opens the record", async () => {
+  (submitSubmissionBatch as jest.Mock).mockResolvedValue({
+    batchId: 100, status: "submitted", submissionIds: [3],
+    markingSubmissionIds: [3], coverSubmissionIds: [], batch: null,
+  });
   (approveSubmittedEntry as jest.Mock).mockResolvedValue({
     status: "approved",
     result: { markingId: 7, coverId: null, pendingCoverSubmissionId: null, raw: {} },
   });
   openForm("/edit/7");
+  await openReviewStep();
   fireEvent.click(await screen.findByRole("button", { name: "Submit & Approve" }));
   expect(await screen.findByText("Record page")).toBeTruthy();
   expect(createSubmission).toHaveBeenCalledTimes(1);
@@ -128,29 +149,44 @@ it("Marking form: Submit & Approve approves the new submission and opens the rec
 });
 
 it("Cover form: Submit & Approve approves the new submission and opens the cover", async () => {
+  (submitSubmissionBatch as jest.Mock).mockResolvedValue({
+    batchId: 100, status: "submitted", submissionIds: [3],
+    markingSubmissionIds: [], coverSubmissionIds: [3], batch: null,
+  });
   (approveSubmittedEntry as jest.Mock).mockResolvedValue({
     status: "approved",
     result: { markingId: null, coverId: 9, pendingCoverSubmissionId: null, raw: {} },
   });
   openForm("/markings/7/covers/9/edit");
   await confirmNoCoverImage();
+  await openReviewStep();
   fireEvent.click(await screen.findByRole("button", { name: "Submit & Approve" }));
   expect(await screen.findByText("Cover page")).toBeTruthy();
   expect(approveSubmittedEntry).toHaveBeenCalledWith(3);
 });
 
 it("Submit for Review does not approve", async () => {
+  (submitSubmissionBatch as jest.Mock).mockResolvedValue({
+    batchId: 100, status: "submitted", submissionIds: [3],
+    markingSubmissionIds: [], coverSubmissionIds: [3], batch: null,
+  });
   openForm("/markings/7/covers/9/edit");
   await confirmNoCoverImage();
+  await openReviewStep();
   fireEvent.click(await screen.findByRole("button", { name: "Submit for Review" }));
   await waitFor(() => expect(createSubmission).toHaveBeenCalledTimes(1));
   expect(approveSubmittedEntry).not.toHaveBeenCalled();
 });
 
 it("Cover form: a refused approval leaves the submission in the queue", async () => {
+  (submitSubmissionBatch as jest.Mock).mockResolvedValue({
+    batchId: 100, status: "submitted", submissionIds: [3],
+    markingSubmissionIds: [], coverSubmissionIds: [3], batch: null,
+  });
   (approveSubmittedEntry as jest.Mock).mockResolvedValue({ status: "not_approved", error: "No permission." });
   openForm("/markings/7/covers/9/edit");
   await confirmNoCoverImage();
+  await openReviewStep();
   fireEvent.click(await screen.findByRole("button", { name: "Submit & Approve" }));
   expect(await screen.findByText("Dashboard page")).toBeTruthy();
   expect(createSubmission).toHaveBeenCalledTimes(1);

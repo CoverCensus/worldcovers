@@ -242,6 +242,7 @@ export type SubmissionRequest = SubmittedData & {
   desc?: string;
   comment_for_editor?: string;
   marking_id?: number | string;
+  batch_id?: number | string;
   edit_submission_id?: number;
   abandon_draft?: boolean;
   drop_pending_cover?: boolean;

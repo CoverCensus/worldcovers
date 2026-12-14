@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import "@testing-library/jest-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import Contribute from "./Contribute";
+import SubmissionWorkflow from "./SubmissionWorkflow";
 import { getMarkingByIdRaw } from "@/services/markings";
 import { getSimilarMarkings } from "@/services/similarEntries";
 
@@ -23,6 +23,12 @@ jest.mock("@/services/submissions", () => ({
   getSubmission: jest.fn(), createSubmission: jest.fn(),
   listSubmissions: jest.fn().mockResolvedValue({ items: [] }),
   getDirectCatalogCodeSuggestion: jest.fn().mockResolvedValue({ catalogCode: "VA-NEW" }),
+}));
+jest.mock("@/services/submissionBatches", () => ({
+  createSubmissionBatch: jest.fn().mockResolvedValue({ id: 100, status: "draft", notes: "", submissions: [], links: [] }),
+  updateSubmissionBatch: jest.fn().mockResolvedValue({ id: 100, status: "draft", notes: "", submissions: [], links: [] }),
+  getSubmissionBatch: jest.fn(),
+  submitSubmissionBatch: jest.fn(),
 }));
 jest.mock("@/services/referenceWorks", () => ({
   ...jest.requireActual("@/services/referenceWorks"),
@@ -67,7 +73,7 @@ beforeEach(() => {
 
 function open(path: string, route: string) {
   render(<TooltipProvider><MemoryRouter initialEntries={[path]}><Routes>
-    <Route path={route} element={<Contribute />} />
+    <Route path={route} element={<SubmissionWorkflow />} />
   </Routes></MemoryRouter></TooltipProvider>);
 }
 
@@ -85,7 +91,7 @@ it("shows similar Markings once the key fields settle, without gating Submit", a
   expect(getSimilarMarkings).toHaveBeenCalledWith(expect.objectContaining({
     state: "Virginia", town: "Abingdon", type: "TOWNMARK", inscription: "ABINGDON/VA.", excludeId: null,
   }));
-  expect(screen.getByRole("button", { name: /save as draft/i })).toBeEnabled();
+  expect(screen.getByRole("button", { name: /save draft/i })).toBeEnabled();
 });
 
 it("excludes the Marking being edited and clears the panel when the town is cleared", async () => {
@@ -106,5 +112,5 @@ it("stays quiet when the lookup fails", async () => {
 
   await waitFor(() => expect(getSimilarMarkings).toHaveBeenCalled(), { timeout: 4000 });
   await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
-  expect(screen.getByRole("button", { name: /save as draft/i })).toBeEnabled();
+  expect(screen.getByRole("button", { name: /save draft/i })).toBeEnabled();
 });

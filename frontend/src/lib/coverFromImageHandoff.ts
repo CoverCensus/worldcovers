@@ -6,7 +6,7 @@
  * image in for the submitter to fill in the form and submit the cover".
  *
  * The image is never re-uploaded. The marking screen puts a descriptor in
- * router state; `CoverEdit` shows it as an ordinary gallery tile and sends only
+ * router state; `SubmissionWorkflow.tsx` shows it as an ordinary gallery tile and sends only
  * `source_marking_image_id`, and approval repoints the one catalog Image row.
  * Router state rather than a query param because the descriptor is four fields
  * and none of them belong in a shareable URL.

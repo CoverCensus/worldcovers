@@ -26,6 +26,7 @@ import {
   formatDateSeen,
 } from "@/lib/catalogRecordDisplay";
 import type { AssociatedCover, MarkingRecord } from "@/services/markings";
+import type { CoverDetail } from "@/services/covers";
 import { coverTypeLabel } from "@/lib/coverTypes";
 import { normalizeImageUrl } from "@/services/markings";
 
@@ -141,6 +142,45 @@ export function describeCoverTarget(cover: AssociatedCover): MoveTargetDescripti
   );
 }
 
+
+export function describeCoverSearchTarget(cover: CoverDetail): MoveTargetDescription {
+  const dates = (cover.datesSeen ?? [])
+    .map(
+      (d) =>
+        formatDateSeen(d.date, d.granularity, {
+          dateYear: d.dateYear,
+          dateMonth: d.dateMonth,
+          dateDay: d.dateDay,
+        }) ||
+        d.date ||
+        "",
+    )
+    .filter(Boolean)
+    .join(", ");
+
+  const firstMarking = cover.associatedMarkingsSummary[0] ?? null;
+  const location = firstMarking
+    ? [firstMarking.town, firstMarking.state].filter(Boolean).join(", ")
+    : "";
+  const markingCountLabel =
+    cover.associatedMarkingsSummary.length > 0
+      ? `${cover.associatedMarkingsSummary.length} ${cover.associatedMarkingsSummary.length === 1 ? "Marking" : "Markings"}`
+      : "";
+
+  return describe(
+    cover.id,
+    cover.code,
+    "Cover",
+    detailLine([
+      location,
+      coverTypeLabel(cover.type),
+      dates,
+      markingCountLabel,
+      cover.description ? cover.description.slice(0, 60) : "",
+    ]),
+    normalizeImageUrl(cover.thumbnailUrl),
+  );
+}
 
 /**
  * Substring match over code and detail, so an editor can find a destination by

@@ -21,6 +21,7 @@ export interface DashboardOpenable {
   status: string;
   isCover?: boolean;
   cover_parent_marking_id?: number | null;
+  batchId?: number | null;
 }
 
 export function dashboardItemTarget(
@@ -30,6 +31,9 @@ export function dashboardItemTarget(
 ): DashboardOpenTarget {
   const status = String(item.status || "").toLowerCase();
   if (status === "draft") {
+    if (item.batchId != null) {
+      return { to: `/contribute?batch=${item.batchId}`, state: { from } };
+    }
     if (item.isCover && item.cover_parent_marking_id != null) {
       return {
         to: `/record/${item.cover_parent_marking_id}/cover/new?edit=${item.id}`,

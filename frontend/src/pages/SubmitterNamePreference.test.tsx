@@ -2,8 +2,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import Contribute from "./Contribute";
-import CoverEdit from "./CoverEdit";
+import SubmissionWorkflow from "./SubmissionWorkflow";
 import { createSubmission, getSubmission } from "@/services/submissions";
 import { getMarkingByIdRaw, getMarkingCovers } from "@/services/markings";
 import { getCoverById } from "@/services/covers";
@@ -24,6 +23,12 @@ jest.mock("@/services/submissions", () => ({
   getSubmission: jest.fn(), createSubmission: jest.fn(),
   listSubmissions: jest.fn().mockResolvedValue({ items: [] }),
 }));
+jest.mock("@/services/submissionBatches", () => ({
+  createSubmissionBatch: jest.fn().mockResolvedValue({ id: 100, status: "draft", notes: "", submissions: [], links: [] }),
+  updateSubmissionBatch: jest.fn().mockResolvedValue({ id: 100, status: "draft", notes: "", submissions: [], links: [] }),
+  getSubmissionBatch: jest.fn(),
+  submitSubmissionBatch: jest.fn(),
+}));
 jest.mock("@/services/referenceWorks", () => ({
   ...jest.requireActual("@/services/referenceWorks"), getReferenceWorks: jest.fn().mockResolvedValue([]),
 }));
@@ -32,6 +37,7 @@ jest.mock("@/services/covers", () => ({ getCoverById: jest.fn() }));
 jest.mock("@/services/markings", () => ({
   ...jest.requireActual("@/services/markings"),
   getMarkingByIdRaw: jest.fn(), getMarkingCovers: jest.fn(),
+  getCoverMarkingsByCover: jest.fn().mockResolvedValue({ links: [], error: null }),
   routingStateFromMarkingRecord: () => "VA",
   getMarkingById: jest.fn().mockResolvedValue({ id: 7, state: "Virginia", stateAbbrev: "VA" }),
   getImagesForSubject: jest.fn().mockResolvedValue([]),
@@ -49,15 +55,15 @@ beforeAll(() => {
 });
 beforeEach(() => {
   jest.clearAllMocks();
-  (createSubmission as jest.Mock).mockResolvedValue({ id: 1 });
+  (createSubmission as jest.Mock).mockResolvedValue({ submissionId: 1 });
 });
 
 function openForm(path: string) {
   render(<TooltipProvider><MemoryRouter initialEntries={[path]}><Routes>
-    <Route path="/contribute" element={<Contribute />} />
-    <Route path="/edit/:id" element={<Contribute />} />
-    <Route path="/markings/:id/covers/new" element={<CoverEdit />} />
-    <Route path="/markings/:id/covers/:coverId/edit" element={<CoverEdit />} />
+    <Route path="/contribute" element={<SubmissionWorkflow />} />
+    <Route path="/edit/:id" element={<SubmissionWorkflow />} />
+    <Route path="/markings/:id/covers/new" element={<SubmissionWorkflow />} />
+    <Route path="/markings/:id/covers/:coverId/edit" element={<SubmissionWorkflow />} />
     <Route path="/dashboard" element={<div>Saved</div>} />
     <Route path="/record/:id" element={<div>Saved</div>} />
     <Route path="/record/:id/cover/:coverId" element={<div>Saved</div>} />
@@ -98,7 +104,7 @@ it.each([
     await screen.findByText(preservedMessage);
     expect(screen.queryByRole("checkbox", { name: preferenceLabel })).toBeNull();
   }
-  fireEvent.click(await screen.findByRole("button", { name: /save as draft/i }));
+  fireEvent.click(await screen.findByRole("button", { name: /save draft/i }));
   await waitFor(() => expect(createSubmission).toHaveBeenCalled());
   const payload = (createSubmission as jest.Mock).mock.calls[0][0];
   if (payload instanceof FormData) {
@@ -116,7 +122,7 @@ it.each(["Marking", "Cover"])("keeps opt-in on new %s drafts", async (kind) => {
   } });
   openForm(kind === "Cover" ? "/markings/7/covers/new?edit=1" : "/contribute?edit=1");
   fireEvent.click(await screen.findByRole("checkbox", { name: preferenceLabel }));
-  fireEvent.click(await screen.findByRole("button", { name: /save as draft/i }));
+  fireEvent.click(await screen.findByRole("button", { name: /save draft/i }));
   await waitFor(() => expect(createSubmission).toHaveBeenCalled());
   const payload = (createSubmission as jest.Mock).mock.calls[0][0];
   expect(payload instanceof FormData ? payload.get("display_submitter_name") : payload.display_submitter_name)

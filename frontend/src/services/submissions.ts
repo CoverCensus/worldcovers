@@ -62,6 +62,12 @@ export interface SubmissionApiItem {
   markingId?: number | null;
   cover_id?: number | null;
   coverId?: number | null;
+  batch_id?: number | null;
+  batchId?: number | null;
+  batch_item_count?: number | null;
+  batchItemCount?: number | null;
+  batch_links?: unknown;
+  batchLinks?: unknown;
   // SubmissionDetailSerializer exposes the approved marking link as plain
   // "marking" (the FK pk), distinct from the list serializer's "marking_id".
   marking?: number | null;
@@ -85,6 +91,50 @@ export interface SubmissionListResponse {
   results?: SubmissionApiItem[];
 }
 
+export interface SubmissionBatchCoverSummary {
+  kind: "submission" | "cover";
+  id: number;
+  status: string;
+  collectionId: number | null;
+  type: string;
+  label: string;
+  dateLabel: string;
+  isEdit: boolean;
+  targetCoverId: number | null;
+  thumbnailUrl: string | null;
+  canReview: boolean;
+}
+
+export interface SubmissionBatchMarkingSummary {
+  kind: "submission" | "marking";
+  id: number;
+  status: string;
+  collectionId: number | null;
+  type: string;
+  town: string;
+  state: string;
+  inscriptionTxt: string;
+  label: string;
+  isEdit: boolean;
+  targetMarkingId: number | null;
+  thumbnailUrl: string | null;
+  canReview: boolean;
+}
+
+export interface SubmissionBatchLink {
+  id: number;
+  batchId: number | null;
+  coverSubmissionId: number | null;
+  coverId: number | null;
+  markingSubmissionId: number | null;
+  markingId: number | null;
+  isBackstamp: boolean;
+  placement: string;
+  coverMarkingId: number | null;
+  coverSummary: SubmissionBatchCoverSummary | null;
+  markingSummary: SubmissionBatchMarkingSummary | null;
+}
+
 /**
  * Normalized submission for the SPA. Replaces the inline Submission /
  * SubmissionRecord / SubmittedData interfaces that used to live in the page
@@ -93,6 +143,9 @@ export interface SubmissionListResponse {
  */
 export interface Submission {
   id: number;
+  batchId: number | null;
+  batchItemCount: number | null;
+  batchLinks: SubmissionBatchLink[];
   collectionId: number | null;
   contributorId: number | null;
   status: string;
@@ -169,13 +222,82 @@ function firstDefined(...vals: unknown[]): unknown {
   return null;
 }
 
+function mapBatchCoverSummary(raw: unknown): SubmissionBatchCoverSummary | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  const id = toNumberOrNull(o.id);
+  if (id == null) return null;
+  return {
+    kind: String(o.kind || "").toLowerCase() === "submission" ? "submission" : "cover",
+    id,
+    status: String(o.status ?? ""),
+    collectionId: toNumberOrNull(firstDefined(o.collectionId, o.collection_id)),
+    type: String(o.type ?? ""),
+    label: String(o.label ?? ""),
+    dateLabel: String(firstDefined(o.dateLabel, o.date_label) ?? ""),
+    isEdit: Boolean(firstDefined(o.isEdit, o.is_edit)),
+    targetCoverId: toNumberOrNull(firstDefined(o.targetCoverId, o.target_cover_id)),
+    thumbnailUrl: (firstDefined(o.thumbnailUrl, o.thumbnail_url) as string | null) ?? null,
+    canReview: Boolean(firstDefined(o.canReview, o.can_review)),
+  };
+}
+
+function mapBatchMarkingSummary(raw: unknown): SubmissionBatchMarkingSummary | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  const id = toNumberOrNull(o.id);
+  if (id == null) return null;
+  return {
+    kind: String(o.kind || "").toLowerCase() === "submission" ? "submission" : "marking",
+    id,
+    status: String(o.status ?? ""),
+    collectionId: toNumberOrNull(firstDefined(o.collectionId, o.collection_id)),
+    type: String(o.type ?? ""),
+    town: String(o.town ?? ""),
+    state: String(o.state ?? ""),
+    inscriptionTxt: String(firstDefined(o.inscriptionTxt, o.inscription_txt) ?? ""),
+    label: String(o.label ?? ""),
+    isEdit: Boolean(firstDefined(o.isEdit, o.is_edit)),
+    targetMarkingId: toNumberOrNull(firstDefined(o.targetMarkingId, o.target_marking_id)),
+    thumbnailUrl: (firstDefined(o.thumbnailUrl, o.thumbnail_url) as string | null) ?? null,
+    canReview: Boolean(firstDefined(o.canReview, o.can_review)),
+  };
+}
+
+export function mapSubmissionBatchLink(raw: unknown): SubmissionBatchLink | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  const id = toNumberOrNull(o.id);
+  if (id == null) return null;
+  return {
+    id,
+    batchId: toNumberOrNull(firstDefined(o.batchId, o.batch_id)),
+    coverSubmissionId: toNumberOrNull(firstDefined(o.coverSubmissionId, o.cover_submission_id)),
+    coverId: toNumberOrNull(firstDefined(o.coverId, o.cover_id)),
+    markingSubmissionId: toNumberOrNull(firstDefined(o.markingSubmissionId, o.marking_submission_id)),
+    markingId: toNumberOrNull(firstDefined(o.markingId, o.marking_id)),
+    isBackstamp: Boolean(firstDefined(o.isBackstamp, o.is_backstamp)),
+    placement: String(o.placement ?? ""),
+    coverMarkingId: toNumberOrNull(firstDefined(o.coverMarkingId, o.cover_marking_id)),
+    coverSummary: mapBatchCoverSummary(firstDefined(o.coverSummary, o.cover_summary)),
+    markingSummary: mapBatchMarkingSummary(firstDefined(o.markingSummary, o.marking_summary)),
+  };
+}
+
 export function mapApiItemToSubmission(item: SubmissionApiItem): Submission {
   const submittedRaw = item.submitted_data ?? item.submittedData ?? {};
   const parsed = readSubmittedData(submittedRaw);
   const baselineRaw = firstDefined(item.edit_baseline, item.editBaseline);
   const baseline = baselineRaw == null ? null : readSubmittedData(baselineRaw);
+  const linksRaw = firstDefined(item.batchLinks, item.batch_links);
+  const batchLinks = Array.isArray(linksRaw)
+    ? linksRaw.map(mapSubmissionBatchLink).filter((row): row is SubmissionBatchLink => row !== null)
+    : [];
   return {
     id: item.id,
+    batchId: toNumberOrNull(firstDefined(item.batchId, item.batch_id)),
+    batchItemCount: toNumberOrNull(firstDefined(item.batchItemCount, item.batch_item_count)),
+    batchLinks,
     collectionId: toNumberOrNull(item.collection),
     contributorId: toNumberOrNull(firstDefined(item.contributor, item.contributorId)),
     status: item.status ?? "pending",
@@ -245,6 +367,10 @@ export interface SubmissionListParams {
    * whole-queue operation nearly destroyed eight of them once already.
    */
   source?: "vphc" | "human" | "all";
+  /** Filter to submissions belonging to a specific SubmissionBatch id. */
+  batch?: number;
+  /** Exclude draft children belonging to a draft SubmissionBatch (shown as one batch card instead). */
+  excludeBatchDrafts?: boolean;
   page?: number;
   pageSize?: number;
   ordering?: string;
@@ -284,6 +410,8 @@ function buildSubmissionQuery(
   if (params?.submittedFrom) query.submitted_from = params.submittedFrom;
   if (params?.submittedTo) query.submitted_to = params.submittedTo;
   if (params?.source) query.source = params.source;
+  if (params?.batch != null) query.batch = params.batch;
+  if (params?.excludeBatchDrafts) query.exclude_batch_drafts = "true";
   return query;
 }
 
@@ -314,7 +442,9 @@ export async function listSubmissions(
 }
 
 /** Load every submission owned by the signed-in user for My Submissions. */
-export async function listMySubmissions(): Promise<{
+export async function listMySubmissions(options?: {
+  excludeBatchDrafts?: boolean;
+}): Promise<{
   items: Submission[];
   incomplete: boolean;
 }> {
@@ -323,7 +453,11 @@ export async function listMySubmissions(): Promise<{
   for (let page = 1; ; page += 1) {
     let result: SubmissionListResult;
     try {
-      result = await listSubmissions({ page, pageSize });
+      result = await listSubmissions({
+        page,
+        pageSize,
+        excludeBatchDrafts: options?.excludeBatchDrafts,
+      });
     } catch (error) {
       if (page === 1) throw error;
       return { items: all, incomplete: true };
@@ -402,6 +536,10 @@ export interface DecideResult {
   coverId: number | null;
   /** Trello T37: the Cover submission approval created from a Marking that carried one. */
   pendingCoverSubmissionId: number | null;
+  /** T153: already-approved Covers left with zero linked Markings after rejecting this Marking. */
+  unlinkedCoverIds: number[];
+  /** Optional warning returned by the review endpoint (e.g. unlinked Covers after reject). */
+  warning: string | null;
   raw: Record<string, unknown>;
 }
 
@@ -522,12 +660,21 @@ export async function decideSubmission(
 
   const res = await apiClient.post(`/submissions/${id}/${actionPath}/`, body);
   const o = res.data && typeof res.data === "object" ? (res.data as Record<string, unknown>) : {};
+  const rawUnlinked = firstDefined(o.unlinkedCoverIds, o.unlinked_cover_ids);
+  const unlinkedCoverIds = Array.isArray(rawUnlinked)
+    ? rawUnlinked
+        .map((v) => toNumberOrNull(v))
+        .filter((v): v is number => v !== null)
+    : [];
+  const warning = typeof o.warning === "string" && o.warning.trim() ? o.warning.trim() : null;
   return {
     markingId: toNumberOrNull(firstDefined(o.marking_id, o.markingId)),
     coverId: toNumberOrNull(firstDefined(o.cover_id, o.coverId)),
     pendingCoverSubmissionId: toNumberOrNull(
       firstDefined(o.pendingCoverSubmissionId, o.pending_cover_submission_id),
     ),
+    unlinkedCoverIds,
+    warning,
     raw: o,
   };
 }
