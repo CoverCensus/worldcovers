@@ -1082,7 +1082,7 @@ describe("SubmissionWorkflow (Phase 2 / T154)", () => {
     expect(formatRateValue("3", BPMC_SITE.rateUnit)).toBe("3d");
   });
 
-  it("shows the Workflow heading, orders Cover fields as requested, and defaults submitter name to Yes", async () => {
+  it("shows the Workflow heading, orders Cover and Marking fields as requested, and defaults submitter name to No", async () => {
     openWorkflow("/contribute");
 
     const heading = await screen.findByRole("heading", { level: 1, name: "Workflow" });
@@ -1123,8 +1123,8 @@ describe("SubmissionWorkflow (Phase 2 / T154)", () => {
 
     const yesRadio = within(submitterGroup).getByRole("radio", { name: "Yes" }) as HTMLInputElement;
     const noRadio = within(submitterGroup).getByRole("radio", { name: "No" }) as HTMLInputElement;
-    expect(yesRadio.checked).toBe(true);
-    expect(noRadio.checked).toBe(false);
+    expect(yesRadio.checked).toBe(false);
+    expect(noRadio.checked).toBe(true);
 
     // Step 2 mirrors Cover ordering: Marking images first, then Marking Type, Description, Date format, Reference Works, Comment, Submitter name.
     fireEvent.click(screen.getByRole("button", { name: /Next: Markings/ }));

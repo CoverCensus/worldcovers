@@ -874,3 +874,47 @@ class SubmissionBatchWorkflowTests(TestCase):
             self.assertEqual(resp.status_code, 200, resp.data)
             self.assertEqual(Submission.objects.get(pk=msub).collection_id, kent_col.pk)
             self.assertEqual(Submission.objects.get(pk=csub).collection_id, kent_col.pk)
+
+    def test_migration_0030_preflight_guard_blocks_orphaned_collection_ids(self):
+        import importlib
+        from django.apps import apps
+        from django.db import connection, migrations
+
+        mig = importlib.import_module("common.migrations.0030_submission_batch_and_links")
+        check = mig.check_no_orphaned_submission_collections
+
+        # Preflight must be the first operation before any DDL runs.
+        self.assertIsInstance(mig.Migration.operations[0], migrations.RunPython)
+        self.assertIs(mig.Migration.operations[0].code, check)
+
+        # Clean DB passes.
+        with connection.schema_editor() as editor:
+            check(apps, editor)
+
+        # Insert an orphaned collection_id bypassing FK constraints and confirm preflight raises.
+        sub = Submission.objects.create(
+            collection=self.va_col,
+            contributor=self.contributor,
+            status="draft",
+            submitted_data={"submission_kind": "marking"},
+            created_by=self.contributor,
+            modified_by=self.contributor,
+        )
+        with connection.constraint_checks_disabled():
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"UPDATE {connection.ops.quote_name(Submission._meta.db_table)} "
+                    "SET collection_id = %s WHERE id = %s",
+                    [999999, sub.pk],
+                )
+            with connection.schema_editor() as editor:
+                with self.assertRaises(RuntimeError) as ctx:
+                    check(apps, editor)
+            self.assertIn("collection_id=999999 (1 rows)", str(ctx.exception))
+            # Restore valid FK before TestCase teardown checks constraints.
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"UPDATE {connection.ops.quote_name(Submission._meta.db_table)} "
+                    "SET collection_id = %s WHERE id = %s",
+                    [self.va_col.pk, sub.pk],
+                )

@@ -134,18 +134,28 @@ Separate per-Entry moderation preserves careful Editor review for Contributor
 work while letting Editors fast-track their own batches safely.
 
 **Evidence:** [Models](backend/common/models.py) (`SubmissionBatch`,
-`SubmissionLink`, `Submission`), [batch API](backend/common/api/v2/views/submission_batches.py),
+`SubmissionLink`, `Submission`), [batch migration with orphan preflight](backend/common/migrations/0030_submission_batch_and_links.py),
+[batch API](backend/common/api/v2/views/submission_batches.py),
 [review and auto-linking](backend/common/api/v2/views/submission_review.py),
 [Cover permissions](backend/common/api/v2/permissions.py),
 [catalog codes](backend/common/catalog_codes.py),
-[purge scope](backend/common/purge_archive.py);
-[batch tests](backend/common/tests/test_submission_batch.py) and
-[Cover search tests](backend/common/tests/test_cover_search_api.py).
+[purge scope](backend/common/purge_archive.py),
+[unified workflow UI](frontend/src/pages/SubmissionWorkflow.tsx),
+[workflow state](frontend/src/lib/submissionWorkflow.ts),
+[batch links card](frontend/src/components/entry-detail/BatchLinksCard.tsx),
+[Cover review](frontend/src/pages/CoverSubmissionDetail.tsx),
+[Marking review](frontend/src/pages/SubmissionDetail.tsx),
+[Dashboard](frontend/src/pages/Dashboard.tsx);
+[batch tests](backend/common/tests/test_submission_batch.py),
+[Cover search tests](backend/common/tests/test_cover_search_api.py),
+[workflow logic tests](frontend/src/lib/submissionWorkflow.test.ts),
+[workflow UI tests](frontend/src/pages/SubmissionWorkflow.test.tsx), and
+[Dashboard batch tests](frontend/src/pages/Dashboard.batchDrafts.test.tsx).
 
-**Open work:** [T154](ISSUE.md#f3-submission-workflow) builds the unified
-3-step frontend workflow Page (`Covers -> Markings -> Review`) and
-[T155](ISSUE.md#f3-submission-workflow) adds batch link panels and draft batch
-views to the review screens and Dashboard.
+**Open work:** [T153](ISSUE.md#f3-submission-workflow),
+[T154](ISSUE.md#f3-submission-workflow), and
+[T155](ISSUE.md#f3-submission-workflow) remain open pending staging PR merge,
+hosted verification on `woco.dev` / `uk.woco.dev`, and acceptance.
 
 ## Preserve Data That An Edit Does Not Change
 
@@ -220,7 +230,7 @@ side effect.
 [approval and verdict tests](backend/common/tests/test_county_link_on_approval.py);
 [edit baseline](backend/common/edit_baseline.py);
 [review comparison](frontend/src/lib/editComparison.ts) and
-[form](frontend/src/pages/Contribute.tsx).
+[form](frontend/src/components/submission-workflow/MarkingStepEditor.tsx).
 
 ## Serialize Only Approved Public Credit, Never User Objects
 
@@ -710,63 +720,60 @@ tell why an action is unavailable.
 **Evidence:** `EntryAssociatedThumbnailsCard.test.tsx`, `CoverDetail.imageActions.test.tsx`,
 `coverImageActionState.test.ts`.
 
-## Submit A Marking And Its Cover Together, Approve Each
+## Submit A Marking And Its Cover Together, Approve Each (Legacy T37 Compatibility)
 
-**Do:** Let a contributor submitting a NEW Marking also submit the Cover it is
-on, in the same form. The Cover's fields and uploads travel inside the
-Marking contribution as `submitted_data["pending_cover"]` (type, date or
-unknown, institutional and backstamp flags, description, its own image
-metas). Enforce the Cover form's three rules at final submit (type, date or
-unknown, image or affirmation); let a draft be incomplete; keep saved cover
-images across a resubmit unless the contributor removes them. When the
-Marking is approved, singly or in bulk, create an ordinary pending cover
-contribution for the new Marking in the same transaction (same contributor
-and Collection, real `parent_marking_id`, `created_from_contribution_id`),
-stamp `pending_cover_contribution_id` on the parent, and return it. Review
-the Cover on the existing cover page. On the form, keep the uncropped
-original of a cropped upload and seed the Cover's images with it; offer the
-section on every new-Marking form and point the whole-cover warning at it.
+**Do:** Preserve backend approval and review-page display (`PendingCoverCard`)
+for already-queued legacy Marking Submissions whose payload carries
+`submitted_data["pending_cover"]` (type, date or unknown, institutional and
+backstamp flags, description, image metas). When such a legacy Marking
+Submission is approved, singly or in bulk, create an ordinary pending Cover
+Submission for the new Marking in the same transaction (same Contributor and
+Collection, real `parent_marking_id`, `created_from_contribution_id`), stamp
+`pending_cover_contribution_id` on the parent, and return it. New multi-Entry
+submissions use `SubmissionBatch` and `SubmissionLink` via the unified workflow
+instead (see "Submit Covers And Markings Together In A Batch, Approve Each").
 
-**Don't:** Add a parent FK, a kind column or any migration for this; the
-link is the two stamped ids. Don't create the Cover row before the Marking
-exists, approve both with one click, or let a Marking edit carry a cover (a
-published Marking's Covers are managed from its record page; see T92).
-Don't cascade a rejection: rejecting or returning the Marking creates
-nothing, and a rejected Marking's cover scan stays only on that row. Don't
-crop on the server or link the two uploads with `cropped_from`.
+**Don't:** Break queued legacy `pending_cover` rows before they are reviewed,
+create the Cover row before the Marking exists for legacy rows, or cascade a
+rejection on a legacy Marking Submission.
 
-**Why:** A Marking and a Cover are separate Entries and each needs its own
-review (Trello T37). Two stamped ids give the link without a migration. A
-parent foreign key is the upgrade path if side-by-side review is wanted.
+**Why:** Queued T37 Submissions can remain pending across the rollout of the
+batch reverse workflow (T153-T155), so keeping the legacy backend path and
+`PendingCoverCard` avoids stranding existing Submissions while new work uses
+the unified batch workflow.
 
-**Evidence:** `test_pending_cover.py`,
-`Contribute.pendingCover.test.tsx`, `contributionDisplay.pendingCover.test.ts`.
+**Evidence:** `backend/common/tests/test_pending_cover.py`,
+`frontend/src/components/PendingCoverCard.tsx`,
+`frontend/src/lib/submissionDisplay.pendingCover.test.ts`.
 
 ## Let Editors Submit And Approve In One Step
 
-**Do:** On the Marking form (`Contribute.tsx`) and the Cover form
-(`CoverEdit.tsx`), show editor, administrator, and superuser roles two
-buttons: "Submit for Review" and "Submit & Approve". "Submit & Approve"
-creates the submission through `POST /submissions/` exactly as the other
-button does, then calls the existing `POST /submissions/{id}/approve/`
-through `approveSubmittedEntry` (`frontend/src/services/submissions.ts`).
-Send no catalog code on that approve call, so the server keeps the stored
-code or mints one, as bulk approve does. If approval fails, keep the pending
-submission and tell the Editor it is in the review queue.
+**Do:** On the unified workflow Review step (`SubmissionWorkflow.tsx`), show
+Editor, Administrator, and superuser roles "Submit for Review" and either
+"Submit & Approve" (single Entry) or "Submit & Approve All" (2+ Entries).
+Single-Entry "Submit & Approve" creates the Submission through
+`POST /submissions/` and then calls `POST /submissions/{id}/approve/` via
+`approveSubmittedEntry` (`frontend/src/services/submissions.ts`). Multi-Entry
+"Submit & Approve All" saves draft children, submits the batch atomically via
+`POST /api/v2/submission-batches/{id}/submit/`, and calls `bulk-approve` with
+Markings ordered before Covers (enforcing per-row Collection responsibility on
+the server). Send no catalog code override on the approve call, so the server
+keeps the stored code or mints one. If approval fails for any row, keep that
+Submission pending and report the reason in the summary or notice.
 
 **Don't:** Add a server flag or endpoint that publishes on submit, check
-collection assignment in the browser, or approve the Cover submission that a
-new Marking's approval creates.
+Collection assignment in the browser, or allow bulk-approving outside
+Contributor Submissions without individual review.
 
-**Why:** Editors were submitting their own work and then approving it from
-the queue. Two requests reuse the one approval path, so permissions
-(`_user_may_review_submission`), catalog codes, and the audit trail stay the
-same. The Submission still passes through pending to approved, so "Keep
-Submissions Separate From Publication" holds. "Submit A Marking And Its Cover
-Together, Approve Each" still applies to the Cover.
+**Why:** Editors were submitting their own work and then approving it from the
+queue. Reusing the existing single and bulk approval endpoints keeps permission
+checks (`_user_may_review_submission`), catalog codes, and the audit trail
+consistent while preserving "Keep Submissions Separate From Publication".
 
-**Evidence:** `SubmitAndApprove.test.tsx`,
-`submissions.submitAndApprove.test.ts`.
+**Evidence:** `frontend/src/pages/SubmitAndApprove.test.tsx`,
+`frontend/src/pages/SubmissionWorkflow.test.tsx`,
+`frontend/src/services/submissions.submitAndApprove.test.ts`,
+`backend/common/tests/test_submission_batch.py`.
 
 ## Use One Frontend Submission Definition
 
@@ -952,15 +959,13 @@ onto `Image.image_description`. Show a caption as a `<figcaption>` under the
 main image on the Marking and Cover pages and both review pages; show a
 draft's saved caption read-only on its tile.
 
-The Cover staged on a new-Marking form (T37, `PendingCoverSection`) captions
-its images the same way: `pending_cover_image_descriptions` is positional over
-`pending_cover_image`, and `pending_cover_existing_image_descriptions`
-({storage filename or displayed URL: caption}, "" clears) recaptions images
-saved with the draft. Both land on `pending_cover.image_metas`, which the child
-cover submission carries to approval. Seeding the section from a Marking tile
-copies that tile's caption. The T92 "Cover draft" offer on a Marking edit sends
-the tile's caption as `cover_image_descriptions`. Pending-cover captions are
-checked with the other captions, before any file is written.
+Legacy T37 pending-cover payloads caption their images the same way:
+`pending_cover_image_descriptions` is positional over `pending_cover_image`,
+and `pending_cover_existing_image_descriptions` ({storage filename or displayed
+URL: caption}, "" clears) recaptions images saved with a legacy draft. Moving a
+whole-cover upload from Step 2 (Markings) to Step 1 (Covers) in
+`SubmissionWorkflow.tsx` carries that tile's caption onto the Cover upload.
+All image captions are checked before any file is written.
 
 **Don't:** Edit the caption of a catalog image through a Marking or Cover edit
 (Marking edits stay add-only; a Cover edit's kept rows keep their caption) --
@@ -974,8 +979,9 @@ change, and drafts already keep metas as they are. Django does not enforce
 text should not repeat a caption. Changing the v1 view labels is a separate
 data decision.
 
-**Evidence:** `test_image_captions.py`, `test_pending_cover.py`, `ImageCaptions.test.tsx`,
-`Contribute.draftCover.test.tsx`.
+**Evidence:** `backend/common/tests/test_image_captions.py`,
+`backend/common/tests/test_pending_cover.py`,
+`frontend/src/pages/ImageCaptions.test.tsx`.
 
 ## Compare An Edit Against The Current Entry Before Approval
 
@@ -1189,42 +1195,33 @@ touch screens. Every test that renders a form needs a `TooltipProvider`.
 **Evidence:** `FieldHelpCoverage.test.tsx`, `guidelines.test.ts`,
 `FieldHelp.test.tsx`.
 
-## Offer A Draft Cover From A Marking Edit
+## Offer A Cover Handoff From A Whole-Cover Marking Upload
 
-**Do:** On a Marking edit, when an upload looks like a whole cover, offer
-"Make this a Cover for this Marking" in the whole-cover warning. Taking it
-posts a cover DRAFT through the ordinary submit path (`submission_kind=cover`,
-`save_as_draft`, `parent_marking_id`, the file as `cover_image`, the
-uncropped original when the contributor already cropped), removes the tile
-from the edit once the server holds the draft, and names the draft in a
-notice that links to the cover editor. On the record page, list the
-signed-in viewer's own cover drafts for the Marking under Associated Covers
-with a "Draft - not yet submitted" badge, outside the count; fetch them as
-draft rows at the largest page the API allows. Keep the edit-mode warning
-copy separate from the new-Marking copy, which points at the Cover section.
+**Do:** On Step 2 (Markings) in `SubmissionWorkflow.tsx` (`MarkingStepEditor.tsx`),
+when an upload looks like a whole cover, offer both "Crop to the marking" and
+"Move image to Step 1 (Covers)" in the whole-cover warning. Taking the move
+action moves the upload tile (with its caption) into Step 1 (creating a new
+Cover linked to the active Marking if no editable Cover exists in the batch),
+removes it from the Marking upload list, and jumps to Step 1. On a published
+Marking's record page, continue to list the signed-in viewer's own Cover drafts
+for that Marking under Associated Covers with a "Draft - not yet submitted"
+badge, outside the count, fetching them at the largest page the API allows.
 
-**Don't:** Create the Cover as pending from the edit form (final submit needs
-a type, a date or unknown, and an image; the edit has only the image). Don't
-copy the image so it stays on the Marking edit; it moves, or stays only when
-the draft request failed. Don't show pending or returned cover submissions
-on the record page (they live on the Dashboard until approval, like every
-other submission), and never list a draft to anyone but its author: the
-contributions list is owner-scoped and `?mode=editor` excludes drafts, which
-`test_cover_draft_visibility.py` pins (an Editor assigned to the Collection or
-an Administrator can still open a draft by id, as before; that retrieve rule
-needs a model-level decision to change). Don't add a server filter by parent
-marking, a model field, or an Editor path for this; linking existing
-Entries stays Editor-only (T20). The offer measures uploads made in the
-current session: an image already saved with an edit draft comes back as a
-URL, is not re-measured, and gets no offer; the contributor removes it from
-the resumed edit and uploads it on Submit New Cover instead.
+**Don't:** Copy the whole-cover image so it stays on both Entries; move it so it
+leaves the Marking. Don't show pending or returned Cover Submissions on the
+record page (they live on the Dashboard until approval), and never list a draft
+to anyone but its author: the submissions list is owner-scoped and
+`?mode=editor` excludes drafts, which `test_cover_draft_visibility.py` pins.
+The warning measures uploads made in the current session; images already saved
+with a resumed draft come back as URLs and are not re-measured.
 
-**Why:** A draft made from an edit has no other natural home, and its
-author must be able to find and finish it (Trello T92). This is the one
-case where a draft appears on the record page.
+**Why:** Contributors often upload a whole-cover scan while editing or adding a
+Marking (Trello T92). Moving it directly into Step 1 keeps the Cover and
+Marking linked in one batch without losing the scan, and listing personal Cover
+drafts on the record page keeps older single-item drafts easy to find.
 
 **Evidence:**
-`frontend/src/pages/Contribute.draftCover.test.tsx`,
+`frontend/src/pages/SubmissionWorkflow.test.tsx`,
 `frontend/src/services/markings.coverDrafts.test.ts`,
 `frontend/src/components/WrongImageKindWarning.test.tsx`,
 `backend/common/tests/test_cover_draft_visibility.py`.

@@ -5,6 +5,36 @@ from django.conf import settings
 from django.db import migrations, models
 
 
+def check_no_orphaned_submission_collections(apps, schema_editor):
+    """Abort before any DDL runs if Submissions references missing Collections."""
+    Submission = apps.get_model("common", "Submission")
+    Collection = apps.get_model("common", "Collection")
+    qn = schema_editor.connection.ops.quote_name
+    sub_table = qn(Submission._meta.db_table)
+    col_table = qn(Collection._meta.db_table)
+    with schema_editor.connection.cursor() as cursor:
+        cursor.execute(
+            f"SELECT s.collection_id, COUNT(*) "
+            f"FROM {sub_table} s "
+            f"LEFT JOIN {col_table} col ON col.id = s.collection_id "
+            f"WHERE s.collection_id IS NOT NULL AND col.id IS NULL "
+            f"GROUP BY s.collection_id "
+            f"ORDER BY s.collection_id"
+        )
+        orphans = cursor.fetchall()
+    if orphans:
+        summary = ", ".join(
+            f"collection_id={cid} ({count} rows)" for cid, count in orphans
+        )
+        total = sum(count for _, count in orphans)
+        raise RuntimeError(
+            "Cannot apply common.0030_submission_batch_and_links: "
+            f"found {total} Submissions row(s) referencing missing Collections "
+            f"({summary}). Resolve or remove these orphaned rows before running "
+            "migrate so MariaDB does not fail mid-migration."
+        )
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -13,6 +43,10 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        migrations.RunPython(
+            check_no_orphaned_submission_collections,
+            migrations.RunPython.noop,
+        ),
         migrations.CreateModel(
             name='SubmissionLink',
             fields=[

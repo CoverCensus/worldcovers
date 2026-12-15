@@ -135,20 +135,20 @@ it.each(["Marking", "Cover"])("keeps opt-in on new %s drafts", async (kind) => {
     .toBe(payload instanceof FormData ? "true" : true);
 });
 
-it.each(["Marking", "Cover"])("defaults to Yes on fresh new %s form and allows selecting No", async (kind) => {
+it.each(["Marking", "Cover"])("defaults to No on fresh new %s form and allows opting in with Yes", async (kind) => {
   (getMarkingCovers as jest.Mock).mockResolvedValue({ covers: [] });
   openForm(kind === "Cover" ? "/contribute" : "/contribute?step=markings");
   const group = await screen.findByRole("group", { name: preferenceLabel });
   const yesRadio = within(group).getByRole("radio", { name: "Yes" }) as HTMLInputElement;
   const noRadio = within(group).getByRole("radio", { name: "No" }) as HTMLInputElement;
-  expect(yesRadio.checked).toBe(true);
-  expect(noRadio.checked).toBe(false);
-
-  fireEvent.click(noRadio);
+  expect(yesRadio.checked).toBe(false);
   expect(noRadio.checked).toBe(true);
+
+  fireEvent.click(yesRadio);
+  expect(yesRadio.checked).toBe(true);
   fireEvent.click(await screen.findByRole("button", { name: /save draft/i }));
   await waitFor(() => expect(createSubmission).toHaveBeenCalled());
   const payload = (createSubmission as jest.Mock).mock.calls[0][0];
   expect(payload instanceof FormData ? payload.get("display_submitter_name") : payload.display_submitter_name)
-    .toBe(payload instanceof FormData ? "false" : false);
+    .toBe(payload instanceof FormData ? "true" : true);
 });
