@@ -5,7 +5,6 @@ import {
   ArrowRight,
   Crop,
   Loader2,
-  Pencil,
   RotateCw,
   Sparkles,
   Star,
@@ -24,7 +23,6 @@ import { OpenFullSizeLink } from "@/components/OpenFullSizeLink";
 import { PartialDateFields } from "@/components/PartialDateFields";
 import { SimilarEntriesPanel } from "@/components/SimilarEntriesPanel";
 import { WrongImageKindWarning } from "@/components/WrongImageKindWarning";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -109,6 +107,7 @@ import {
 import { getDirectCatalogCodeSuggestion } from "@/services/submissions";
 
 import { ReferenceWorksSelector } from "./ReferenceWorksSelector";
+import { SubmitterNameField } from "./SubmitterNameField";
 
 export interface LinkedCoverImageOption {
   coverKey: string;
@@ -133,7 +132,6 @@ export interface MarkingStepEditorProps {
   linkedCoverImages: LinkedCoverImageOption[];
   disabled?: boolean;
   onChange: (updater: (prev: WorkflowMarkingItem) => WorkflowMarkingItem) => void;
-  onSwitchToEdit?: () => void;
   onMoveImageToCover?: (file: File, description: string) => void;
 }
 
@@ -211,18 +209,6 @@ function makeUploadKey(markingKey: string, file: File, seq: number): string {
   return `${markingKey}-upload-${seq}-${file.name}-${file.size}-${file.lastModified}`;
 }
 
-function formatMarkingSizeSummary(marking: WorkflowMarkingItem): string {
-  if (marking.isManuscript) return "";
-  const w = marking.widthMm.trim();
-  const h = marking.heightMm.trim();
-  if (!w && !h) return "";
-  if (isTrueCircleShapeName(marking.shape)) {
-    return `${w || h} mm diameter`;
-  }
-  if (w && h) return `${w} x ${h} mm`;
-  return `${w || h} mm`;
-}
-
 export function MarkingStepEditor({
   marking,
   markingIndex,
@@ -239,7 +225,6 @@ export function MarkingStepEditor({
   linkedCoverImages,
   disabled = false,
   onChange,
-  onSwitchToEdit,
   onMoveImageToCover,
 }: MarkingStepEditorProps) {
   const siteInfo = useSiteInfo();
@@ -343,7 +328,7 @@ export function MarkingStepEditor({
   }, [showSubregionCounty, stateRegionId]);
 
   useEffect(() => {
-    if (!marking.countyId || marking.countyName.trim() || countyOptions.length === 0) return;
+    if (marking.mode === "existing" || !marking.countyId || marking.countyName.trim() || countyOptions.length === 0) return;
     const matched = countyOptions.find((c) => String(c.id) === marking.countyId);
     if (!matched) return;
     onChangeRef.current((prev) =>
@@ -351,7 +336,7 @@ export function MarkingStepEditor({
         ? { ...prev, countyName: matched.name }
         : prev,
     );
-  }, [marking.countyId, marking.countyName, countyOptions]);
+  }, [marking.mode, marking.countyId, marking.countyName, countyOptions]);
 
   const townOptions = useMemo(() => {
     const candidates = new Set<string>();
@@ -473,77 +458,7 @@ export function MarkingStepEditor({
       : 0;
   const activeCoverImageForCrop = linkedCoverImages[clampedCoverCropIndex] ?? null;
 
-  if (marking.mode === "existing") {
-    const thumbUrl =
-      (marking.existingRecord?.mainImage?.imageUrl
-        ? normalizeImageUrl(marking.existingRecord.mainImage.imageUrl)
-        : null) ||
-      (marking.currentCatalogImages[0]
-        ? normalizeImageUrl(marking.currentCatalogImages[0].imageUrl)
-        : null);
-    const codeLabel =
-      marking.catalogCode ||
-      marking.existingRecord?.code ||
-      (marking.markingId != null ? `Marking #${marking.markingId}` : `Marking ${markingIndex + 1}`);
-    const locationText = [marking.town, marking.state].filter(Boolean).join(", ");
-    const typeLabel =
-      (normalizedType && ENTRY_LABELS.markingType[normalizedType]) || marking.type || "Marking";
-    const sizeText = formatMarkingSizeSummary(marking);
-    const details = [
-      marking.isManuscript ? "Manuscript" : marking.shape,
-      marking.color,
-      sizeText,
-    ]
-      .filter((part) => Boolean(part && part.trim()))
-      .join(" | ");
-
-    return (
-      <div className="space-y-4" data-testid="marking-existing-summary">
-        <div className="flex flex-col sm:flex-row gap-4 rounded-lg border border-border bg-muted/20 p-4">
-          <div className="h-32 w-32 shrink-0 rounded border border-border bg-muted flex items-center justify-center overflow-hidden">
-            {thumbUrl ? (
-              <img src={thumbUrl} alt={codeLabel} className="max-h-full max-w-full object-contain" />
-            ) : (
-              <span className="text-xs text-muted-foreground text-center px-2">No image</span>
-            )}
-          </div>
-          <div className="min-w-0 flex-1 space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-base font-semibold text-foreground">{codeLabel}</h3>
-              <Badge variant="secondary">Existing Marking</Badge>
-              <Badge variant="outline">{typeLabel}</Badge>
-            </div>
-            {locationText && (
-              <p className="text-sm font-medium text-foreground">{locationText}</p>
-            )}
-            {marking.inscriptionTxt.trim() && (
-              <p className="text-sm text-foreground">
-                <span className="text-muted-foreground">Inscription: </span>
-                &quot;{marking.inscriptionTxt.trim()}&quot;
-              </p>
-            )}
-            {details && <p className="text-sm text-muted-foreground">{details}</p>}
-            {onSwitchToEdit && (
-              <div className="pt-1">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={disabled}
-                  onClick={onSwitchToEdit}
-                >
-                  <Pencil className="mr-1.5 h-3.5 w-3.5" />
-                  Propose edit to this Marking
-                </Button>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const isEditMode = marking.mode === "edit";
+  const isEditMode = marking.mode === "edit" || marking.mode === "existing";
   const currentImagesLead = isEditMode && marking.currentCatalogImages.length > 0;
   const showRecordedDateRange = isEditor && marking.markingDatesSeen.length > 0;
   const normalizedReviewStatus = String(marking.reviewStatus ?? "").trim().toLowerCase();
@@ -905,635 +820,6 @@ export function MarkingStepEditor({
       {marking.copySourceLabel && (
         <div className="rounded-lg border border-border bg-muted/40 p-4 text-sm text-muted-foreground">
           {marking.copySourceLabel}. Change what differs; images, dates, and the catalog code are not copied.
-        </div>
-      )}
-
-      <div className="space-y-2">
-        <div className="flex items-center gap-1">
-          <Label htmlFor="marking-type">
-            Marking Type <span className="text-destructive" aria-hidden="true">*</span>
-          </Label>
-          <FieldHelp label="Marking Type">{MARKING_TYPE_HELP}</FieldHelp>
-        </div>
-        <Select
-          value={marking.type || undefined}
-          disabled={disabled}
-          onValueChange={handleMarkingTypeChange}
-        >
-          <SelectTrigger
-            id="marking-type"
-            className={cn(errors.type && "border-destructive")}
-          >
-            <SelectValue placeholder="Select marking type..." />
-          </SelectTrigger>
-          <SelectContent>
-            {MARKING_TYPE_OPTIONS.map((opt) => (
-              <SelectItem key={opt.value} value={opt.value}>
-                {opt.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {errors.type && <p className="text-sm text-destructive">{errors.type}</p>}
-      </div>
-
-      <div className="flex items-center gap-2">
-        <input
-          id="manuscript"
-          type="checkbox"
-          className="h-4 w-4 accent-primary"
-          checked={marking.isManuscript}
-          disabled={disabled}
-          onChange={(e) => {
-            const next = e.target.checked;
-            onChange((prev) =>
-              next
-                ? {
-                    ...prev,
-                    isManuscript: true,
-                    shape: "",
-                    shapeId: null,
-                    widthMm: "",
-                    heightMm: "",
-                    letteringId: "",
-                    impression: "",
-                    isIrreg: false,
-                  }
-                : {
-                    ...prev,
-                    isManuscript: false,
-                    impression: prev.impression || "Normal",
-                  },
-            );
-          }}
-        />
-        <Label htmlFor="manuscript">Manuscript</Label>
-        <FieldHelp label="Manuscript">{MANUSCRIPT_HELP}</FieldHelp>
-      </div>
-
-      <div className="space-y-2">
-        <div className="flex items-center gap-1">
-          <Label htmlFor="state">
-            {primaryRegionLabel} <span className="text-destructive" aria-hidden="true">*</span>
-          </Label>
-          <FieldHelp label={primaryRegionLabel}>{STATE_HELP}</FieldHelp>
-        </div>
-        <SearchableSelect
-          id="state"
-          value={marking.state}
-          disabled={disabled}
-          onValueChange={(value) => {
-            onChange((prev) => {
-              const changed = prev.state !== value;
-              return {
-                ...prev,
-                state: value,
-                ...(changed
-                  ? {
-                      countyId: "",
-                      countyName: "",
-                      countyProposed: "",
-                      postOfficeId: null,
-                    }
-                  : {}),
-              };
-            });
-          }}
-          placeholder={`Select ${regionLower}...`}
-          options={regionOptions.map((opt) => ({ value: opt.value, label: opt.label }))}
-          searchPlaceholder={`Search ${regionPluralLower}...`}
-          emptyMessage={`No ${regionLower} found.`}
-          aria-label={primaryRegionLabel}
-          triggerClassName={errors.state ? "border-destructive" : ""}
-        />
-        {errors.state && <p className="text-sm text-destructive">{errors.state}</p>}
-      </div>
-
-      {showSubregionCounty && (
-        <div className="space-y-2">
-          <div className="flex items-center gap-1">
-            <Label htmlFor="county">County</Label>
-            <FieldHelp label="County">{COUNTY_HELP}</FieldHelp>
-          </div>
-          <SearchableSelect
-            id="county"
-            value={marking.countyId}
-            onValueChange={(value) => {
-              const matchedCounty = countyOptions.find((c) => String(c.id) === value);
-              onChange((prev) => ({
-                ...prev,
-                countyId: value,
-                countyName: matchedCounty?.name ?? "",
-                countyProposed: value ? "" : prev.countyProposed,
-              }));
-            }}
-            placeholder="Select county (optional)..."
-            options={countyOptions.map((c) => ({ value: String(c.id), label: c.name }))}
-            disabled={disabled || stateRegionId == null}
-            loading={loadingCounties}
-            searchPlaceholder="Search counties..."
-            emptyMessage="No county found."
-            aria-label="County"
-          />
-          <div className="space-y-1">
-            <Label htmlFor="county-proposed" className="text-sm text-muted-foreground">
-              County not listed
-            </Label>
-            <Input
-              id="county-proposed"
-              value={marking.countyProposed}
-              onChange={(e) =>
-                onChange((prev) => ({ ...prev, countyProposed: e.target.value }))
-              }
-              maxLength={200}
-              disabled={disabled || stateRegionId == null || marking.countyId !== ""}
-              placeholder="Type the county's name if it is missing from the list"
-              aria-label="County not listed"
-            />
-            <p className="text-xs text-muted-foreground">
-              An Editor will add a county that is missing from the list before approving.
-            </p>
-          </div>
-        </div>
-      )}
-
-      <div className="space-y-2">
-        <div className="flex items-center gap-1">
-          <Label htmlFor="town">
-            Town/City {!isEditMode && <span className="text-destructive" aria-hidden="true">*</span>}
-          </Label>
-          <FieldHelp label="Town/City">{TOWN_HELP}</FieldHelp>
-        </div>
-        <div className="relative">
-          <Input
-            id="town"
-            type="text"
-            autoComplete="off"
-            value={marking.town}
-            onChange={(e) => {
-              const cleaned = sanitizeTown(e.target.value);
-              const poId = lookupPostOfficeId(cleaned);
-              onChange((prev) => ({ ...prev, town: cleaned, postOfficeId: poId }));
-            }}
-            onFocus={() => setTownFocused(true)}
-            onBlur={() => {
-              window.setTimeout(() => setTownFocused(false), 120);
-            }}
-            placeholder={
-              marking.state ? "Type a town or pick a suggestion" : `Select ${regionLower} first`
-            }
-            aria-label="Town or city"
-            aria-autocomplete="list"
-            aria-expanded={townFocused && Boolean(marking.state)}
-            disabled={disabled || !marking.state}
-            className={cn(errors.town && "border-destructive")}
-          />
-          {townFocused &&
-            marking.state &&
-            (() => {
-              const needle = marking.town.trim().toLowerCase();
-              const matches = needle
-                ? townOptions.filter((opt) => opt.label.toLowerCase().includes(needle))
-                : townOptions;
-              const limited = matches.slice(0, 25);
-              if (limited.length === 0) return null;
-              return (
-                <ul
-                  role="listbox"
-                  className="absolute z-20 mt-1 max-h-60 w-full overflow-auto rounded-md border border-border bg-popover py-1 shadow-md"
-                >
-                  {limited.map((opt) => (
-                    <li
-                      key={opt.value}
-                      role="option"
-                      aria-selected={opt.value === marking.town}
-                      className="cursor-pointer px-3 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        const cleaned = sanitizeTown(opt.value);
-                        onChange((prev) => ({
-                          ...prev,
-                          town: cleaned,
-                          postOfficeId: opt.id,
-                        }));
-                        setTownFocused(false);
-                      }}
-                    >
-                      {opt.label}
-                    </li>
-                  ))}
-                </ul>
-              );
-            })()}
-        </div>
-        {loadingTowns && marking.state ? (
-          <p className="text-xs text-muted-foreground">Loading town suggestions...</p>
-        ) : townOptionsError && marking.state ? (
-          <p className="text-xs text-destructive">{townOptionsError}</p>
-        ) : (
-          <p className="text-xs text-muted-foreground">
-            Start typing to see suggestions for the selected {regionLower}. Unrecognized names are accepted as new towns.
-          </p>
-        )}
-        {errors.town && <p className="text-sm text-destructive">{errors.town}</p>}
-      </div>
-
-      <div className="space-y-2">
-        <div className="flex items-center gap-1">
-          <Label htmlFor="inscription-text">
-            {inscriptionLabel}{" "}
-            {!isEditMode && <span className="text-destructive" aria-hidden="true">*</span>}
-          </Label>
-          <FieldHelp label={inscriptionLabel}>{INSCRIPTION_DEFINITION_HELP}</FieldHelp>
-        </div>
-        <Textarea
-          id="inscription-text"
-          placeholder="Exact text inscribed on the marking device (abbreviations/annotations)."
-          value={marking.inscriptionTxt}
-          onChange={(e) => onChange((prev) => ({ ...prev, inscriptionTxt: e.target.value }))}
-          rows={3}
-          disabled={disabled}
-          className={cn(errors.inscriptionTxt && "border-destructive")}
-        />
-        <p className="text-sm text-muted-foreground">{INSCRIPTION_TEXT_HELP}</p>
-        {errors.inscriptionTxt && (
-          <p className="text-sm text-destructive">{errors.inscriptionTxt}</p>
-        )}
-      </div>
-
-      {isHandstamped && (
-        <div className="space-y-2">
-          <div className="flex items-center gap-1">
-            <Label htmlFor="shape">Shape</Label>
-            <FieldHelp label="Shape">{SHAPE_HELP}</FieldHelp>
-          </div>
-          <SearchableSelect
-            id="shape"
-            value={marking.shape}
-            disabled={disabled}
-            onValueChange={(value) => {
-              const matched = shapeOptions.find((opt) => opt.name === value);
-              onChange((prev) => ({
-                ...prev,
-                shape: value,
-                shapeId: matched?.id ?? null,
-              }));
-            }}
-            placeholder="Select shape..."
-            options={shapeOptions.map((s) => ({ value: s.name, label: s.name }))}
-            searchPlaceholder="Search shapes..."
-            emptyMessage="No shape found."
-            aria-label="Marking shape"
-          />
-        </div>
-      )}
-
-      <div className="space-y-2">
-        <div className="flex items-center gap-1">
-          <Label htmlFor="color">Color</Label>
-          <FieldHelp label="Color">{COLOR_HELP}</FieldHelp>
-        </div>
-        <Select
-          value={marking.color || undefined}
-          disabled={disabled}
-          onValueChange={(value) => {
-            const matched = colorOptions.find((c) => c.name === value);
-            onChange((prev) => ({
-              ...prev,
-              color: value,
-              colorId: matched?.id ?? null,
-            }));
-          }}
-        >
-          <SelectTrigger id="color">
-            <SelectValue placeholder="Select color..." />
-          </SelectTrigger>
-          <SelectContent>
-            {colorOptions.map((c) => (
-              <SelectItem key={c.id} value={c.name}>
-                {c.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-
-      <SimilarEntriesPanel
-        noun="Markings"
-        rows={similarRows}
-        totalCount={similar.matchCount + similar.relatedCount}
-        loading={similar.loading}
-        hint={similarHint}
-      />
-
-      {isHandstamped && isTownmark && (
-        <div className="space-y-2" id="date-format">
-          <Label>Date format</Label>
-          <p className="text-sm text-muted-foreground">{DATE_FORMAT_HELP}</p>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                variant="outline"
-                className="w-full justify-between"
-                disabled={disabled}
-              >
-                {selectedDateFormatSummary}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent className="w-[var(--radix-dropdown-menu-trigger-width)] max-h-64 overflow-auto">
-              <DropdownMenuRadioGroup
-                value={selectedDateFormatOption ? String(selectedDateFormatOption.id) : ""}
-                onValueChange={(value) => {
-                  if (!value) {
-                    onChange((prev) => ({ ...prev, dateFmt: "" }));
-                    return;
-                  }
-                  const opt = dateFormatOptions.find((o) => String(o.id) === value);
-                  const code = opt ? opt.description || opt.name : "";
-                  onChange((prev) => ({ ...prev, dateFmt: code }));
-                }}
-              >
-                <DropdownMenuRadioItem value="">None</DropdownMenuRadioItem>
-                {dateFormatOptions.map((opt) => {
-                  const code = opt.description || opt.name;
-                  const meaning = opt.name && opt.name !== opt.description ? opt.name : "";
-                  return (
-                    <DropdownMenuRadioItem key={opt.id} value={String(opt.id)}>
-                      {meaning ? `${code} - ${meaning}` : code}
-                    </DropdownMenuRadioItem>
-                  );
-                })}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      )}
-
-      {isEditor && (
-        <div className="space-y-4 rounded-lg border border-border bg-muted/15 p-4">
-          <div className="space-y-2">
-            <div className="flex items-center gap-1">
-              <Label htmlFor="catalog-code">Catalog Marking code</Label>
-              <FieldHelp label="Catalog Marking code">{CATALOG_CODE_HELP}</FieldHelp>
-            </div>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <Input
-                id="catalog-code"
-                value={marking.catalogCode}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  onChange((prev) => ({ ...prev, catalogCode: value }));
-                  if (catalogCodeError) setCatalogCodeError(null);
-                }}
-                placeholder={catalogCodeLoading ? "Generating..." : "e.g. APMC-VA-M0001"}
-                disabled={disabled || catalogCodeLoading}
-                className="flex-1"
-              />
-              <Button
-                type="button"
-                variant="outline"
-                disabled={disabled || catalogCodeLoading}
-                onClick={() => void handleSuggestCatalogCode()}
-              >
-                {catalogCodeLoading ? (
-                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                ) : (
-                  <Sparkles className="mr-1.5 h-4 w-4" />
-                )}
-                Suggest code
-              </Button>
-            </div>
-            {catalogCodeError && (
-              <p className="text-sm text-destructive">{catalogCodeError}</p>
-            )}
-          </div>
-
-          {isEditMode && marking.canEditDates && marking.markingId != null && (
-            <DatesSeenCard
-              markingId={marking.markingId}
-              datesSeen={datesSeenForCard}
-              onChanged={handleLiveDatesChanged}
-            />
-          )}
-          {!isEditMode && (
-            <DatesSeenCard
-              datesSeen={datesSeenForCard}
-              onDatesChange={handleDraftDatesChange}
-            />
-          )}
-
-          {showRecordedDateRange && (
-            <div className="space-y-2 pt-2 border-t border-border">
-              <Label>Recorded date range</Label>
-              <p className="text-sm text-muted-foreground">
-                Enter the earliest (ERD) and latest (LRD) recorded date status. Use date
-                components when known, or select Date unknown.
-              </p>
-              {isEditMode && (
-                <p className="text-sm text-muted-foreground">
-                  Saving adds these as observations; it does not replace existing dates.
-                  {marking.canEditDates && " Use Dates seen above to correct or remove individual dates."}
-                </p>
-              )}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                {renderBoundaryDateFields(
-                  "Earliest (ERD)",
-                  "marking-erd",
-                  marking.erd,
-                  (next) => onChange((prev) => ({ ...prev, erd: next })),
-                  errors.erd,
-                )}
-                {renderBoundaryDateFields(
-                  "Latest (LRD)",
-                  "marking-lrd",
-                  marking.lrd,
-                  (next) => onChange((prev) => ({ ...prev, lrd: next })),
-                  errors.lrd,
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      <div className="space-y-2">
-        <div className="flex items-center gap-1">
-          <Label htmlFor="description">Description</Label>
-          <FieldHelp label="Description">{DESCRIPTION_HELP}</FieldHelp>
-        </div>
-        <Textarea
-          id="description"
-          placeholder="Details about the marking..."
-          rows={4}
-          value={marking.description}
-          onChange={(e) => onChange((prev) => ({ ...prev, description: e.target.value }))}
-          disabled={disabled}
-        />
-      </div>
-
-      {isRatemark && (
-        <div className="space-y-2">
-          <div className="flex items-center gap-1">
-            <Label htmlFor="rate-value">{rateValueLabel(brand.rateUnit)}</Label>
-            <FieldHelp label="Rate Value">{rateValueHelp(brand.rateUnit)}</FieldHelp>
-          </div>
-          <Input
-            id="rate-value"
-            type="text"
-            placeholder="e.g. 3 or 3.5"
-            value={marking.rateVal}
-            onChange={(e) => onChange((prev) => ({ ...prev, rateVal: e.target.value }))}
-            disabled={disabled}
-            className={cn(errors.rateVal && "border-destructive")}
-          />
-          {errors.rateVal && <p className="text-sm text-destructive">{errors.rateVal}</p>}
-        </div>
-      )}
-
-      {isHandstamped && (
-        <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <div className="flex items-center gap-1">
-                <Label htmlFor="width-mm">
-                  {isCircularShape ? "Diameter (mm)" : "Width (mm)"}
-                </Label>
-                <FieldHelp label={isCircularShape ? "Diameter" : "Width"}>
-                  {DIMENSIONS_HELP}
-                </FieldHelp>
-              </div>
-              <Input
-                id="width-mm"
-                type="text"
-                inputMode="decimal"
-                placeholder="e.g. 34"
-                value={marking.widthMm}
-                onChange={(e) =>
-                  onChange((prev) => ({ ...prev, widthMm: sanitizeMmInput(e.target.value) }))
-                }
-                disabled={disabled}
-                className={cn(errors.widthMm && "border-destructive")}
-                aria-label={isCircularShape ? "Diameter in millimeters" : "Width in millimeters"}
-              />
-              {errors.widthMm && <p className="text-sm text-destructive">{errors.widthMm}</p>}
-            </div>
-            {!isCircularShape && (
-              <div className="space-y-2">
-                <Label htmlFor="height-mm">Height (mm)</Label>
-                <Input
-                  id="height-mm"
-                  type="text"
-                  inputMode="decimal"
-                  placeholder="e.g. 28"
-                  value={marking.heightMm}
-                  onChange={(e) =>
-                    onChange((prev) => ({ ...prev, heightMm: sanitizeMmInput(e.target.value) }))
-                  }
-                  disabled={disabled}
-                  className={cn(errors.heightMm && "border-destructive")}
-                  aria-label="Height in millimeters"
-                />
-                {errors.heightMm && <p className="text-sm text-destructive">{errors.heightMm}</p>}
-              </div>
-            )}
-          </div>
-          {!isCircularShape && (
-            <p className="text-xs text-muted-foreground -mt-2">
-              Optional. If you enter one, enter both. Stored on the catalog as width x height (mm).
-            </p>
-          )}
-        </>
-      )}
-
-      <ReferenceWorksSelector
-        idPrefix="marking"
-        referenceWorks={referenceWorks}
-        loading={referenceWorksLoading}
-        error={referenceWorksError}
-        selectedIds={marking.referenceWorkIds}
-        detailsById={marking.referenceDetailsById}
-        detailErrorsById={errors.referenceDetailErrors}
-        fieldError={errors.referenceWorks}
-        disabled={disabled}
-        onChangeSelectedIds={handleReferenceWorkIdsChange}
-        onChangeDetail={handleReferenceDetailChange}
-      />
-
-      {isHandstamped && (
-        <div className="space-y-4">
-          <div className="space-y-2">
-            <div className="flex items-center gap-1">
-              <Label htmlFor="lettering">Lettering style</Label>
-              <FieldHelp label="Lettering style">{LETTERING_HELP}</FieldHelp>
-            </div>
-            <Select
-              value={marking.letteringId || undefined}
-              disabled={disabled}
-              onValueChange={(value) => onChange((prev) => ({ ...prev, letteringId: value }))}
-            >
-              <SelectTrigger id="lettering">
-                <SelectValue placeholder="Select lettering style" />
-              </SelectTrigger>
-              <SelectContent>
-                {letteringOptions
-                  .filter((opt) => LETTERING_SEED_NAMES.has(opt.name))
-                  .map((opt) => (
-                    <SelectItem key={opt.id} value={String(opt.id)}>
-                      {opt.name}
-                    </SelectItem>
-                  ))}
-                {(() => {
-                  const selected = letteringOptions.find(
-                    (opt) => String(opt.id) === marking.letteringId,
-                  );
-                  if (!selected || LETTERING_SEED_NAMES.has(selected.name)) return null;
-                  return (
-                    <SelectItem key={`legacy-${selected.id}`} value={String(selected.id)}>
-                      {selected.name} (legacy)
-                    </SelectItem>
-                  );
-                })()}
-              </SelectContent>
-            </Select>
-            <p className="text-sm text-muted-foreground">{LETTERING_HELP}</p>
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center gap-1">
-              <Label htmlFor="impression">Impression</Label>
-              <FieldHelp label="Impression">{IMPRESSION_HELP}</FieldHelp>
-            </div>
-            <Select
-              value={marking.impression || undefined}
-              disabled={disabled}
-              onValueChange={(value) => onChange((prev) => ({ ...prev, impression: value }))}
-            >
-              <SelectTrigger id="impression">
-                <SelectValue placeholder="Select impression..." />
-              </SelectTrigger>
-              <SelectContent>
-                {IMPRESSION_OPTIONS.map((opt) => (
-                  <SelectItem key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <input
-              id="is-irregular"
-              type="checkbox"
-              className="h-4 w-4 accent-primary"
-              checked={marking.isIrreg}
-              disabled={disabled}
-              onChange={(e) => onChange((prev) => ({ ...prev, isIrreg: e.target.checked }))}
-            />
-            <Label htmlFor="is-irregular">Is Irregular</Label>
-            <FieldHelp label="Is Irregular">{IRREGULAR_HELP}</FieldHelp>
-          </div>
         </div>
       )}
 
@@ -1967,24 +1253,634 @@ export function MarkingStepEditor({
         />
       </div>
 
-      <div className="space-y-1">
-        {marking.canChangeSubmitterName ? (
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox
-              checked={marking.displaySubmitterName}
-              onCheckedChange={(v) =>
-                onChange((prev) => ({ ...prev, displaySubmitterName: v === true }))
+      <div className="space-y-2">
+        <div className="flex items-center gap-1">
+          <Label htmlFor="marking-type">
+            Marking Type <span className="text-destructive" aria-hidden="true">*</span>
+          </Label>
+          <FieldHelp label="Marking Type">{MARKING_TYPE_HELP}</FieldHelp>
+        </div>
+        <Select
+          value={marking.type || undefined}
+          disabled={disabled}
+          onValueChange={handleMarkingTypeChange}
+        >
+          <SelectTrigger
+            id="marking-type"
+            className={cn(errors.type && "border-destructive")}
+          >
+            <SelectValue placeholder="Select marking type..." />
+          </SelectTrigger>
+          <SelectContent>
+            {MARKING_TYPE_OPTIONS.map((opt) => (
+              <SelectItem key={opt.value} value={opt.value}>
+                {opt.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {errors.type && <p className="text-sm text-destructive">{errors.type}</p>}
+      </div>
+
+      <div className="flex items-center gap-2">
+        <input
+          id="manuscript"
+          type="checkbox"
+          className="h-4 w-4 accent-primary"
+          checked={marking.isManuscript}
+          disabled={disabled}
+          onChange={(e) => {
+            const next = e.target.checked;
+            onChange((prev) =>
+              next
+                ? {
+                    ...prev,
+                    isManuscript: true,
+                    shape: "",
+                    shapeId: null,
+                    widthMm: "",
+                    heightMm: "",
+                    letteringId: "",
+                    impression: "",
+                    isIrreg: false,
+                  }
+                : {
+                    ...prev,
+                    isManuscript: false,
+                    impression: prev.impression || "Normal",
+                  },
+            );
+          }}
+        />
+        <Label htmlFor="manuscript">Manuscript</Label>
+        <FieldHelp label="Manuscript">{MANUSCRIPT_HELP}</FieldHelp>
+      </div>
+
+      <div className="space-y-2">
+        <div className="flex items-center gap-1">
+          <Label htmlFor="state">
+            {primaryRegionLabel} <span className="text-destructive" aria-hidden="true">*</span>
+          </Label>
+          <FieldHelp label={primaryRegionLabel}>{STATE_HELP}</FieldHelp>
+        </div>
+        <SearchableSelect
+          id="state"
+          value={marking.state}
+          disabled={disabled}
+          onValueChange={(value) => {
+            onChange((prev) => {
+              const changed = prev.state !== value;
+              return {
+                ...prev,
+                state: value,
+                ...(changed
+                  ? {
+                      countyId: "",
+                      countyName: "",
+                      countyProposed: "",
+                      postOfficeId: null,
+                    }
+                  : {}),
+              };
+            });
+          }}
+          placeholder={`Select ${regionLower}...`}
+          options={regionOptions.map((opt) => ({ value: opt.value, label: opt.label }))}
+          searchPlaceholder={`Search ${regionPluralLower}...`}
+          emptyMessage={`No ${regionLower} found.`}
+          aria-label={primaryRegionLabel}
+          triggerClassName={errors.state ? "border-destructive" : ""}
+        />
+        {errors.state && <p className="text-sm text-destructive">{errors.state}</p>}
+      </div>
+
+      {showSubregionCounty && (
+        <div className="space-y-2">
+          <div className="flex items-center gap-1">
+            <Label htmlFor="county">County</Label>
+            <FieldHelp label="County">{COUNTY_HELP}</FieldHelp>
+          </div>
+          <SearchableSelect
+            id="county"
+            value={marking.countyId}
+            onValueChange={(value) => {
+              const matchedCounty = countyOptions.find((c) => String(c.id) === value);
+              onChange((prev) => ({
+                ...prev,
+                countyId: value,
+                countyName: matchedCounty?.name ?? "",
+                countyProposed: value ? "" : prev.countyProposed,
+              }));
+            }}
+            placeholder="Select county (optional)..."
+            options={countyOptions.map((c) => ({ value: String(c.id), label: c.name }))}
+            disabled={disabled || stateRegionId == null}
+            loading={loadingCounties}
+            searchPlaceholder="Search counties..."
+            emptyMessage="No county found."
+            aria-label="County"
+          />
+          <div className="space-y-1">
+            <Label htmlFor="county-proposed" className="text-sm text-muted-foreground">
+              County not listed
+            </Label>
+            <Input
+              id="county-proposed"
+              value={marking.countyProposed}
+              onChange={(e) =>
+                onChange((prev) => ({ ...prev, countyProposed: e.target.value }))
               }
-              disabled={disabled}
+              maxLength={200}
+              disabled={disabled || stateRegionId == null || marking.countyId !== ""}
+              placeholder="Type the county's name if it is missing from the list"
+              aria-label="County not listed"
             />
-            Would you like your name to display as the submitter?
-          </label>
+            <p className="text-xs text-muted-foreground">
+              An Editor will add a county that is missing from the list before approving.
+            </p>
+          </div>
+        </div>
+      )}
+
+      <div className="space-y-2">
+        <div className="flex items-center gap-1">
+          <Label htmlFor="town">
+            Town/City {!isEditMode && <span className="text-destructive" aria-hidden="true">*</span>}
+          </Label>
+          <FieldHelp label="Town/City">{TOWN_HELP}</FieldHelp>
+        </div>
+        <div className="relative">
+          <Input
+            id="town"
+            type="text"
+            autoComplete="off"
+            value={marking.town}
+            onChange={(e) => {
+              const cleaned = sanitizeTown(e.target.value);
+              const poId = lookupPostOfficeId(cleaned);
+              onChange((prev) => ({ ...prev, town: cleaned, postOfficeId: poId }));
+            }}
+            onFocus={() => setTownFocused(true)}
+            onBlur={() => {
+              window.setTimeout(() => setTownFocused(false), 120);
+            }}
+            placeholder={
+              marking.state ? "Type a town or pick a suggestion" : `Select ${regionLower} first`
+            }
+            aria-label="Town or city"
+            aria-autocomplete="list"
+            aria-expanded={townFocused && Boolean(marking.state)}
+            disabled={disabled || !marking.state}
+            className={cn(errors.town && "border-destructive")}
+          />
+          {townFocused &&
+            marking.state &&
+            (() => {
+              const needle = marking.town.trim().toLowerCase();
+              const matches = needle
+                ? townOptions.filter((opt) => opt.label.toLowerCase().includes(needle))
+                : townOptions;
+              const limited = matches.slice(0, 25);
+              if (limited.length === 0) return null;
+              return (
+                <ul
+                  role="listbox"
+                  className="absolute z-20 mt-1 max-h-60 w-full overflow-auto rounded-md border border-border bg-popover py-1 shadow-md"
+                >
+                  {limited.map((opt) => (
+                    <li
+                      key={opt.value}
+                      role="option"
+                      aria-selected={opt.value === marking.town}
+                      className="cursor-pointer px-3 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        const cleaned = sanitizeTown(opt.value);
+                        onChange((prev) => ({
+                          ...prev,
+                          town: cleaned,
+                          postOfficeId: opt.id,
+                        }));
+                        setTownFocused(false);
+                      }}
+                    >
+                      {opt.label}
+                    </li>
+                  ))}
+                </ul>
+              );
+            })()}
+        </div>
+        {loadingTowns && marking.state ? (
+          <p className="text-xs text-muted-foreground">Loading town suggestions...</p>
+        ) : townOptionsError && marking.state ? (
+          <p className="text-xs text-destructive">{townOptionsError}</p>
         ) : (
           <p className="text-xs text-muted-foreground">
-            The original Contributor's public-name preference will stay unchanged.
+            Start typing to see suggestions for the selected {regionLower}. Unrecognized names are accepted as new towns.
           </p>
         )}
+        {errors.town && <p className="text-sm text-destructive">{errors.town}</p>}
       </div>
+
+      <div className="space-y-2">
+        <div className="flex items-center gap-1">
+          <Label htmlFor="inscription-text">
+            {inscriptionLabel}{" "}
+            {!isEditMode && <span className="text-destructive" aria-hidden="true">*</span>}
+          </Label>
+          <FieldHelp label={inscriptionLabel}>{INSCRIPTION_DEFINITION_HELP}</FieldHelp>
+        </div>
+        <Textarea
+          id="inscription-text"
+          placeholder="Exact text inscribed on the marking device (abbreviations/annotations)."
+          value={marking.inscriptionTxt}
+          onChange={(e) => onChange((prev) => ({ ...prev, inscriptionTxt: e.target.value }))}
+          rows={3}
+          disabled={disabled}
+          className={cn(errors.inscriptionTxt && "border-destructive")}
+        />
+        <p className="text-sm text-muted-foreground">{INSCRIPTION_TEXT_HELP}</p>
+        {errors.inscriptionTxt && (
+          <p className="text-sm text-destructive">{errors.inscriptionTxt}</p>
+        )}
+      </div>
+
+      {isHandstamped && (
+        <div className="space-y-2">
+          <div className="flex items-center gap-1">
+            <Label htmlFor="shape">Shape</Label>
+            <FieldHelp label="Shape">{SHAPE_HELP}</FieldHelp>
+          </div>
+          <SearchableSelect
+            id="shape"
+            value={marking.shape}
+            disabled={disabled}
+            onValueChange={(value) => {
+              const matched = shapeOptions.find((opt) => opt.name === value);
+              onChange((prev) => ({
+                ...prev,
+                shape: value,
+                shapeId: matched?.id ?? null,
+              }));
+            }}
+            placeholder="Select shape..."
+            options={shapeOptions.map((s) => ({ value: s.name, label: s.name }))}
+            searchPlaceholder="Search shapes..."
+            emptyMessage="No shape found."
+            aria-label="Marking shape"
+          />
+        </div>
+      )}
+
+      <div className="space-y-2">
+        <div className="flex items-center gap-1">
+          <Label htmlFor="color">Color</Label>
+          <FieldHelp label="Color">{COLOR_HELP}</FieldHelp>
+        </div>
+        <Select
+          value={marking.color || undefined}
+          disabled={disabled}
+          onValueChange={(value) => {
+            const matched = colorOptions.find((c) => c.name === value);
+            onChange((prev) => ({
+              ...prev,
+              color: value,
+              colorId: matched?.id ?? null,
+            }));
+          }}
+        >
+          <SelectTrigger id="color">
+            <SelectValue placeholder="Select color..." />
+          </SelectTrigger>
+          <SelectContent>
+            {colorOptions.map((c) => (
+              <SelectItem key={c.id} value={c.name}>
+                {c.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      <SimilarEntriesPanel
+        noun="Markings"
+        rows={similarRows}
+        totalCount={similar.matchCount + similar.relatedCount}
+        loading={similar.loading}
+        hint={similarHint}
+      />
+
+      {isRatemark && (
+        <div className="space-y-2">
+          <div className="flex items-center gap-1">
+            <Label htmlFor="rate-value">{rateValueLabel(brand.rateUnit)}</Label>
+            <FieldHelp label="Rate Value">{rateValueHelp(brand.rateUnit)}</FieldHelp>
+          </div>
+          <Input
+            id="rate-value"
+            type="text"
+            placeholder="e.g. 3 or 3.5"
+            value={marking.rateVal}
+            onChange={(e) => onChange((prev) => ({ ...prev, rateVal: e.target.value }))}
+            disabled={disabled}
+            className={cn(errors.rateVal && "border-destructive")}
+          />
+          {errors.rateVal && <p className="text-sm text-destructive">{errors.rateVal}</p>}
+        </div>
+      )}
+
+      {isHandstamped && (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <div className="flex items-center gap-1">
+                <Label htmlFor="width-mm">
+                  {isCircularShape ? "Diameter (mm)" : "Width (mm)"}
+                </Label>
+                <FieldHelp label={isCircularShape ? "Diameter" : "Width"}>
+                  {DIMENSIONS_HELP}
+                </FieldHelp>
+              </div>
+              <Input
+                id="width-mm"
+                type="text"
+                inputMode="decimal"
+                placeholder="e.g. 34"
+                value={marking.widthMm}
+                onChange={(e) =>
+                  onChange((prev) => ({ ...prev, widthMm: sanitizeMmInput(e.target.value) }))
+                }
+                disabled={disabled}
+                className={cn(errors.widthMm && "border-destructive")}
+                aria-label={isCircularShape ? "Diameter in millimeters" : "Width in millimeters"}
+              />
+              {errors.widthMm && <p className="text-sm text-destructive">{errors.widthMm}</p>}
+            </div>
+            {!isCircularShape && (
+              <div className="space-y-2">
+                <Label htmlFor="height-mm">Height (mm)</Label>
+                <Input
+                  id="height-mm"
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="e.g. 28"
+                  value={marking.heightMm}
+                  onChange={(e) =>
+                    onChange((prev) => ({ ...prev, heightMm: sanitizeMmInput(e.target.value) }))
+                  }
+                  disabled={disabled}
+                  className={cn(errors.heightMm && "border-destructive")}
+                  aria-label="Height in millimeters"
+                />
+                {errors.heightMm && <p className="text-sm text-destructive">{errors.heightMm}</p>}
+              </div>
+            )}
+          </div>
+          {!isCircularShape && (
+            <p className="text-xs text-muted-foreground -mt-2">
+              Optional. If you enter one, enter both. Stored on the catalog as width x height (mm).
+            </p>
+          )}
+        </>
+      )}
+
+      {isHandstamped && (
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <div className="flex items-center gap-1">
+              <Label htmlFor="lettering">Lettering style</Label>
+              <FieldHelp label="Lettering style">{LETTERING_HELP}</FieldHelp>
+            </div>
+            <Select
+              value={marking.letteringId || undefined}
+              disabled={disabled}
+              onValueChange={(value) => onChange((prev) => ({ ...prev, letteringId: value }))}
+            >
+              <SelectTrigger id="lettering">
+                <SelectValue placeholder="Select lettering style" />
+              </SelectTrigger>
+              <SelectContent>
+                {letteringOptions
+                  .filter((opt) => LETTERING_SEED_NAMES.has(opt.name))
+                  .map((opt) => (
+                    <SelectItem key={opt.id} value={String(opt.id)}>
+                      {opt.name}
+                    </SelectItem>
+                  ))}
+                {(() => {
+                  const selected = letteringOptions.find(
+                    (opt) => String(opt.id) === marking.letteringId,
+                  );
+                  if (!selected || LETTERING_SEED_NAMES.has(selected.name)) return null;
+                  return (
+                    <SelectItem key={`legacy-${selected.id}`} value={String(selected.id)}>
+                      {selected.name} (legacy)
+                    </SelectItem>
+                  );
+                })()}
+              </SelectContent>
+            </Select>
+            <p className="text-sm text-muted-foreground">{LETTERING_HELP}</p>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center gap-1">
+              <Label htmlFor="impression">Impression</Label>
+              <FieldHelp label="Impression">{IMPRESSION_HELP}</FieldHelp>
+            </div>
+            <Select
+              value={marking.impression || undefined}
+              disabled={disabled}
+              onValueChange={(value) => onChange((prev) => ({ ...prev, impression: value }))}
+            >
+              <SelectTrigger id="impression">
+                <SelectValue placeholder="Select impression..." />
+              </SelectTrigger>
+              <SelectContent>
+                {IMPRESSION_OPTIONS.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <input
+              id="is-irregular"
+              type="checkbox"
+              className="h-4 w-4 accent-primary"
+              checked={marking.isIrreg}
+              disabled={disabled}
+              onChange={(e) => onChange((prev) => ({ ...prev, isIrreg: e.target.checked }))}
+            />
+            <Label htmlFor="is-irregular">Is Irregular</Label>
+            <FieldHelp label="Is Irregular">{IRREGULAR_HELP}</FieldHelp>
+          </div>
+        </div>
+      )}
+
+      <div className="space-y-2">
+        <div className="flex items-center gap-1">
+          <Label htmlFor="description">Description</Label>
+          <FieldHelp label="Description">{DESCRIPTION_HELP}</FieldHelp>
+        </div>
+        <Textarea
+          id="description"
+          placeholder="Details about the marking..."
+          rows={4}
+          value={marking.description}
+          onChange={(e) => onChange((prev) => ({ ...prev, description: e.target.value }))}
+          disabled={disabled}
+        />
+      </div>
+
+      {isHandstamped && isTownmark && (
+        <div className="space-y-2" id="date-format">
+          <Label>Date format</Label>
+          <p className="text-sm text-muted-foreground">{DATE_FORMAT_HELP}</p>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full justify-between"
+                disabled={disabled}
+              >
+                {selectedDateFormatSummary}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent className="w-[var(--radix-dropdown-menu-trigger-width)] max-h-64 overflow-auto">
+              <DropdownMenuRadioGroup
+                value={selectedDateFormatOption ? String(selectedDateFormatOption.id) : ""}
+                onValueChange={(value) => {
+                  if (!value) {
+                    onChange((prev) => ({ ...prev, dateFmt: "" }));
+                    return;
+                  }
+                  const opt = dateFormatOptions.find((o) => String(o.id) === value);
+                  const code = opt ? opt.description || opt.name : "";
+                  onChange((prev) => ({ ...prev, dateFmt: code }));
+                }}
+              >
+                <DropdownMenuRadioItem value="">None</DropdownMenuRadioItem>
+                {dateFormatOptions.map((opt) => {
+                  const code = opt.description || opt.name;
+                  const meaning = opt.name && opt.name !== opt.description ? opt.name : "";
+                  return (
+                    <DropdownMenuRadioItem key={opt.id} value={String(opt.id)}>
+                      {meaning ? `${code} - ${meaning}` : code}
+                    </DropdownMenuRadioItem>
+                  );
+                })}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      )}
+
+      {isEditor && (
+        <div className="space-y-4 rounded-lg border border-border bg-muted/15 p-4">
+          <div className="space-y-2">
+            <div className="flex items-center gap-1">
+              <Label htmlFor="catalog-code">Catalog Marking code</Label>
+              <FieldHelp label="Catalog Marking code">{CATALOG_CODE_HELP}</FieldHelp>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <Input
+                id="catalog-code"
+                value={marking.catalogCode}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  onChange((prev) => ({ ...prev, catalogCode: value }));
+                  if (catalogCodeError) setCatalogCodeError(null);
+                }}
+                placeholder={catalogCodeLoading ? "Generating..." : "e.g. APMC-VA-M0001"}
+                disabled={disabled || catalogCodeLoading}
+                className="flex-1"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                disabled={disabled || catalogCodeLoading}
+                onClick={() => void handleSuggestCatalogCode()}
+              >
+                {catalogCodeLoading ? (
+                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                ) : (
+                  <Sparkles className="mr-1.5 h-4 w-4" />
+                )}
+                Suggest code
+              </Button>
+            </div>
+            {catalogCodeError && (
+              <p className="text-sm text-destructive">{catalogCodeError}</p>
+            )}
+          </div>
+
+          {isEditMode && marking.canEditDates && marking.markingId != null && (
+            <DatesSeenCard
+              markingId={marking.markingId}
+              datesSeen={datesSeenForCard}
+              onChanged={handleLiveDatesChanged}
+            />
+          )}
+          {!isEditMode && (
+            <DatesSeenCard
+              datesSeen={datesSeenForCard}
+              onDatesChange={handleDraftDatesChange}
+            />
+          )}
+
+          {showRecordedDateRange && (
+            <div className="space-y-2 pt-2 border-t border-border">
+              <Label>Recorded date range</Label>
+              <p className="text-sm text-muted-foreground">
+                Enter the earliest (ERD) and latest (LRD) recorded date status. Use date
+                components when known, or select Date unknown.
+              </p>
+              {isEditMode && (
+                <p className="text-sm text-muted-foreground">
+                  Saving adds these as observations; it does not replace existing dates.
+                  {marking.canEditDates && " Use Dates seen above to correct or remove individual dates."}
+                </p>
+              )}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {renderBoundaryDateFields(
+                  "Earliest (ERD)",
+                  "marking-erd",
+                  marking.erd,
+                  (next) => onChange((prev) => ({ ...prev, erd: next })),
+                  errors.erd,
+                )}
+                {renderBoundaryDateFields(
+                  "Latest (LRD)",
+                  "marking-lrd",
+                  marking.lrd,
+                  (next) => onChange((prev) => ({ ...prev, lrd: next })),
+                  errors.lrd,
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      <ReferenceWorksSelector
+        idPrefix="marking"
+        referenceWorks={referenceWorks}
+        loading={referenceWorksLoading}
+        error={referenceWorksError}
+        selectedIds={marking.referenceWorkIds}
+        detailsById={marking.referenceDetailsById}
+        detailErrorsById={errors.referenceDetailErrors}
+        fieldError={errors.referenceWorks}
+        disabled={disabled}
+        onChangeSelectedIds={handleReferenceWorkIdsChange}
+        onChangeDetail={handleReferenceDetailChange}
+      />
 
       <div className="space-y-2">
         <Label htmlFor="marking-contributor-comment">Comment for editor</Label>
@@ -1997,6 +1893,14 @@ export function MarkingStepEditor({
           disabled={disabled}
         />
       </div>
+
+      <SubmitterNameField
+        name={`marking-display-submitter-${marking.key}`}
+        value={marking.displaySubmitterName}
+        canChange={marking.canChangeSubmitterName}
+        disabled={disabled}
+        onChange={(next) => onChange((prev) => ({ ...prev, displaySubmitterName: next }))}
+      />
     </div>
   );
 }

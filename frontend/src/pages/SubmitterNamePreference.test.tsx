@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import SubmissionWorkflow from "./SubmissionWorkflow";
@@ -99,10 +99,15 @@ it.each([
     : resumed ? "/contribute?edit=1" : "/edit/7";
   openForm(path);
   if (isCreator) {
-    fireEvent.click(await screen.findByRole("checkbox", { name: preferenceLabel }));
+    const group = await screen.findByRole("group", { name: preferenceLabel });
+    const yesRadio = within(group).getByRole("radio", { name: "Yes" }) as HTMLInputElement;
+    const noRadio = within(group).getByRole("radio", { name: "No" }) as HTMLInputElement;
+    expect(noRadio.checked).toBe(true);
+    expect(yesRadio.checked).toBe(false);
+    fireEvent.click(yesRadio);
   } else {
     await screen.findByText(preservedMessage);
-    expect(screen.queryByRole("checkbox", { name: preferenceLabel })).toBeNull();
+    expect(screen.queryByRole("group", { name: preferenceLabel })).toBeNull();
   }
   fireEvent.click(await screen.findByRole("button", { name: /save draft/i }));
   await waitFor(() => expect(createSubmission).toHaveBeenCalled());
@@ -121,10 +126,29 @@ it.each(["Marking", "Cover"])("keeps opt-in on new %s drafts", async (kind) => {
     submission_kind: kind === "Cover" ? "cover" : "marking", parent_marking_id: 7,
   } });
   openForm(kind === "Cover" ? "/markings/7/covers/new?edit=1" : "/contribute?edit=1");
-  fireEvent.click(await screen.findByRole("checkbox", { name: preferenceLabel }));
+  const group = await screen.findByRole("group", { name: preferenceLabel });
+  fireEvent.click(within(group).getByRole("radio", { name: "Yes" }));
   fireEvent.click(await screen.findByRole("button", { name: /save draft/i }));
   await waitFor(() => expect(createSubmission).toHaveBeenCalled());
   const payload = (createSubmission as jest.Mock).mock.calls[0][0];
   expect(payload instanceof FormData ? payload.get("display_submitter_name") : payload.display_submitter_name)
     .toBe(payload instanceof FormData ? "true" : true);
+});
+
+it.each(["Marking", "Cover"])("defaults to Yes on fresh new %s form and allows selecting No", async (kind) => {
+  (getMarkingCovers as jest.Mock).mockResolvedValue({ covers: [] });
+  openForm(kind === "Cover" ? "/contribute" : "/contribute?step=markings");
+  const group = await screen.findByRole("group", { name: preferenceLabel });
+  const yesRadio = within(group).getByRole("radio", { name: "Yes" }) as HTMLInputElement;
+  const noRadio = within(group).getByRole("radio", { name: "No" }) as HTMLInputElement;
+  expect(yesRadio.checked).toBe(true);
+  expect(noRadio.checked).toBe(false);
+
+  fireEvent.click(noRadio);
+  expect(noRadio.checked).toBe(true);
+  fireEvent.click(await screen.findByRole("button", { name: /save draft/i }));
+  await waitFor(() => expect(createSubmission).toHaveBeenCalled());
+  const payload = (createSubmission as jest.Mock).mock.calls[0][0];
+  expect(payload instanceof FormData ? payload.get("display_submitter_name") : payload.display_submitter_name)
+    .toBe(payload instanceof FormData ? "false" : false);
 });

@@ -57,6 +57,7 @@ import { normalizeImageUrl, type AssociatedCover } from "@/services/markings";
 import type { ReferenceWorkRecord } from "@/services/referenceWorks";
 
 import { ReferenceWorksSelector } from "./ReferenceWorksSelector";
+import { SubmitterNameField } from "./SubmitterNameField";
 
 export interface CoverStepEditorProps {
   cover: WorkflowCoverItem;
@@ -413,57 +414,6 @@ export function CoverStepEditor({
         <p className="text-sm text-destructive">{errors.links}</p>
       )}
 
-      <div className="space-y-2">
-        <div className="flex items-center gap-1">
-          <Label htmlFor="cover-type">
-            Type <span className="text-destructive" aria-hidden="true">*</span>
-          </Label>
-          <FieldHelp label="Type">{COVER_TYPE_HELP}</FieldHelp>
-        </div>
-        <Select
-          value={cover.type}
-          disabled={disabled}
-          onValueChange={(value) => onChange((prev) => ({ ...prev, type: value }))}
-        >
-          <SelectTrigger id="cover-type" className={cn(errors.type && "border-destructive")}>
-            <SelectValue placeholder="Select cover type..." />
-          </SelectTrigger>
-          <SelectContent>
-            {COVER_TYPE_OPTIONS.map((opt) => (
-              <SelectItem key={opt.value} value={opt.value}>
-                {opt.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {errors.type && <p className="text-sm text-destructive">{errors.type}</p>}
-      </div>
-
-      <div className="space-y-3" id="cover-date">
-        <div className="flex items-center gap-1">
-          <Label>
-            Date <span className="text-destructive" aria-hidden="true">*</span>
-          </Label>
-          <FieldHelp label="Date">{COVER_DATE_HELP}</FieldHelp>
-        </div>
-        <PartialDateFields
-          idPrefix="cover-date"
-          value={cover.coverDate}
-          onChange={(next) => onChange((prev) => ({ ...prev, coverDate: next }))}
-          disabled={disabled}
-          error={errors.date}
-          showUnknown
-        />
-      </div>
-
-      {similarCoverRows.length > 0 && (
-        <SimilarEntriesPanel
-          noun="Covers"
-          rows={similarCoverRows}
-          showThumbnails={false}
-        />
-      )}
-
       <div className="space-y-2" id="cover-images-zone">
         <Label>
           Cover images <span className="text-destructive" aria-hidden="true">*</span>
@@ -687,6 +637,86 @@ export function CoverStepEditor({
         <LowResolutionImageWarning count={lowResolutionImageCount} />
       </div>
 
+      <div className="space-y-2">
+        <div className="flex items-center gap-1">
+          <Label htmlFor="cover-type">
+            Type <span className="text-destructive" aria-hidden="true">*</span>
+          </Label>
+          <FieldHelp label="Type">{COVER_TYPE_HELP}</FieldHelp>
+        </div>
+        <Select
+          value={cover.type}
+          disabled={disabled}
+          onValueChange={(value) => onChange((prev) => ({ ...prev, type: value }))}
+        >
+          <SelectTrigger id="cover-type" className={cn(errors.type && "border-destructive")}>
+            <SelectValue placeholder="Select cover type..." />
+          </SelectTrigger>
+          <SelectContent>
+            {COVER_TYPE_OPTIONS.map((opt) => (
+              <SelectItem key={opt.value} value={opt.value}>
+                {opt.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {errors.type && <p className="text-sm text-destructive">{errors.type}</p>}
+      </div>
+
+      <div className="space-y-2">
+        <div className="flex items-center gap-1">
+          <Label htmlFor="cover-description">Description</Label>
+          <FieldHelp label="Description">{COVER_DESCRIPTION_HELP}</FieldHelp>
+        </div>
+        <Textarea
+          id="cover-description"
+          rows={3}
+          placeholder="Optional description or notes about this cover (shown on the public cover detail page)."
+          value={cover.description}
+          onChange={(e) => onChange((prev) => ({ ...prev, description: e.target.value }))}
+          disabled={disabled}
+        />
+      </div>
+
+      <div className="space-y-3" id="cover-date">
+        <div className="flex items-center gap-1">
+          <Label>
+            Date <span className="text-destructive" aria-hidden="true">*</span>
+          </Label>
+          <FieldHelp label="Date">{COVER_DATE_HELP}</FieldHelp>
+        </div>
+        <PartialDateFields
+          idPrefix="cover-date"
+          value={cover.coverDate}
+          onChange={(next) => onChange((prev) => ({ ...prev, coverDate: next }))}
+          disabled={disabled}
+          error={errors.date}
+          showUnknown
+        />
+      </div>
+
+      {similarCoverRows.length > 0 && (
+        <SimilarEntriesPanel
+          noun="Covers"
+          rows={similarCoverRows}
+          showThumbnails={false}
+        />
+      )}
+
+      <ReferenceWorksSelector
+        idPrefix="cover"
+        referenceWorks={referenceWorks}
+        loading={referenceWorksLoading}
+        error={referenceWorksError}
+        selectedIds={cover.referenceWorkIds}
+        detailsById={cover.referenceDetailsById}
+        detailErrorsById={errors.referenceDetailErrors}
+        fieldError={errors.referenceWorks}
+        disabled={disabled}
+        onChangeSelectedIds={handleReferenceWorkIdsChange}
+        onChangeDetail={handleReferenceDetailChange}
+      />
+
       <div className="space-y-3 pt-1">
         <div className="flex items-center gap-1">
           <label className="flex items-center gap-2 text-sm">
@@ -708,54 +738,6 @@ export function CoverStepEditor({
       </div>
 
       <div className="space-y-2">
-        <div className="flex items-center gap-1">
-          <Label htmlFor="cover-description">Description</Label>
-          <FieldHelp label="Description">{COVER_DESCRIPTION_HELP}</FieldHelp>
-        </div>
-        <Textarea
-          id="cover-description"
-          rows={3}
-          placeholder="Optional description or notes about this cover (shown on the public cover detail page)."
-          value={cover.description}
-          onChange={(e) => onChange((prev) => ({ ...prev, description: e.target.value }))}
-          disabled={disabled}
-        />
-      </div>
-
-      <ReferenceWorksSelector
-        idPrefix="cover"
-        referenceWorks={referenceWorks}
-        loading={referenceWorksLoading}
-        error={referenceWorksError}
-        selectedIds={cover.referenceWorkIds}
-        detailsById={cover.referenceDetailsById}
-        detailErrorsById={errors.referenceDetailErrors}
-        fieldError={errors.referenceWorks}
-        disabled={disabled}
-        onChangeSelectedIds={handleReferenceWorkIdsChange}
-        onChangeDetail={handleReferenceDetailChange}
-      />
-
-      <div className="space-y-1">
-        {cover.canChangeSubmitterName ? (
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox
-              checked={cover.displaySubmitterName}
-              onCheckedChange={(v) =>
-                onChange((prev) => ({ ...prev, displaySubmitterName: v === true }))
-              }
-              disabled={disabled}
-            />
-            Would you like your name to display as the submitter?
-          </label>
-        ) : (
-          <p className="text-xs text-muted-foreground">
-            The original Contributor's public-name preference will stay unchanged.
-          </p>
-        )}
-      </div>
-
-      <div className="space-y-2">
         <Label htmlFor="cover-contributor-comment">Comment for editor</Label>
         <Textarea
           id="cover-contributor-comment"
@@ -766,6 +748,14 @@ export function CoverStepEditor({
           disabled={disabled}
         />
       </div>
+
+      <SubmitterNameField
+        name={`cover-display-submitter-${cover.key}`}
+        value={cover.displaySubmitterName}
+        canChange={cover.canChangeSubmitterName}
+        disabled={disabled}
+        onChange={(next) => onChange((prev) => ({ ...prev, displaySubmitterName: next }))}
+      />
 
       <LocalRotateImageDialog
         open={rotateTarget != null}

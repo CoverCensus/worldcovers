@@ -26,6 +26,7 @@ import {
   type BatchApproveOutcome,
 } from "@/components/submission-workflow/ReviewStep";
 import { WorkflowStepper } from "@/components/submission-workflow/WorkflowStepper";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { getDateFormats, type DateFormatOption } from "@/constants/markingEnums";
@@ -50,6 +51,7 @@ import {
   executeWorkflowAction,
   hydrateWorkflowFromBatch,
   linkKeyFor,
+  markingDisplayTitle,
   markingItemCopyFromRaw,
   markingItemFromRaw,
   markingItemFromSubmission,
@@ -166,6 +168,11 @@ export default function SubmissionWorkflow() {
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
   const [markingPickerOpen, setMarkingPickerOpen] = useState(false);
   const [markingPickerTargetCoverKey, setMarkingPickerTargetCoverKey] = useState<string | null>(null);
+
+  // Collapsible Marking box state on Step 2 (null = all collapsed).
+  const [expandedMarkingKey, setExpandedMarkingKey] = useState<string | null>(null);
+  const unhydratedExistingMarkingKeys = useRef<Set<string>>(new Set());
+  const [hydratingMarkingKey, setHydratingMarkingKey] = useState<string | null>(null);
 
   // Sibling covers cache for SimilarEntriesPanel on Step 1.
   const [siblingCoversByMarkingId, setSiblingCoversByMarkingId] = useState<
@@ -647,7 +654,14 @@ export default function SubmissionWorkflow() {
     void hydrate()
       .then((nextState) => {
         if (!cancelled) {
+          unhydratedExistingMarkingKeys.current.clear();
           setWorkflow(nextState);
+          const initialMarking = nextState.markings.find(
+            (m) => m.key === nextState.selectedMarkingKey,
+          );
+          setExpandedMarkingKey(
+            initialMarking && initialMarking.mode !== "existing" ? initialMarking.key : null,
+          );
         }
       })
       .catch((err) => {
@@ -723,26 +737,23 @@ export default function SubmissionWorkflow() {
       null,
     [workflow.markings, workflow.selectedMarkingKey],
   );
-  const selectedMarkingIndex = useMemo(
-    () =>
-      selectedMarking
-        ? workflow.markings.findIndex((m) => m.key === selectedMarking.key)
-        : -1,
-    [workflow.markings, selectedMarking],
-  );
 
-  // Active Cover on Step 2: prefer the currently selected Cover if it exists,
-  // or the first Cover linked to the selected Marking.
+  // Active Cover on Step 2: use the explicitly selected Cover, or the first Cover
+  // linked to the selected Marking. Returns null when editing a standalone Marking.
   const step2ActiveCover = useMemo(() => {
-    if (selectedCover) return selectedCover;
+    if (workflow.selectedCoverKey) {
+      const explicit = workflow.covers.find((c) => c.key === workflow.selectedCoverKey);
+      if (explicit) return explicit;
+    }
     if (selectedMarking) {
       const link = workflow.links.find((l) => l.markingKey === selectedMarking.key);
       if (link) {
         return workflow.covers.find((c) => c.key === link.coverKey) ?? null;
       }
+      return null;
     }
     return workflow.covers[0] ?? null;
-  }, [selectedCover, selectedMarking, workflow.links, workflow.covers]);
+  }, [workflow.selectedCoverKey, workflow.covers, selectedMarking, workflow.links]);
 
   const step2ActiveCoverIndex = useMemo(
     () =>
@@ -752,33 +763,55 @@ export default function SubmissionWorkflow() {
     [workflow.covers, step2ActiveCover],
   );
 
-  // Linked Cover images available for "Crop from Cover image" on Step 2.
-  const linkedCoverImagesForSelectedMarking = useMemo<LinkedCoverImageOption[]>(() => {
-    if (!selectedMarking) return [];
-    const linkedCoverKeys = new Set(
+  // Active Marking on Step 2: when a Cover container is open, only show a Marking
+  // that belongs to that Cover so unrelated Markings never appear inside it.
+  const step2ActiveMarking = useMemo(() => {
+    if (!step2ActiveCover) return selectedMarking;
+    const linkedKeys = new Set(
       workflow.links
-        .filter((l) => l.markingKey === selectedMarking.key)
-        .map((l) => l.coverKey),
+        .filter((l) => l.coverKey === step2ActiveCover.key)
+        .map((l) => l.markingKey),
     );
-    const out: LinkedCoverImageOption[] = [];
-    workflow.covers.forEach((cover, idx) => {
-      if (!linkedCoverKeys.has(cover.key)) return;
-      const label = coverDisplayTitle(cover, idx);
-      cover.gallery.forEach((item, imgIdx) => {
-        const url =
-          item.kind === "pending"
-            ? item.upload.previewUrl
-            : normalizeImageUrl(item.img.imageUrl);
-        if (!url) return;
-        const filename =
-          item.kind === "pending"
-            ? item.upload.file.name
-            : item.img.originalFilename || `cover-${idx + 1}-image-${imgIdx + 1}.png`;
-        out.push({ coverKey: cover.key, coverLabel: label, imageUrl: url, filename });
+    if (selectedMarking && linkedKeys.has(selectedMarking.key)) {
+      return selectedMarking;
+    }
+    return workflow.markings.find((m) => linkedKeys.has(m.key)) ?? null;
+  }, [step2ActiveCover, selectedMarking, workflow.links, workflow.markings]);
+
+  const step2ActiveMarkingIndex = useMemo(
+    () =>
+      step2ActiveMarking
+        ? workflow.markings.findIndex((m) => m.key === step2ActiveMarking.key)
+        : -1,
+    [workflow.markings, step2ActiveMarking],
+  );
+
+  const linkedCoverImagesForMarking = useCallback(
+    (markingKey: string): LinkedCoverImageOption[] => {
+      const linkedCoverKeys = new Set(
+        workflow.links.filter((l) => l.markingKey === markingKey).map((l) => l.coverKey),
+      );
+      const out: LinkedCoverImageOption[] = [];
+      workflow.covers.forEach((cover, idx) => {
+        if (!linkedCoverKeys.has(cover.key)) return;
+        const label = coverDisplayTitle(cover, idx);
+        cover.gallery.forEach((item, imgIdx) => {
+          const url =
+            item.kind === "pending"
+              ? item.upload.previewUrl
+              : normalizeImageUrl(item.img.imageUrl);
+          if (!url) return;
+          const filename =
+            item.kind === "pending"
+              ? item.upload.file.name
+              : item.img.originalFilename || `cover-${idx + 1}-image-${imgIdx + 1}.png`;
+          out.push({ coverKey: cover.key, coverLabel: label, imageUrl: url, filename });
+        });
       });
-    });
-    return out;
-  }, [selectedMarking, workflow.links, workflow.covers]);
+      return out;
+    },
+    [workflow.links, workflow.covers],
+  );
 
   // Validation across the whole workflow.
   const validation = useMemo(
@@ -818,22 +851,94 @@ export default function SubmissionWorkflow() {
     setSubmitError(null);
   }, []);
 
-  const handleSelectStep = useCallback((step: WorkflowStep) => {
-    setWorkflow((prev) => {
-      let nextSelectedMarkingKey = prev.selectedMarkingKey;
-      if (step === "markings" && !nextSelectedMarkingKey && prev.markings.length > 0) {
-        nextSelectedMarkingKey = prev.markings[0].key;
+  const hydrateExistingMarkingIfNeeded = useCallback(
+    (markingKey: string) => {
+      if (!unhydratedExistingMarkingKeys.current.has(markingKey)) return;
+      const target = workflow.markings.find((m) => m.key === markingKey);
+      if (!target || target.markingId == null) {
+        unhydratedExistingMarkingKeys.current.delete(markingKey);
+        return;
       }
-      return {
-        ...prev,
-        activeStep: step,
-        selectedMarkingKey: nextSelectedMarkingKey,
-      };
-    });
-    if (step === "review") {
-      setShowValidation(true);
-    }
-  }, []);
+      unhydratedExistingMarkingKeys.current.delete(markingKey);
+      setHydratingMarkingKey(markingKey);
+      void getMarkingByIdRaw(target.markingId)
+        .then((raw) => {
+          if (!raw) return;
+          const hydrated = markingItemFromRaw(raw as unknown as RawMarkingRecordLike, "existing", {
+            key: markingKey,
+            existingRecord: target.existingRecord,
+            hasSubregionCounty: subregionCountyEnabled,
+          });
+          setWorkflow((prev) => ({
+            ...prev,
+            markings: prev.markings.map((m) =>
+              m.key === markingKey
+                ? { ...hydrated, mode: m.mode, submissionId: m.submissionId }
+                : m,
+            ),
+          }));
+        })
+        .catch(() => {
+          // Keep basic fields loaded from search result if detail fetch fails.
+        })
+        .finally(() => {
+          setHydratingMarkingKey((cur) => (cur === markingKey ? null : cur));
+        });
+    },
+    [workflow.markings, subregionCountyEnabled],
+  );
+
+  const handleSelectStep = useCallback(
+    (step: WorkflowStep) => {
+      if (step === "markings" && workflow.markings.length === 0) {
+        const nextMarking = createBlankMarking(nextWorkflowKey("marking"));
+        setWorkflow((prev) => {
+          if (prev.markings.length > 0) {
+            return { ...prev, activeStep: "markings" };
+          }
+          const targetCoverKey = prev.selectedCoverKey ?? prev.covers[0]?.key ?? null;
+          const nextLinks = targetCoverKey
+            ? [
+                ...prev.links,
+                {
+                  key: linkKeyFor(targetCoverKey, nextMarking.key),
+                  coverKey: targetCoverKey,
+                  markingKey: nextMarking.key,
+                  isBackstamp: false,
+                  placement: "",
+                  existingCoverMarkingId: null,
+                },
+              ]
+            : prev.links;
+          return {
+            ...prev,
+            activeStep: "markings",
+            markings: [nextMarking],
+            links: nextLinks,
+            selectedCoverKey: targetCoverKey,
+            selectedMarkingKey: nextMarking.key,
+          };
+        });
+        setExpandedMarkingKey(nextMarking.key);
+        return;
+      }
+      setWorkflow((prev) => {
+        let nextSelectedMarkingKey = prev.selectedMarkingKey;
+        if (step === "markings" && !nextSelectedMarkingKey && prev.markings.length > 0) {
+          nextSelectedMarkingKey = prev.markings[0].key;
+        }
+        return {
+          ...prev,
+          activeStep: step,
+          selectedMarkingKey: nextSelectedMarkingKey,
+        };
+      });
+      if (step === "review") {
+        setShowValidation(true);
+      }
+    },
+    [workflow.markings.length],
+  );
 
   const handleAddNewCover = useCallback(() => {
     mutateWorkflow((prev) => {
@@ -964,6 +1069,7 @@ export default function SubmissionWorkflow() {
   // primary Region, County, and Town from the first Marking already linked to that Cover.
   const handleAddNewMarking = useCallback(
     (coverKey: string | null) => {
+      const nextKey = nextWorkflowKey("marking");
       mutateWorkflow((prev) => {
         let defaultLocation: Partial<WorkflowMarkingItem> = {};
         if (coverKey) {
@@ -981,7 +1087,7 @@ export default function SubmissionWorkflow() {
             };
           }
         }
-        const nextMarking = createBlankMarking(nextWorkflowKey("marking"), defaultLocation);
+        const nextMarking = createBlankMarking(nextKey, defaultLocation);
         const nextLinks = coverKey
           ? [
               ...prev.links,
@@ -999,11 +1105,12 @@ export default function SubmissionWorkflow() {
           ...prev,
           markings: [...prev.markings, nextMarking],
           links: nextLinks,
-          selectedCoverKey: coverKey ?? prev.selectedCoverKey,
+          selectedCoverKey: coverKey,
           selectedMarkingKey: nextMarking.key,
           activeStep: "markings",
         };
       });
+      setExpandedMarkingKey(nextKey);
     },
     [mutateWorkflow],
   );
@@ -1013,37 +1120,38 @@ export default function SubmissionWorkflow() {
     setMarkingPickerOpen(true);
   }, []);
 
-  const handlePickExistingMarking = useCallback(
-    (marking: MarkingRecord, mode: "existing" | "edit") => {
+  const handlePickExistingMarkings = useCallback(
+    (pickedMarkings: MarkingRecord[]) => {
+      if (pickedMarkings.length === 0) return;
       const targetCoverKey = markingPickerTargetCoverKey;
-      void (async () => {
-        const raw =
-          mode === "edit"
-            ? ((await getMarkingByIdRaw(marking.id).catch(() => null)) as RawMarkingRecordLike | null)
-            : null;
-        const item = raw
-          ? markingItemFromRaw(raw, "edit", {
-              existingRecord: marking,
-              hasSubregionCounty: subregionCountyEnabled,
-            })
-          : createBlankMarking(nextWorkflowKey("marking"), {
-              mode,
-              markingId: marking.id,
-              state: marking.stateAbbrev || marking.state || "",
-              town: marking.town || "",
-              type: marking.type || "TOWNMARK",
-              inscriptionTxt: marking.inscriptionTxt || "",
-              shape: marking.shapeName || "",
-              color: marking.colorName || "",
-              catalogCode: marking.code || "",
-              existingRecord: marking,
-            });
+      const prepared = pickedMarkings.map((marking) => ({
+        marking,
+        item: createBlankMarking(nextWorkflowKey("marking"), {
+          mode: "existing",
+          markingId: marking.id,
+          state: marking.stateAbbrev || marking.state || "",
+          town: marking.town || "",
+          type: marking.type || "TOWNMARK",
+          inscriptionTxt: marking.inscriptionTxt || "",
+          shape: marking.shapeName || "",
+          color: marking.colorName || "",
+          catalogCode: marking.code || "",
+          existingRecord: marking,
+        }),
+      }));
 
-        mutateWorkflow((prev) => {
-          const existingAlready = prev.markings.find((m) => m.markingId === marking.id);
+      mutateWorkflow((prev) => {
+        const nextMarkings = [...prev.markings];
+        const nextLinks = [...prev.links];
+        let lastChosenKey: string | null = prev.selectedMarkingKey;
+
+        for (const { marking, item } of prepared) {
+          const existingAlready = nextMarkings.find((m) => m.markingId === marking.id);
           const chosenKey = existingAlready ? existingAlready.key : item.key;
-          const nextMarkings = existingAlready ? prev.markings : [...prev.markings, item];
-          const nextLinks = [...prev.links];
+          if (!existingAlready) {
+            unhydratedExistingMarkingKeys.current.add(chosenKey);
+            nextMarkings.push(item);
+          }
           if (targetCoverKey) {
             const lk = linkKeyFor(targetCoverKey, chosenKey);
             if (!nextLinks.some((l) => l.key === lk)) {
@@ -1057,51 +1165,31 @@ export default function SubmissionWorkflow() {
               });
             }
           }
-          return {
-            ...prev,
-            markings: nextMarkings,
-            links: nextLinks,
-            selectedCoverKey: targetCoverKey ?? prev.selectedCoverKey,
-            selectedMarkingKey: chosenKey,
-            activeStep: "markings",
-          };
-        });
-      })();
-    },
-    [markingPickerTargetCoverKey, mutateWorkflow, subregionCountyEnabled],
-  );
+          lastChosenKey = chosenKey;
+        }
 
-  const handleSwitchMarkingToEdit = useCallback(
-    (markingKey: string) => {
-      const target = workflow.markings.find((m) => m.key === markingKey);
-      if (!target || target.markingId == null) return;
-      void (async () => {
-        const raw = (await getMarkingByIdRaw(target.markingId!).catch(
-          () => null,
-        )) as RawMarkingRecordLike | null;
-        if (!raw) return;
-        const hydrated = markingItemFromRaw(raw, "edit", {
-          key: markingKey,
-          existingRecord: target.existingRecord,
-          hasSubregionCounty: subregionCountyEnabled,
-        });
-        mutateWorkflow((prev) => ({
+        return {
           ...prev,
-          markings: prev.markings.map((m) =>
-            m.key === markingKey ? { ...hydrated, submissionId: m.submissionId } : m,
-          ),
-        }));
-      })();
+          markings: nextMarkings,
+          links: nextLinks,
+          selectedCoverKey: targetCoverKey,
+          selectedMarkingKey: lastChosenKey,
+          activeStep: "markings",
+        };
+      });
+      // Existing Markings are added collapsed by default.
+      setExpandedMarkingKey(null);
     },
-    [workflow.markings, mutateWorkflow, subregionCountyEnabled],
+    [markingPickerTargetCoverKey, mutateWorkflow],
   );
 
   const handleDuplicateMarking = useCallback(
     (markingKey: string) => {
+      const copyKey = nextWorkflowKey("marking");
       mutateWorkflow((prev) => {
         const source = prev.markings.find((m) => m.key === markingKey);
         if (!source) return prev;
-        const copy = createBlankMarking(nextWorkflowKey("marking"), {
+        const copy = createBlankMarking(copyKey, {
           mode: "new",
           state: source.state,
           countyId: source.countyId,
@@ -1149,12 +1237,14 @@ export default function SubmissionWorkflow() {
           activeStep: "markings",
         };
       });
+      setExpandedMarkingKey(copyKey);
     },
     [mutateWorkflow],
   );
 
   const handleRemoveMarking = useCallback(
     (markingKey: string) => {
+      unhydratedExistingMarkingKeys.current.delete(markingKey);
       mutateWorkflow((prev) => {
         const target = prev.markings.find((m) => m.key === markingKey);
         const nextMarkings = prev.markings.filter((m) => m.key !== markingKey);
@@ -1174,6 +1264,7 @@ export default function SubmissionWorkflow() {
           removedSubmissionIds: nextRemoved,
         };
       });
+      setExpandedMarkingKey((cur) => (cur === markingKey ? null : cur));
     },
     [mutateWorkflow],
   );
@@ -1421,7 +1512,9 @@ export default function SubmissionWorkflow() {
   ]);
 
   const handleStartAnother = useCallback(() => {
+    unhydratedExistingMarkingKeys.current.clear();
     setWorkflow(createInitialWorkflowState());
+    setExpandedMarkingKey(null);
     setBatchApproveOutcome(null);
     setShowValidation(false);
     setSubmitError(null);
@@ -1504,6 +1597,10 @@ export default function SubmissionWorkflow() {
       <Navigation />
       <main className="flex-1 bg-background">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+          <h1 className="font-heading text-3xl md:text-4xl font-bold text-foreground">
+            Workflow
+          </h1>
+
           <WorkflowStepper
             activeStep={workflow.activeStep}
             coverCount={workflow.covers.length}
@@ -1623,29 +1720,46 @@ export default function SubmissionWorkflow() {
                 markings={workflow.markings}
                 links={workflow.links}
                 selectedCoverKey={step2ActiveCover?.key ?? null}
-                selectedMarkingKey={selectedMarking?.key ?? null}
+                selectedMarkingKey={step2ActiveMarking?.key ?? null}
                 coverErrors={displayedCoverErrors}
                 markingErrors={displayedMarkingErrors}
                 disabled={submitting}
                 onSelectCover={(key) => {
+                  const firstLinked = workflow.links.find((l) => l.coverKey === key);
+                  const firstMarking = firstLinked
+                    ? workflow.markings.find((m) => m.key === firstLinked.markingKey)
+                    : null;
                   setWorkflow((prev) => {
-                    const firstLinked = prev.links.find((l) => l.coverKey === key);
+                    const link = prev.links.find((l) => l.coverKey === key);
                     return {
                       ...prev,
                       selectedCoverKey: key,
-                      selectedMarkingKey: firstLinked?.markingKey ?? prev.selectedMarkingKey,
+                      selectedMarkingKey: link?.markingKey ?? null,
                     };
                   });
+                  setExpandedMarkingKey(
+                    firstMarking && firstMarking.mode !== "existing" ? firstMarking.key : null,
+                  );
                 }}
                 onSelectMarking={(key) => {
                   setWorkflow((prev) => {
+                    const linkedToCurrentCover =
+                      prev.selectedCoverKey != null &&
+                      prev.links.some(
+                        (l) => l.coverKey === prev.selectedCoverKey && l.markingKey === key,
+                      );
+                    if (linkedToCurrentCover) {
+                      return { ...prev, selectedMarkingKey: key };
+                    }
                     const firstLink = prev.links.find((l) => l.markingKey === key);
                     return {
                       ...prev,
                       selectedMarkingKey: key,
-                      selectedCoverKey: firstLink?.coverKey ?? prev.selectedCoverKey,
+                      selectedCoverKey: firstLink?.coverKey ?? null,
                     };
                   });
+                  setExpandedMarkingKey(key);
+                  hydrateExistingMarkingIfNeeded(key);
                 }}
                 onAddNewCover={handleAddNewCover}
                 onAddExistingCover={() => setCoverPickerOpen(true)}
@@ -1658,124 +1772,190 @@ export default function SubmissionWorkflow() {
               />
 
               <div className="flex-1 min-w-0 w-full space-y-4">
-                {step2ActiveCover && (
-                  <CoverMarkingAssociationBar
-                    cover={step2ActiveCover}
-                    coverIndex={step2ActiveCoverIndex}
-                    markings={workflow.markings}
-                    links={workflow.links}
-                    selectedMarkingKey={selectedMarking?.key ?? null}
-                    disabled={submitting}
-                    onSelectMarking={(key) =>
-                      setWorkflow((prev) => ({ ...prev, selectedMarkingKey: key }))
+                {(() => {
+                  const renderMarkingEditorBody = (
+                    marking: WorkflowMarkingItem,
+                    markingIdx: number,
+                  ) => {
+                    if (hydratingMarkingKey === marking.key) {
+                      return (
+                        <div className="flex items-center justify-center py-8 text-muted-foreground gap-2">
+                          <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                          <span className="text-sm">Loading Marking details...</span>
+                        </div>
+                      );
                     }
-                    onAddNewMarking={() => handleAddNewMarking(step2ActiveCover.key)}
-                    onOpenExistingMarkingPicker={() =>
-                      handleOpenExistingMarkingPicker(step2ActiveCover.key)
-                    }
-                    onAttachBatchMarking={(markingKey) =>
-                      mutateWorkflow((prev) => {
-                        const lk = linkKeyFor(step2ActiveCover.key, markingKey);
-                        if (prev.links.some((l) => l.key === lk)) return prev;
-                        return {
-                          ...prev,
-                          links: [
-                            ...prev.links,
-                            {
-                              key: lk,
-                              coverKey: step2ActiveCover.key,
-                              markingKey,
-                              isBackstamp: false,
-                              placement: "",
-                              existingCoverMarkingId: null,
-                            },
-                          ],
-                          selectedMarkingKey: markingKey,
-                        };
-                      })
-                    }
-                    onToggleBackstamp={(linkKey, isBackstamp) =>
-                      mutateWorkflow((prev) => ({
-                        ...prev,
-                        links: prev.links.map((l) =>
-                          l.key === linkKey ? { ...l, isBackstamp } : l,
-                        ),
-                      }))
-                    }
-                    onChangePlacement={(linkKey, placement) =>
-                      mutateWorkflow((prev) => ({
-                        ...prev,
-                        links: prev.links.map((l) =>
-                          l.key === linkKey ? { ...l, placement } : l,
-                        ),
-                      }))
-                    }
-                    onPromoteMarkingToEdit={handleSwitchMarkingToEdit}
-                    onUnlinkMarking={(linkKey) =>
-                      mutateWorkflow((prev) => ({
-                        ...prev,
-                        links: prev.links.filter((l) => l.key !== linkKey),
-                      }))
-                    }
-                  />
-                )}
-
-                {selectedMarking ? (
-                  <MarkingStepEditor
-                    marking={selectedMarking}
-                    markingIndex={selectedMarkingIndex}
-                    errors={displayedMarkingErrors[selectedMarking.key] ?? {}}
-                    isEditor={isEditor}
-                    regionOptions={regionOptions}
-                    shapeOptions={shapeOptions}
-                    colorOptions={colorOptions}
-                    letteringOptions={letteringOptions}
-                    dateFormatOptions={dateFormatOptions}
-                    referenceWorks={referenceWorks}
-                    referenceWorksLoading={referenceWorksLoading}
-                    referenceWorksError={referenceWorksError ?? citationsLoadError}
-                    linkedCoverImages={linkedCoverImagesForSelectedMarking}
-                    disabled={submitting}
-                    onChange={(updater) =>
-                      mutateWorkflow((prev) => ({
-                        ...prev,
-                        markings: prev.markings.map((m) =>
-                          m.key === selectedMarking.key ? updater(m) : m,
-                        ),
-                      }))
-                    }
-                    onSwitchToEdit={() => handleSwitchMarkingToEdit(selectedMarking.key)}
-                    onMoveImageToCover={handleMoveImageToCover}
-                  />
-                ) : (
-                  <div className="rounded-lg border border-dashed border-border p-8 text-center space-y-3">
-                    <p className="text-sm text-muted-foreground">
-                      {step2ActiveCover
-                        ? "Add a new Marking or link an existing catalog Marking to this Cover."
-                        : "Add a standalone Marking to continue."}
-                    </p>
-                    <div className="flex flex-wrap justify-center gap-2">
-                      <Button
-                        type="button"
-                        onClick={() => handleAddNewMarking(step2ActiveCover?.key ?? null)}
+                    return (
+                      <MarkingStepEditor
+                        marking={marking}
+                        markingIndex={markingIdx}
+                        errors={displayedMarkingErrors[marking.key] ?? {}}
+                        isEditor={isEditor}
+                        regionOptions={regionOptions}
+                        shapeOptions={shapeOptions}
+                        colorOptions={colorOptions}
+                        letteringOptions={letteringOptions}
+                        dateFormatOptions={dateFormatOptions}
+                        referenceWorks={referenceWorks}
+                        referenceWorksLoading={referenceWorksLoading}
+                        referenceWorksError={referenceWorksError ?? citationsLoadError}
+                        linkedCoverImages={linkedCoverImagesForMarking(marking.key)}
                         disabled={submitting}
-                      >
-                        <Plus className="mr-2 h-4 w-4" />
-                        Add New Marking
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() =>
-                          handleOpenExistingMarkingPicker(step2ActiveCover?.key ?? null)
+                        onChange={(updater) =>
+                          mutateWorkflow((prev) => ({
+                            ...prev,
+                            markings: prev.markings.map((m) => {
+                              if (m.key !== marking.key) return m;
+                              const next = updater(m);
+                              if (next === m) return m;
+                              return m.mode === "existing" ? { ...next, mode: "edit" } : next;
+                            }),
+                          }))
                         }
-                        disabled={submitting}
-                      >
-                        Link Existing Marking
-                      </Button>
+                        onMoveImageToCover={handleMoveImageToCover}
+                      />
+                    );
+                  };
+
+                  const emptyPrompt = (
+                    <div className="rounded-lg border border-dashed border-border bg-background p-8 text-center space-y-3">
+                      <p className="text-sm text-muted-foreground">
+                        {step2ActiveCover
+                          ? "Add a new Marking or link an existing catalog Marking to this Cover."
+                          : "Add a standalone Marking to continue."}
+                      </p>
+                      <div className="flex flex-wrap justify-center gap-2">
+                        <Button
+                          type="button"
+                          onClick={() => handleAddNewMarking(step2ActiveCover?.key ?? null)}
+                          disabled={submitting}
+                        >
+                          <Plus className="mr-2 h-4 w-4" />
+                          Add New Marking
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() =>
+                            handleOpenExistingMarkingPicker(step2ActiveCover?.key ?? null)
+                          }
+                          disabled={submitting}
+                        >
+                          Link Existing Marking
+                        </Button>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+
+                  if (step2ActiveCover) {
+                    return (
+                      <CoverMarkingAssociationBar
+                        cover={step2ActiveCover}
+                        coverIndex={step2ActiveCoverIndex}
+                        markings={workflow.markings}
+                        links={workflow.links}
+                        expandedMarkingKey={expandedMarkingKey}
+                        disabled={submitting}
+                        onToggleExpandMarking={(key) => {
+                          setWorkflow((prev) => ({ ...prev, selectedMarkingKey: key }));
+                          if (expandedMarkingKey === key) {
+                            setExpandedMarkingKey(null);
+                          } else {
+                            setExpandedMarkingKey(key);
+                            hydrateExistingMarkingIfNeeded(key);
+                          }
+                        }}
+                        onCollapseMarking={() => setExpandedMarkingKey(null)}
+                        onAddNewMarking={() => handleAddNewMarking(step2ActiveCover.key)}
+                        onOpenExistingMarkingPicker={() =>
+                          handleOpenExistingMarkingPicker(step2ActiveCover.key)
+                        }
+                        onAttachBatchMarking={(markingKey) => {
+                          const target = workflow.markings.find((m) => m.key === markingKey);
+                          mutateWorkflow((prev) => {
+                            const lk = linkKeyFor(step2ActiveCover.key, markingKey);
+                            if (prev.links.some((l) => l.key === lk)) return prev;
+                            return {
+                              ...prev,
+                              links: [
+                                ...prev.links,
+                                {
+                                  key: lk,
+                                  coverKey: step2ActiveCover.key,
+                                  markingKey,
+                                  isBackstamp: false,
+                                  placement: "",
+                                  existingCoverMarkingId: null,
+                                },
+                              ],
+                              selectedMarkingKey: markingKey,
+                            };
+                          });
+                          setExpandedMarkingKey(
+                            target && target.mode !== "existing" ? markingKey : null,
+                          );
+                        }}
+                        onToggleBackstamp={(linkKey, isBackstamp) =>
+                          mutateWorkflow((prev) => ({
+                            ...prev,
+                            links: prev.links.map((l) =>
+                              l.key === linkKey ? { ...l, isBackstamp } : l,
+                            ),
+                          }))
+                        }
+                        onChangePlacement={(linkKey, placement) =>
+                          mutateWorkflow((prev) => ({
+                            ...prev,
+                            links: prev.links.map((l) =>
+                              l.key === linkKey ? { ...l, placement } : l,
+                            ),
+                          }))
+                        }
+                        onUnlinkMarking={(linkKey) => {
+                          const removed = workflow.links.find((l) => l.key === linkKey);
+                          mutateWorkflow((prev) => ({
+                            ...prev,
+                            links: prev.links.filter((l) => l.key !== linkKey),
+                          }));
+                          if (removed && expandedMarkingKey === removed.markingKey) {
+                            setExpandedMarkingKey(null);
+                          }
+                        }}
+                        renderMarkingBody={renderMarkingEditorBody}
+                        emptyContent={emptyPrompt}
+                      />
+                    );
+                  }
+
+                  if (step2ActiveMarking) {
+                    return (
+                      <div
+                        className="rounded-lg border border-border bg-background p-4 sm:p-5 shadow-sm space-y-4"
+                        data-testid="marking-editor-card"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+                          <div className="flex flex-wrap items-center gap-2 min-w-0">
+                            <h3 className="text-base font-semibold text-foreground truncate">
+                              {markingDisplayTitle(step2ActiveMarking, step2ActiveMarkingIndex)}
+                            </h3>
+                            {step2ActiveMarking.mode !== "new" && (
+                              <Badge
+                                variant={step2ActiveMarking.mode === "edit" ? "secondary" : "outline"}
+                                className="text-xs"
+                              >
+                                {step2ActiveMarking.mode === "edit" ? "Edit" : "Existing"}
+                              </Badge>
+                            )}
+                          </div>
+                          <span className="text-xs text-muted-foreground">Standalone Marking</span>
+                        </div>
+                        {renderMarkingEditorBody(step2ActiveMarking, step2ActiveMarkingIndex)}
+                      </div>
+                    );
+                  }
+
+                  return emptyPrompt;
+                })()}
 
                 <div className="flex items-center justify-between pt-2">
                   <Button
@@ -1822,7 +2002,7 @@ export default function SubmissionWorkflow() {
                     activeStep: "covers",
                   }))
                 }
-                onJumpToMarking={(markingKey) =>
+                onJumpToMarking={(markingKey) => {
                   setWorkflow((prev) => {
                     const firstLink = prev.links.find((l) => l.markingKey === markingKey);
                     return {
@@ -1831,8 +2011,10 @@ export default function SubmissionWorkflow() {
                       selectedCoverKey: firstLink?.coverKey ?? prev.selectedCoverKey,
                       activeStep: "markings",
                     };
-                  })
-                }
+                  });
+                  setExpandedMarkingKey(markingKey);
+                  hydrateExistingMarkingIfNeeded(markingKey);
+                }}
                 onSaveDraft={() => void runWorkflowAction("draft")}
                 onSubmit={() => void runWorkflowAction("submit")}
                 onSubmitAndApprove={
@@ -1870,7 +2052,7 @@ export default function SubmissionWorkflow() {
         open={markingPickerOpen}
         onOpenChange={setMarkingPickerOpen}
         excludeMarkingIds={excludeMarkingIds}
-        onPickMarking={handlePickExistingMarking}
+        onPickMarkings={handlePickExistingMarkings}
       />
     </div>
   );

@@ -17,6 +17,7 @@ import {
   getMarkingById,
   getMarkingByIdRaw,
   getMarkingCovers,
+  getMarkingsPage,
 } from "@/services/markings";
 import { getCountyRegions, getRegions } from "@/services/regions";
 import type { SiteInfo } from "@/services/site";
@@ -330,9 +331,14 @@ describe("SubmissionWorkflow (Phase 2 / T154)", () => {
 
     const step2 = screen.getByRole("button", { name: /2\. Markings/ });
     expect(step2.getAttribute("aria-current")).toBe("step");
+    expect(within(step2).getByText("1")).toBeTruthy();
 
-    // Step 2: add New Marking linked to Cover 1, fill VA / Richmond / RICHMOND VA, no image.
-    await user.click(screen.getByRole("button", { name: "Add New Marking" }));
+    // Step 2 nests the active Marking card inside the Cover parent container.
+    const coverContainer = screen.getByTestId("cover-parent-container");
+    const markingCard = within(coverContainer).getByTestId("marking-editor-card");
+    expect(within(markingCard).getByRole("button", { name: "Close" })).toBeTruthy();
+
+    // Step 2 automatically displays a new Marking linked to Cover 1; fill VA / Richmond / RICHMOND VA, no image.
     await fillNewMarking(user, {
       regionOption: "Virginia",
       town: "Richmond",
@@ -486,9 +492,23 @@ describe("SubmissionWorkflow (Phase 2 / T154)", () => {
       expect(screen.getByRole("button", { name: /2\. Markings/ }).getAttribute("aria-current")).toBe(
         "step",
       );
-      const existingSummary = await screen.findByTestId("marking-existing-summary");
-      expect(within(existingSummary).getByText("APMC-VA-M0007")).toBeTruthy();
-      expect(within(existingSummary).getByText("Existing Marking")).toBeTruthy();
+      // Pre-linked existing Marking starts collapsed by default on the Cover card.
+      const coverContainer = screen.getByTestId("cover-parent-container");
+      const toggleBtn = within(coverContainer).getByRole("button", {
+        name: /Richmond, VA - "RICHMOND VA"/,
+      });
+      expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+      expect(within(coverContainer).queryByTestId("marking-editor-card")).toBeNull();
+      expect(within(coverContainer).queryByRole("button", { name: "Edit this Marking" })).toBeNull();
+
+      // Expanding reveals the Marking details and a Close button to collapse it again.
+      await user.click(toggleBtn);
+      expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+      const expandedCard = within(coverContainer).getByTestId("marking-editor-card");
+      expect((document.getElementById("town") as HTMLInputElement).value).toBe("Richmond");
+      await user.click(within(expandedCard).getByRole("button", { name: "Close" }));
+      expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+      expect(within(coverContainer).queryByTestId("marking-editor-card")).toBeNull();
     });
 
     it("opens /covers/55/edit on Step 1 with unlinked Cover 55 in Edit mode cleanly", async () => {
@@ -537,13 +557,13 @@ describe("SubmissionWorkflow (Phase 2 / T154)", () => {
     expect(screen.getByText("Covers (2)")).toBeTruthy();
     await fillNewCover(user, { typeLabel: "ENV - Envelope", noImage: true });
 
-    // Advance to Step 2 and select Cover 1 (Folded Letter) in the rail.
+    // Select Cover 1 (Folded Letter) and advance to Step 2; Marking 1 is automatically ready for Cover 1.
+    const coverRail = screen.getByLabelText("Covers in this batch");
+    await user.click(within(coverRail).getByRole("button", { name: /^Folded Letter/ }));
     await user.click(screen.getByRole("button", { name: /Next: Markings/ }));
     const rail = screen.getByLabelText("Markings in this batch");
-    await user.click(within(rail).getByRole("button", { name: /Folded Letter/ }));
 
-    // Add Marking 1 (VA) linked to Cover 1.
-    await user.click(screen.getByRole("button", { name: "New Marking" }));
+    // Fill auto-created Marking 1 (VA) linked to Cover 1.
     await fillNewMarking(user, {
       regionOption: "Virginia",
       town: "Richmond",
@@ -645,7 +665,6 @@ describe("SubmissionWorkflow (Phase 2 / T154)", () => {
     expect(await screen.findByText("cover-scan.png")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: /Next: Markings/ }));
-    await user.click(screen.getByRole("button", { name: "Add New Marking" }));
 
     const cropBtn = await screen.findByRole("button", { name: /Crop from Cover image/ });
     await user.click(cropBtn);
@@ -663,7 +682,6 @@ describe("SubmissionWorkflow (Phase 2 / T154)", () => {
     openWorkflow("/contribute");
     await screen.findByText("Covers (1)");
     await user.click(screen.getByRole("button", { name: /Next: Markings/ }));
-    await user.click(screen.getByRole("button", { name: "Add New Marking" }));
 
     const markingInput = document.getElementById("marking-images-input") as HTMLInputElement;
     const wholeCover = new File(["whole-cover"], "whole-cover.png", { type: "image/png" });
@@ -694,7 +712,6 @@ describe("SubmissionWorkflow (Phase 2 / T154)", () => {
     await screen.findByText("Covers (1)");
     await fillNewCover(user, { typeLabel: "FL - Folded Letter", noImage: true });
     await user.click(screen.getByRole("button", { name: /Next: Markings/ }));
-    await user.click(screen.getByRole("button", { name: "Add New Marking" }));
     await fillNewMarking(user, {
       regionOption: "Virginia",
       town: "Richmond",
@@ -854,7 +871,6 @@ describe("SubmissionWorkflow (Phase 2 / T154)", () => {
       await screen.findByText("Covers (1)");
       await fillNewCover(user, { typeLabel: "FL - Folded Letter", noImage: true });
       await user.click(screen.getByRole("button", { name: /Next: Markings/ }));
-      await user.click(screen.getByRole("button", { name: "Add New Marking" }));
       await fillNewMarking(user, {
         regionOption: "Virginia",
         town: "Richmond",
@@ -1064,5 +1080,194 @@ describe("SubmissionWorkflow (Phase 2 / T154)", () => {
 
     // Confirm BPMC rateUnit formats with "d" suffix.
     expect(formatRateValue("3", BPMC_SITE.rateUnit)).toBe("3d");
+  });
+
+  it("shows the Workflow heading, orders Cover fields as requested, and defaults submitter name to Yes", async () => {
+    openWorkflow("/contribute");
+
+    const heading = await screen.findByRole("heading", { level: 1, name: "Workflow" });
+    expect(heading).toBeTruthy();
+
+    const imagesZone = document.getElementById("cover-images-zone") as HTMLElement;
+    const noImageCheckbox = screen.getByRole("checkbox", {
+      name: "No image is available to upload",
+    });
+    const typeSelect = document.getElementById("cover-type") as HTMLElement;
+    const descriptionInput = document.getElementById("cover-description") as HTMLElement;
+    const dateSection = document.getElementById("cover-date") as HTMLElement;
+    const referenceWorksLabel = screen.getByText("Reference Works");
+    const institutionalCheckbox = screen.getByRole("checkbox", {
+      name: "Institutionally Owned",
+    });
+    const commentInput = document.getElementById("cover-contributor-comment") as HTMLElement;
+    const submitterGroup = screen.getByRole("group", {
+      name: "Would you like your name to display as the submitter?",
+    });
+
+    expect(imagesZone.contains(noImageCheckbox)).toBe(true);
+
+    const orderedNodes = [
+      imagesZone,
+      typeSelect,
+      descriptionInput,
+      dateSection,
+      referenceWorksLabel,
+      institutionalCheckbox,
+      commentInput,
+      submitterGroup,
+    ];
+    for (let i = 0; i < orderedNodes.length - 1; i += 1) {
+      const relation = orderedNodes[i].compareDocumentPosition(orderedNodes[i + 1]);
+      expect(relation & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+
+    const yesRadio = within(submitterGroup).getByRole("radio", { name: "Yes" }) as HTMLInputElement;
+    const noRadio = within(submitterGroup).getByRole("radio", { name: "No" }) as HTMLInputElement;
+    expect(yesRadio.checked).toBe(true);
+    expect(noRadio.checked).toBe(false);
+
+    // Step 2 mirrors Cover ordering: Marking images first, then Marking Type, Description, Date format, Reference Works, Comment, Submitter name.
+    fireEvent.click(screen.getByRole("button", { name: /Next: Markings/ }));
+    const markingImagesZone = document.getElementById("marking-images-zone") as HTMLElement;
+    const markingType = document.getElementById("marking-type") as HTMLElement;
+    const markingDescription = document.getElementById("description") as HTMLElement;
+    const markingDateFormat = document.getElementById("date-format") as HTMLElement;
+    const markingRefWorks = screen.getByText("Reference Works");
+    const markingComment = document.getElementById("marking-contributor-comment") as HTMLElement;
+    const markingSubmitterGroup = screen.getByRole("group", {
+      name: "Would you like your name to display as the submitter?",
+    });
+    const markingNodes = [
+      markingImagesZone,
+      markingType,
+      markingDescription,
+      markingDateFormat,
+      markingRefWorks,
+      markingComment,
+      markingSubmitterGroup,
+    ];
+    for (let i = 0; i < markingNodes.length - 1; i += 1) {
+      const relation = markingNodes[i].compareDocumentPosition(markingNodes[i + 1]);
+      expect(relation & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
+  it("supports bulk checkbox selection with catalog-style rows in Select Existing Marking modal", async () => {
+    const user = userEvent.setup();
+    (getMarkingsPage as jest.Mock).mockResolvedValue({
+      results: [
+        {
+          id: 77,
+          code: "ASCC6-VA-M2110",
+          type: "TOWNMARK",
+          postOfficeName: "Richmond",
+          town: "Richmond",
+          state: "Virginia",
+          stateAbbrev: "VA",
+          inscriptionTxt: "RICHMOND VA",
+          isManuscript: false,
+          shapeName: "C - Circle",
+          letteringName: "Serif",
+          width: "30",
+          height: "30",
+          colorName: "Red",
+          earliestSeen: "1845-01-01",
+          earliestSeenGranularity: "YEAR",
+          latestSeen: "1852-06-01",
+          latestSeenGranularity: "MONTH",
+          mainImage: null,
+          secondImage: null,
+        },
+        {
+          id: 78,
+          code: "ASCC6-VA-M2115",
+          type: "AUXMARK",
+          postOfficeName: "Richmond",
+          town: "Richmond",
+          state: "Virginia",
+          stateAbbrev: "VA",
+          inscriptionTxt: "PAID",
+          isManuscript: false,
+          shapeName: "SL - Straight Line",
+          letteringName: "Serif",
+          width: "18",
+          height: "6",
+          colorName: "Black",
+          earliestSeen: "1846-01-01",
+          earliestSeenGranularity: "YEAR",
+          latestSeen: "1851-01-01",
+          latestSeenGranularity: "YEAR",
+          mainImage: null,
+          secondImage: null,
+        },
+      ],
+      count: 2,
+    });
+
+    openWorkflow("/contribute");
+    await screen.findByText("Covers (1)");
+    await user.click(screen.getByRole("button", { name: /Next: Markings/ }));
+    await user.click(screen.getByRole("button", { name: "Link Existing Marking" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Select Existing Marking")).toBeTruthy();
+    expect(within(dialog).queryByText("Link without editing")).toBeNull();
+    expect(within(dialog).queryByText("Edit this Marking")).toBeNull();
+
+    const searchInput = within(dialog).getByLabelText("Search Markings");
+    await user.type(searchInput, "Richmond");
+
+    const firstCheckbox = await within(dialog).findByRole("checkbox", {
+      name: 'Richmond, VA - "RICHMOND VA"',
+    });
+    const secondCheckbox = within(dialog).getByRole("checkbox", {
+      name: 'Richmond, VA - "PAID"',
+    });
+    expect(within(dialog).getByText("Townmark")).toBeTruthy();
+    expect(within(dialog).getByText("C - Circle")).toBeTruthy();
+    expect(within(dialog).getByText("30 mm diameter")).toBeTruthy();
+    expect(within(dialog).getByText("Red")).toBeTruthy();
+    expect(within(dialog).queryByText("ASCC6-VA-M2110")).toBeNull();
+
+    await user.click(firstCheckbox);
+    await user.click(secondCheckbox);
+    expect(within(dialog).getByText("Selected (2):")).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Link 2 Markings" }));
+
+    // Both newly linked existing Markings appear collapsed by default on the Cover card.
+    const coverContainer = screen.getByTestId("cover-parent-container");
+    const firstToggle = await within(coverContainer).findByRole("button", {
+      name: /Richmond, VA - "RICHMOND VA"/,
+    });
+    const secondToggle = within(coverContainer).getByRole("button", {
+      name: /Richmond, VA - "PAID"/,
+    });
+    expect(firstToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(secondToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(within(coverContainer).queryByTestId("marking-editor-card")).toBeNull();
+    expect(within(coverContainer).queryByRole("button", { name: "Edit this Marking" })).toBeNull();
+
+    // Expanding loads full details and Close collapses it again.
+    (getMarkingByIdRaw as jest.Mock).mockResolvedValue({
+      id: 77,
+      code: "ASCC6-VA-M2110",
+      state: "Virginia",
+      state_abbrev: "VA",
+      town: "Richmond",
+      type: "TOWNMARK",
+      inscription_txt: "RICHMOND VA",
+      is_manuscript: false,
+      images: [],
+      citations: [],
+    });
+    await user.click(firstToggle);
+    expect(firstToggle.getAttribute("aria-expanded")).toBe("true");
+    const expanded = await within(coverContainer).findByTestId("marking-editor-card");
+    await waitFor(() =>
+      expect((document.getElementById("town") as HTMLInputElement).value).toBe("Richmond"),
+    );
+    await user.click(within(expanded).getByRole("button", { name: "Close" }));
+    expect(firstToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(within(coverContainer).queryByTestId("marking-editor-card")).toBeNull();
   });
 });

@@ -81,7 +81,7 @@ it("starts a new Marking from another without its identity, dates, or images", a
   (getMarkingByIdRaw as jest.Mock).mockResolvedValue({
     id: 7, code: "VA-123", type: "TOWNMARK", state: "VA", town: "Richmond",
     inscription_txt: "RICHMOND VA", is_manuscript: true, desc: "Double circle",
-    display_submitter_name: true, can_change_submitter_name: false,
+    display_submitter_name: false, can_change_submitter_name: false,
     earliest_seen: "1850-06-01", earliest_seen_granularity: "DAY",
     images: [{ image_url: "/media/va/source.jpg", is_tracing: false }],
     citations: [{ reference_work: 11, citation_detail: "p. 12" }],
@@ -99,7 +99,7 @@ it("starts a new Marking from another without its identity, dates, or images", a
     expect(get(payload, key)).toBeNull();
   }
   expect(get(payload, "catalog_code")).not.toBe("VA-123");
-  expect(String(get(payload, "display_submitter_name"))).not.toBe("true");
+  expect(String(get(payload, "display_submitter_name"))).toBe("true");
   expect(screen.queryByTestId("current-marking-images")).toBeNull();
 });
 

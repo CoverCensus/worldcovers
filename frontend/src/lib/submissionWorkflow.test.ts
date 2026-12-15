@@ -176,7 +176,7 @@ describe("blank items, display titles, and batch hydration", () => {
     expect(cover.mode).toBe("new");
     expect(cover.type).toBe("");
     expect(cover.noCoverImage).toBe(false);
-    expect(cover.displaySubmitterName).toBe(false);
+    expect(cover.displaySubmitterName).toBe(true);
     expect(cover.canChangeSubmitterName).toBe(true);
     expect(cover.gallery).toEqual([]);
 
@@ -185,6 +185,7 @@ describe("blank items, display titles, and batch hydration", () => {
     expect(marking.mode).toBe("new");
     expect(marking.type).toBe("TOWNMARK");
     expect(marking.noMarkingImage).toBe(false);
+    expect(marking.displaySubmitterName).toBe(true);
     expect(marking.currentCatalogImages).toEqual([]);
     expect(marking.gallery).toEqual([]);
 
@@ -1144,7 +1145,7 @@ describe("Create Similar copy helpers (T44 parity)", () => {
       can_edit_dates: true,
       images: [{ image_id: 9, image_url: "/media/m33.jpg" }],
       citations: [{ reference_work: 5, catalog_number: "ASCC-33", citation_detail: "p. 88" }],
-      display_submitter_name: true,
+      display_submitter_name: false,
       can_change_submitter_name: false,
       modified_date: "2026-08-01T00:00:00Z",
     };
@@ -1154,7 +1155,7 @@ describe("Create Similar copy helpers (T44 parity)", () => {
     expect(copy.markingId).toBeNull();
     expect(copy.submissionId).toBeNull();
     expect(copy.catalogCode).toBe("");
-    expect(copy.displaySubmitterName).toBe(false);
+    expect(copy.displaySubmitterName).toBe(true);
     expect(copy.canChangeSubmitterName).toBe(true);
     expect(copy.currentCatalogImages).toEqual([]);
     expect(copy.gallery).toEqual([]);
@@ -1184,7 +1185,7 @@ describe("Create Similar copy helpers (T44 parity)", () => {
       type: "FL",
       isInstitutional: true,
       description: "Institutional folded letter",
-      displaySubmitterName: true,
+      displaySubmitterName: false,
       canChangeSubmitterName: false,
     });
     const copy = coverItemCopyFromDetail(
@@ -1199,7 +1200,7 @@ describe("Create Similar copy helpers (T44 parity)", () => {
     expect(copy.catalogCode).toBeNull();
     expect(copy.coverDate).toEqual({ unknown: false, year: "", month: "", day: "" });
     expect(copy.gallery).toEqual([]);
-    expect(copy.displaySubmitterName).toBe(false);
+    expect(copy.displaySubmitterName).toBe(true);
     expect(copy.canChangeSubmitterName).toBe(true);
 
     // Preserved copyable fields

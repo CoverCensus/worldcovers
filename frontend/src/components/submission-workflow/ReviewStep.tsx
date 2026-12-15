@@ -38,6 +38,7 @@ import {
   type WorkflowState,
   type WorkflowValidationResult,
 } from "@/lib/submissionWorkflow";
+import { cn } from "@/lib/utils";
 import { normalizeImageUrl } from "@/services/markings";
 
 export type BatchApproveOutcome = Extract<
@@ -67,10 +68,15 @@ export interface ReviewStepProps {
 function modeBadgeProps(mode: WorkflowEntryMode): {
   label: string;
   variant: "default" | "secondary" | "outline";
+  className?: string;
 } {
   if (mode === "edit") return { label: "Edit", variant: "secondary" };
   if (mode === "existing") return { label: "Existing", variant: "outline" };
-  return { label: "New", variant: "default" };
+  return {
+    label: "New",
+    variant: "default",
+    className: "border-transparent bg-green-700 text-white hover:bg-green-700",
+  };
 }
 
 function collectErrorMessages(
@@ -482,7 +488,7 @@ export function ReviewStep({
                             <span className="text-sm font-semibold group-hover:underline">
                               {title}
                             </span>
-                            <Badge variant={badge.variant} className="text-xs">
+                            <Badge variant={badge.variant} className={cn("text-xs", badge.className)}>
                               {badge.label}
                             </Badge>
                             {isPromoted && (
@@ -596,7 +602,7 @@ export function ReviewStep({
                                     </span>
                                     <Badge
                                       variant={mBadge.variant}
-                                      className="text-[11px]"
+                                      className={cn("text-[11px]", mBadge.className)}
                                     >
                                       {mBadge.label}
                                     </Badge>
@@ -668,7 +674,7 @@ export function ReviewStep({
                           <span className="text-sm font-medium group-hover:underline truncate">
                             {mTitle}
                           </span>
-                          <Badge variant={mBadge.variant} className="text-xs">
+                          <Badge variant={mBadge.variant} className={cn("text-xs", mBadge.className)}>
                             {mBadge.label}
                           </Badge>
                         </div>

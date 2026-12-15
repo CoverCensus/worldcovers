@@ -53,10 +53,15 @@ type PendingRemoveTarget =
 function modeBadgeProps(mode: WorkflowEntryMode): {
   label: string;
   variant: "default" | "secondary" | "outline";
+  className?: string;
 } {
   if (mode === "edit") return { label: "Edit", variant: "secondary" };
   if (mode === "existing") return { label: "Existing", variant: "outline" };
-  return { label: "New", variant: "default" };
+  return {
+    label: "New",
+    variant: "default",
+    className: "border-transparent bg-green-700 text-white hover:bg-green-700",
+  };
 }
 
 function countFieldErrors(
@@ -233,7 +238,7 @@ export function BatchItemRail({
         >
           <p className="text-sm font-medium truncate">{title}</p>
           <div className="mt-1 flex flex-wrap items-center gap-1">
-            <Badge variant={badge.variant} className="px-1.5 py-0 text-[11px]">
+            <Badge variant={badge.variant} className={cn("px-1.5 py-0 text-[11px]", badge.className)}>
               {badge.label}
             </Badge>
             {isBackstamp && (
@@ -364,7 +369,7 @@ export function BatchItemRail({
                           <div className="mt-1 flex flex-wrap items-center gap-1">
                             <Badge
                               variant={badge.variant}
-                              className="px-1.5 py-0 text-[11px]"
+                              className={cn("px-1.5 py-0 text-[11px]", badge.className)}
                             >
                               {badge.label}
                             </Badge>
@@ -448,7 +453,7 @@ export function BatchItemRail({
                       </button>
                       <Badge
                         variant={coverBadge.variant}
-                        className="px-1.5 py-0 text-[10px] shrink-0"
+                        className={cn("px-1.5 py-0 text-[10px] shrink-0", coverBadge.className)}
                       >
                         {coverBadge.label}
                       </Badge>
