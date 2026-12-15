@@ -104,10 +104,12 @@ function inscriptionLabel(t: MarkingTypeValue | null): string {
 // Townmarks. Catalog text row is editor-only.
 export function buildMarkingFields(
   i: MarkingFieldInput,
-  opts: { isStaff: boolean; regionLabel?: string },
+  opts: { isStaff: boolean; regionLabel?: string; showSubregionCounty?: boolean },
 ): MarkingFieldRow[] {
   const showPhysical = !i.isManuscript;
   const primaryRegionLabel = opts.regionLabel?.trim() || "State/Territory";
+  const showSubregionCounty =
+    opts.showSubregionCounty ?? primaryRegionLabel.toLowerCase() !== "county";
   const rows: MarkingFieldRow[] = [
     { label: "Type", value: typeLabel(i.type), alwaysShow: false },
     { label: "Manuscript", value: i.isManuscript ? "Yes" : "No", alwaysShow: false },
@@ -119,7 +121,9 @@ export function buildMarkingFields(
       alwaysShow: false,
       tags: i.regionTags && i.regionTags.length > 0 ? i.regionTags : undefined,
     },
-    { label: "County", value: i.county ?? "", alwaysShow: false },
+    ...(showSubregionCounty
+      ? [{ label: "County", value: i.county ?? "", alwaysShow: false }]
+      : []),
     {
       label: "Town",
       value: i.town,

@@ -735,19 +735,27 @@ const CoverDetailPage = () => {
   };
 
   const openEditCover = () => {
-    if (markingId == null || coverPk == null) return;
+    if (coverPk == null) return;
     if (!requireAuth()) return;
-    navigate(`/record/${markingId}/cover/${coverPk}/edit`, {
+    const target =
+      markingId != null
+        ? `/record/${markingId}/cover/${coverPk}/edit`
+        : `/covers/${coverPk}/edit`;
+    navigate(target, {
       state: { from: location.pathname + location.search },
     });
   };
 
   // Create Similar (Trello T44): a NEW cover under the same marking, prefilled
-  // from this one.
+  // from this one (or standalone when this Cover has no parent Marking).
   const openCreateSimilarCover = () => {
-    if (markingId == null || coverPk == null) return;
+    if (coverPk == null) return;
     if (!requireAuth()) return;
-    navigate(`/record/${markingId}/cover/new?copy=${coverPk}`, {
+    const target =
+      markingId != null
+        ? `/record/${markingId}/cover/new?copy=${coverPk}`
+        : `/contribute?copyCover=${coverPk}`;
+    navigate(target, {
       state: { from: location.pathname + location.search },
     });
   };
@@ -817,7 +825,7 @@ const CoverDetailPage = () => {
   // A removed (recycle-binned) cover is read-only: no edits until it is restored
   // (mirrors the marking record UI).
   const canSubmitEdit =
-    user != null && markingId != null && coverPk != null && !cover.isRemoved;
+    user != null && coverPk != null && !cover.isRemoved;
 
   const datesText =
     cover.datesSeen.length > 0

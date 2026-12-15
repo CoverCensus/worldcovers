@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { isSafeHttpUrl } from "@/lib/apiHelpers";
 import { parseCitationDetail } from "@/lib/submissionCitations";
 
 export type EntryCitationItem = {
@@ -89,7 +90,7 @@ export function EntryCitationsCard({
             if (linkUrl) {
               rows.push({
                 label: "Link",
-                value: (
+                value: isSafeHttpUrl(linkUrl) ? (
                   <a
                     href={linkUrl}
                     target="_blank"
@@ -98,6 +99,8 @@ export function EntryCitationsCard({
                   >
                     {linkUrl}
                   </a>
+                ) : (
+                  <span className="break-all">{linkUrl}</span>
                 ),
               });
             }

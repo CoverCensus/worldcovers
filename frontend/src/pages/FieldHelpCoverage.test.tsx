@@ -3,8 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import Contribute from "./Contribute";
-import CoverEdit from "./CoverEdit";
+import SubmissionWorkflow from "./SubmissionWorkflow";
 import { createSubmission } from "@/services/submissions";
 
 jest.mock("@/assets/image-not-available.jpg", () => "image-not-available.jpg");
@@ -24,6 +23,12 @@ jest.mock("@/services/submissions", () => ({
   listSubmissions: jest.fn().mockResolvedValue({ items: [] }),
   getDirectCatalogCodeSuggestion: jest.fn().mockResolvedValue({ catalogCode: "VA-NEW" }),
 }));
+jest.mock("@/services/submissionBatches", () => ({
+  createSubmissionBatch: jest.fn().mockResolvedValue({ id: 100, status: "draft", notes: "", submissions: [], links: [] }),
+  updateSubmissionBatch: jest.fn().mockResolvedValue({ id: 100, status: "draft", notes: "", submissions: [], links: [] }),
+  getSubmissionBatch: jest.fn(),
+  submitSubmissionBatch: jest.fn(),
+}));
 jest.mock("@/services/referenceWorks", () => ({
   ...jest.requireActual("@/services/referenceWorks"),
   getReferenceWorks: jest.fn().mockResolvedValue([]),
@@ -31,7 +36,7 @@ jest.mock("@/services/referenceWorks", () => ({
 jest.mock("@/services/citations", () => ({ listCitationsForSubject: jest.fn().mockResolvedValue([]) }));
 jest.mock("@/services/markings", () => ({
   ...jest.requireActual("@/services/markings"),
-  getMarkingByIdRaw: jest.fn(),
+  getMarkingByIdRaw: jest.fn().mockResolvedValue(null),
   routingStateFromMarkingRecord: () => "VA",
   getMarkingById: jest.fn().mockResolvedValue({ id: 7, state: "Virginia", stateAbbrev: "VA" }),
   getMarkingCovers: jest.fn().mockResolvedValue({ covers: [] }),
@@ -48,9 +53,9 @@ beforeAll(() => {
 });
 beforeEach(() => jest.clearAllMocks());
 
-function open(path: string, route: string, page: React.ReactElement) {
+function open(path: string, route: string) {
   render(<TooltipProvider delayDuration={0}><MemoryRouter initialEntries={[path]}><Routes>
-    <Route path={route} element={page} />
+    <Route path={route} element={<SubmissionWorkflow />} />
   </Routes></MemoryRouter></TooltipProvider>);
 }
 
@@ -58,10 +63,10 @@ const help = (label: string) => screen.getByRole("button", { name: `Help for ${l
 
 describe("Marking form field help (S33)", () => {
   it("defines every always-visible field and the handstamp-only ones", async () => {
-    open("/contribute", "/contribute", <Contribute />);
-    await screen.findByRole("button", { name: /save as draft/i });
+    open("/contribute?step=markings", "/contribute");
+    await screen.findByRole("button", { name: /save draft/i });
 
-    for (const label of ["Marking Type", "Manuscript", "State", "County", "Town/City", "Color", "Description", "Reference Works"]) {
+    for (const label of ["Marking Type", "Manuscript", "State/Territory", "County", "Town/City", "Color", "Description", "Reference Works"]) {
       expect(help(label)).toBeInTheDocument();
     }
     // A new Marking is handstamped until Manuscript is ticked, whatever its
@@ -77,9 +82,9 @@ describe("Marking form field help (S33)", () => {
   });
 
   it("never submits the form from a help button", async () => {
-    open("/contribute", "/contribute", <Contribute />);
-    await screen.findByRole("button", { name: /save as draft/i });
-    const button = help("State");
+    open("/contribute?step=markings", "/contribute");
+    await screen.findByRole("button", { name: /save draft/i });
+    const button = help("State/Territory");
     button.focus();
     fireEvent.keyDown(button, { key: "Enter" });
     fireEvent.click(button);
@@ -89,12 +94,16 @@ describe("Marking form field help (S33)", () => {
 
 describe("Cover form field help (S33)", () => {
   it("defines every field, outside the checkbox labels", async () => {
-    open("/record/7/cover/new", "/record/:id/cover/new", <CoverEdit />);
-    await screen.findByRole("button", { name: /save as draft/i });
+    open("/record/7/cover/new", "/record/:id/cover/new");
+    await screen.findByRole("button", { name: /save draft/i });
 
-    for (const label of ["Type", "Date", "No image available", "Institutionally Owned", "Backstamp", "Description", "Reference Works"]) {
+    for (const label of ["Type", "Date", "No image available", "Institutionally Owned", "Description", "Reference Works"]) {
       expect(help(label)).toBeInTheDocument();
     }
+
+    // Backstamp lives per linked Marking in CoverMarkingAssociationBar on Step 2.
+    fireEvent.click(screen.getByRole("button", { name: /Next: Markings/i }));
+    expect(await screen.findByRole("button", { name: "Help for Backstamp" })).toBeInTheDocument();
     const backstamp = screen.getByRole("checkbox", { name: "Backstamp" });
     expect(backstamp).not.toBeChecked();
     fireEvent.click(help("Backstamp"));

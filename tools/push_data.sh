@@ -213,8 +213,22 @@ else
 fi
 
 if [[ $DO_IMPORT -eq 1 ]]; then
+  [[ "$REMOTE_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || {
+    echo "push_data.sh: invalid REMOTE_USER: $REMOTE_USER" >&2
+    exit 2
+  }
+  [[ "$REMOTE_ROOT" =~ ^/[A-Za-z0-9._/-]+$ && "/$REMOTE_ROOT/" != */../* ]] || {
+    echo "push_data.sh: invalid REMOTE_ROOT: $REMOTE_ROOT" >&2
+    exit 2
+  }
+  [[ "$IMPORT_BUNDLE" =~ ^[A-Za-z0-9._/-]+$ && "$IMPORT_BUNDLE" != /* && "/$IMPORT_BUNDLE/" != */../* ]] || {
+    echo "push_data.sh: invalid IMPORT_BUNDLE: $IMPORT_BUNDLE" >&2
+    exit 2
+  }
   echo "==> running refresh_data.sh as ${REMOTE_USER} on ${HOST} for ${IMPORT_BUNDLE}"
-  ssh -t "$HOST" "sudo -u ${REMOTE_USER} ${REMOTE_ROOT}/tools/refresh_data.sh ${IMPORT_BUNDLE}"
+  printf -v REMOTE_CMD 'sudo -u %q %q %q' \
+    "$REMOTE_USER" "${REMOTE_ROOT}/tools/refresh_data.sh" "$IMPORT_BUNDLE"
+  ssh -t "$HOST" "$REMOTE_CMD"
 fi
 
 echo "Done."

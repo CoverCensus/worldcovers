@@ -48,13 +48,22 @@ JSON_REFS = {
     "shape_id": "shape", "shape": "shape", "lettering_id": "lettering",
     "lettering_style_id": "lettering", "letteringStyleId": "lettering",
     "post_office_id": "postoffice", "region_id": "region",
+    "county_id": "region",
     "collection_id": "collection", "reference_work_id": "referencework",
     "source_marking_image_id": "image", "image_id": "image",
     "cropped_from": "image", "cropped_from_id": "image",
     "cover_marking_id": "covermarking", "edit_cover_marking_id": "covermarking",
+    "materialized_cover_marking_id": "covermarking",
     "submission_id": "submission",
+    "pending_cover_submission_id": "submission",
+    "created_from_submission_id": "submission",
+    "superseded_submission_id": "submission",
+    "superseded_by_submission_id": "submission",
     "archived_submission_id": "submission",
     "restored_submission_id": "submission",
+    "original_marking_id": "marking",
+    "postmaster_id": "postmaster",
+    "tenure_id": "postmastertenure",
     "parentMarkingId": "marking", "markingId": "marking",
     "editMarkingId": "marking", "coverId": "cover", "regionId": "region",
     "editCoverMarkingId": "covermarking", "referenceWorkId": "referencework",
@@ -181,19 +190,13 @@ def collection_scope(collection: catalog.Collection) -> dict[str, set[int]]:
     offices.update(catalog.Marking.all_objects.filter(pk__in=markings).values_list("post_office_id", flat=True))
     covers = set(catalog.CoverMarking.objects.filter(marking_id__in=markings).values_list("cover_id", flat=True))
     # Pending Cover submissions can have no Submission.marking or saved link.
-    for row in catalog.Submission.objects.all():
+    for row in catalog.Submission.objects.filter(collection=collection).only("pk", "submitted_data"):
         data = row.submitted_data or {}
         if not isinstance(data, dict):
             continue
-        targets = {int(data[name]) for name, kind in JSON_REFS.items()
-                   if kind == "marking" and str(data.get(name, "")).isdigit()}
-        if row.pk in submissions or targets & markings or row.marking_id in markings:
-            if row.collection_id != collection.pk:
-                continue
-            submissions.add(row.pk)
-            for name, kind in JSON_REFS.items():
-                if kind == "cover" and str(data.get(name, "")).isdigit():
-                    covers.add(int(data[name]))
+        for name, kind in JSON_REFS.items():
+            if kind == "cover" and str(data.get(name, "")).isdigit():
+                covers.add(int(data[name]))
     return {"regions": regions, "post_offices": offices, "markings": markings,
             "covers": covers, "submissions": submissions}
 
@@ -300,9 +303,21 @@ class GraphExporter:
                              if historical else self.reference(related._meta.label_lower, value, external))
             elif field.name == "subject_id":
                 label = f"common.{str(values['subject_type']).lower()}"
-                value = self.reference(label, value)
+                value = (
+                    self.history_reference(label, value)
+                    if historical
+                    else self.reference(label, value)
+                )
             elif isinstance(field, models.JSONField):
-                reference = self.reference if model is catalog.Submission else self.history_reference
+                is_live_submission = (
+                    model is catalog.Submission
+                    and values.get("status") in (
+                        catalog.Submission.STATUS_PENDING,
+                        catalog.Submission.STATUS_NEEDS_REVISION,
+                        catalog.Submission.STATUS_DRAFT,
+                    )
+                )
+                reference = self.reference if is_live_submission else self.history_reference
                 # Keep codes in the original source evidence verbatim.
                 if not (model is catalog.CatalogSourceItem and field.name == "evidence"):
                     value = walk_json(value, reference)
@@ -310,8 +325,11 @@ class GraphExporter:
                     label = "common." + {"OFFICE": "postoffice", "MARKING": "marking", "COVER": "cover"}[values["kind"]]
                     if isinstance(value.get("target"), int):
                         value["target"] = self.history_reference(label, value["target"])
-                    value["candidates"] = [self.history_reference(label, pk) if isinstance(pk, int) else pk
-                                           for pk in value["candidates"]]
+                    if isinstance(value.get("candidates"), list):
+                        value["candidates"] = [
+                            self.history_reference(label, pk) if isinstance(pk, int) else pk
+                            for pk in value["candidates"]
+                        ]
             result[field.name] = value
         if model is Version:
             label = ContentType.objects.get(pk=values["content_type"]).model_class()._meta.label_lower

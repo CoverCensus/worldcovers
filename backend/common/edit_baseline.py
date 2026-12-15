@@ -8,7 +8,7 @@ Contributor left alone compares equal to the submission.
 """
 import re
 
-from common.models import Citation, DateSeen, Region
+from common.models import Citation, DateSeen, Marking, Region
 
 _URL_TAIL = re.compile(r"https?://\S+$")
 _LEGACY_PAGE = re.compile(r"^Page number:\s*(.*)$", re.IGNORECASE | re.MULTILINE)
@@ -51,9 +51,63 @@ def _digits(value):
     return re.sub(r"[^0-9.]", "", "" if value is None else str(value))
 
 
+def _marking_model_record(marking):
+    po = marking.post_office if marking.post_office_id else None
+    primary = po.region if po is not None else None
+    regions = (
+        [
+            {"id": r.pk, "name": r.name, "abbrev": r.abbrev, "region_tier": r.region_tier}
+            for r in po.regions
+        ]
+        if po is not None
+        else []
+    )
+    citations = [
+        {
+            "reference_work": rw_id,
+            "catalog_number": cat_num,
+            "citation_detail": detail,
+        }
+        for rw_id, cat_num, detail in Citation.objects.filter(
+            subject_type="MARKING", subject_id=marking.pk
+        )
+        .order_by("pk")
+        .values_list("reference_work_id", "catalog_number", "citation_detail")
+    ]
+    return {
+        "state": primary.name if primary else "",
+        "state_abbrev": primary.abbrev if primary else "",
+        "town": po.name if po else "",
+        "regions": regions,
+        "type": marking.type,
+        "code": marking.code,
+        "inscription_txt": marking.inscription_txt,
+        "is_manuscript": marking.is_manuscript,
+        "is_irreg": marking.is_irreg,
+        "shape": marking.shape_id,
+        "shape_name": marking.shape.name if marking.shape_id else "",
+        "color": marking.color_id,
+        "color_name": marking.color.name if marking.color_id else "",
+        "lettering": marking.lettering_id,
+        "lettering_name": marking.lettering.name if marking.lettering_id else "",
+        "width": marking.width,
+        "height": marking.height,
+        "impression": marking.impression,
+        "rate_val": marking.rate_val,
+        "date_fmt": marking.date_fmt,
+        "desc": marking.desc,
+        "earliest_seen": marking.earliest_seen.isoformat() if marking.earliest_seen else None,
+        "earliest_seen_granularity": marking.earliest_seen_granularity,
+        "latest_seen": marking.latest_seen.isoformat() if marking.latest_seen else None,
+        "latest_seen_granularity": marking.latest_seen_granularity,
+        "citations": citations,
+    }
+
+
 def marking_edit_baseline(record):
-    """Map a MarkingSerializer representation (what the edit form prefills
-    from) to the submit keys of a Marking edit."""
+    """Map a Marking model or MarkingSerializer dict to the submit keys of a Marking edit."""
+    if isinstance(record, Marking):
+        record = _marking_model_record(record)
     counties = (
         [
             r for r in record.get("regions") or []

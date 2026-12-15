@@ -58,6 +58,11 @@ import {
   listMySubmissions,
   restoreSubmission,
 } from "@/services/submissions";
+import {
+  deleteSubmissionBatch,
+  listSubmissionBatches,
+  type SubmissionBatchSummary,
+} from "@/services/submissionBatches";
 import { BulkReviewBar } from "@/components/BulkReviewBar";
 import { PendingLoginRequestsCard } from "@/components/PendingLoginRequestsCard";
 import { SubmissionCountsBar, type SubmissionCountTarget } from "@/components/SubmissionCountsBar";
@@ -123,6 +128,10 @@ interface DashboardItem {
   isCover?: boolean;
   /** Parent marking id for a cover submission; needed to build the CoverEdit route. */
   cover_parent_marking_id?: number | null;
+  /** SubmissionBatch id when this submission belongs to a batch. */
+  batch_id?: number | null;
+  /** Total submissions in the batch, if known. */
+  batch_item_count?: number | null;
 }
 
 /** Submission row shown in the editor dashboard history list. */
@@ -142,6 +151,10 @@ interface EditorHistoryItem {
   review_notes: string | null;
   image_url: string | null;
   isCover?: boolean;
+  /** SubmissionBatch id when this submission belongs to a batch. */
+  batch_id?: number | null;
+  /** Total submissions in the batch, if known. */
+  batch_item_count?: number | null;
   /** Issue #89 archive state; only populated on the archived (recycle bin) list. */
   is_archived?: boolean;
   archived_at?: string | null;
@@ -153,6 +166,17 @@ function dashboardDate(value: string): string {
   if (!value) return "";
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString();
+}
+
+function formatDraftBatchCounts(batch: SubmissionBatchSummary): string {
+  const covers = batch.coverCount;
+  const markings = batch.markingCount;
+  const links = batch.linkCount;
+  return [
+    `${covers} ${covers === 1 ? "Cover" : "Covers"}`,
+    `${markings} ${markings === 1 ? "Marking" : "Markings"}`,
+    `${links} ${links === 1 ? "link" : "links"}`,
+  ].join(", ");
 }
 
 function SubmissionSummaryFields({
@@ -333,7 +357,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
   // on save/back instead of dumping the user on the parent marking record.
   const goEditDraft = (s: DashboardItem) => {
     const target = dashboardItemTarget(
-      { ...s, status: "draft" },
+      { ...s, status: "draft", batchId: s.batch_id ?? null },
       dashboardFrom(),
       dashboardReturnState(),
     );
@@ -354,13 +378,19 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
       return;
     }
 
-    if (s.isCover && coverParentMarkingId != null && s.cover_id != null) {
+    if (s.isCover && s.cover_id != null) {
       // Approved cover submissions already have a materialized Cover row.
       // Edit that cover directly instead of sending an approved submission id
       // through the draft/resubmission endpoint.
-      navigate(`/record/${coverParentMarkingId}/cover/${s.cover_id}/edit`, {
-        state: { from: dashboardFrom() },
-      });
+      if (coverParentMarkingId != null) {
+        navigate(`/record/${coverParentMarkingId}/cover/${s.cover_id}/edit`, {
+          state: { from: dashboardFrom() },
+        });
+      } else {
+        navigate(`/covers/${s.cover_id}/edit`, {
+          state: { from: dashboardFrom() },
+        });
+      }
       return;
     }
 
@@ -385,13 +415,10 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
     const statusNorm = String(s.status || "").toLowerCase();
     if (statusNorm === "draft") return true;
     if (statusNorm === "pending" || statusNorm === "needs_revision" || statusNorm === "rejected") {
-      if (!s.isCover) return true;
-      return (s.cover_parent_marking_id ?? s.marking_id ?? null) != null;
+      return true;
     }
 
     if (s.isCover) {
-      const coverParentMarkingId = s.cover_parent_marking_id ?? s.marking_id ?? null;
-      if (coverParentMarkingId == null) return false;
       return s.cover_id != null;
     }
 
@@ -474,6 +501,30 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
     }
   };
 
+  const handleRemoveDraftBatchConfirm = async () => {
+    if (!removeBatchTarget || removingBatch) return;
+    const target = removeBatchTarget;
+    setRemovingBatch(true);
+    try {
+      await deleteSubmissionBatch(target.id);
+      setDraftBatches((prev) => prev.filter((b) => b.id !== target.id));
+      setRemoveBatchTarget(null);
+      toast({
+        title: "Draft batch removed",
+        description: `Draft Batch #${target.id} was removed.`,
+      });
+    } catch (error: unknown) {
+      toast({
+        title: "Could not remove draft batch",
+        description:
+          error instanceof Error ? error.message : "Could not remove this draft batch.",
+        variant: "destructive",
+      });
+    } finally {
+      setRemovingBatch(false);
+    }
+  };
+
   // Where a row opens: the image button, the title link and the status badge
   // all ask dashboardItemTarget (T97), so they cannot disagree. Issue #147:
   // state alone was not enough. It is dropped by a reload and never present
@@ -482,10 +533,14 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
   // process again including changing the number of records shown" (Todd Hause,
   // AL editor, 2026-08-31). dashboardFrom() is the view currently on screen,
   // query string and all, and rides in the return-to query.
-  const openTarget = (item: DashboardOpenable) =>
-    dashboardItemTarget(item, dashboardFrom(), dashboardReturnState());
+  const openTarget = (item: DashboardOpenable & { batch_id?: number | null }) =>
+    dashboardItemTarget(
+      { ...item, batchId: item.batchId ?? item.batch_id ?? null },
+      dashboardFrom(),
+      dashboardReturnState(),
+    );
 
-  const goOpenDashboardItem = (item: DashboardOpenable) => {
+  const goOpenDashboardItem = (item: DashboardOpenable & { batch_id?: number | null }) => {
     const target = openTarget(item);
     navigate(target.to, { state: target.state });
   };
@@ -504,6 +559,9 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
   }, [location.state]);
 
   const [submissions, setSubmissions] = useState<DashboardItem[]>([]);
+  const [draftBatches, setDraftBatches] = useState<SubmissionBatchSummary[]>([]);
+  const [removeBatchTarget, setRemoveBatchTarget] = useState<SubmissionBatchSummary | null>(null);
+  const [removingBatch, setRemovingBatch] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submissionsRefetchKey, setSubmissionsRefetchKey] = useState(0);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -544,6 +602,9 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
   // count it shows is the control. Narrow the source before bulk-reviewing.
   const [editorSourceFilter, setEditorSourceFilter] = useState<DashboardSource>(
     initialParams.editor.source,
+  );
+  const [editorBatchFilter, setEditorBatchFilter] = useState<number | null>(
+    initialParams.editor.batch,
   );
   const [selectedSubmissionIds, setSelectedSubmissionIds] = useState<number[]>([]);
   const [editorSearchQuery, setEditorSearchQuery] = useState(initialParams.editor.q);
@@ -649,6 +710,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
   useEffect(() => {
     if (!user) {
       setSubmissions([]);
+      setDraftBatches([]);
       setLoading(false);
       return;
     }
@@ -660,9 +722,15 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
     const fetchSubmissions = async () => {
       setLoading(true);
       try {
-        // Fetch all contributor-owned submissions so submissions and edit
-        // drafts appear in one canonical My Submissions list.
-        const result = await listMySubmissions();
+        // Fetch contributor-owned submissions (excluding children of draft
+        // batches) alongside draft batches so each draft batch renders once.
+        const [result, batches] = await Promise.all([
+          listMySubmissions({ excludeBatchDrafts: true }),
+          listSubmissionBatches({ status: "draft" }).catch(
+            () => [] as SubmissionBatchSummary[],
+          ),
+        ]);
+        setDraftBatches(Array.isArray(batches) ? batches : []);
         const list = result.items;
         if (result.incomplete) {
           toast({
@@ -727,6 +795,8 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
             isCatalogEdit,
             isCover,
             cover_parent_marking_id: coverParentMarkingId,
+            batch_id: c.batchId ?? null,
+            batch_item_count: c.batchItemCount ?? null,
           } as DashboardItem;
         });
         setSubmissions(mapped);
@@ -760,7 +830,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
 
   // T96: totals for the signed-in user, from the rows already loaded above.
   const ownCounts = useMemo(() => {
-    const counts = { needsRevision: 0, drafts: 0, pending: 0 };
+    const counts = { needsRevision: 0, drafts: draftBatches.length, pending: 0 };
     for (const item of submissions) {
       switch (String(item.status || "").toLowerCase()) {
         case "needs_revision":
@@ -778,7 +848,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
       }
     }
     return counts;
-  }, [submissions]);
+  }, [submissions, draftBatches.length]);
 
   // T96: the Editor's review-queue total. One page_size=1 request; the server
   // scopes it to the Editor's Collections the same way the queue tab is. Refetched
@@ -835,6 +905,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
     // Issue #136: a reset returns every source, not the ingest rows. Reset has
     // to land on the same view a first load gives you, or "clear filters" is a lie.
     setEditorSourceFilter(DEFAULT_SOURCE);
+    setEditorBatchFilter(null);
     setEditorDateFrom("");
     setEditorDateTo("");
   };
@@ -913,6 +984,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
       submittedFrom: editorFrom || undefined,
       submittedTo: editorTo || undefined,
       source: editorSourceFilter,
+      batch: editorBatchFilter ?? undefined,
       ordering: editorOrderingParam(submissionQueueSort),
       page: editorHistoryPage,
       pageSize: editorHistoryPageSize,
@@ -962,6 +1034,8 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
               c.coverId ??
               materializedCoverIdFromSubmission(sd),
             isCover,
+            batch_id: c.batchId ?? null,
+            batch_item_count: c.batchItemCount ?? null,
             status: String(c.status ?? "pending"),
             created_at: String(c.createdAt ?? ""),
             updated_at: String(
@@ -1019,6 +1093,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
     editorFrom,
     editorTo,
     editorSourceFilter,
+    editorBatchFilter,
     submissionQueueSort,
     editorHistoryPage,
     editorHistoryPageSize,
@@ -1047,7 +1122,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
     debouncedEditorTown,
     editorShapeFilter,
     // editorColorFilter was missing here. Harmless while filtering was
-    // page-local; once it narrows the whole queue, changing colour on page 12
+    // page-local; once it narrows the whole queue, changing color on page 12
     // of a 1-page result set shows an empty list (#109).
     editorColorFilter,
     editorFrom,
@@ -1055,6 +1130,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
     // Same reason as editorColorFilter above: narrowing to the ingest rows on
     // page 12 of an all-rows result would otherwise show an empty list (#101).
     editorSourceFilter,
+    editorBatchFilter,
     submissionQueueSort,
     editorHistoryPageSize,
   ]);
@@ -1220,6 +1296,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
         // My Submissions has no source control; it stays at the default so the
         // key never reaches the URL for this tab.
         source: DEFAULT_SOURCE,
+        batch: null,
         from: dateFrom,
         to: dateTo,
         sort: mySubmissionsSort,
@@ -1234,6 +1311,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
         shape: editorShapeFilter,
         color: editorColorFilter,
         source: editorSourceFilter,
+        batch: editorBatchFilter,
         from: editorDateFrom,
         to: editorDateTo,
         sort: submissionQueueSort,
@@ -1252,7 +1330,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
     searchQuery, statusFilter, stateFilter, townFilter, shapeFilter, colorFilter,
     dateFrom, dateTo, mySubmissionsSort, currentPage, itemsPerPage,
     editorSearchQuery, editorHistoryStatusFilter, editorStateFilter, editorTownFilter,
-    editorShapeFilter, editorColorFilter, editorSourceFilter, editorDateFrom, editorDateTo,
+    editorShapeFilter, editorColorFilter, editorSourceFilter, editorBatchFilter, editorDateFrom, editorDateTo,
     submissionQueueSort, editorHistoryPage, editorHistoryPageSize,
     searchParams, setSearchParams,
   ]);
@@ -1279,6 +1357,11 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
     ro.observe(el);
     return () => ro.disconnect();
   }, [assignedCollectionsExpanded, user?.assigned_collections]);
+
+  const showDraftBatches =
+    !loading &&
+    (statusFilter === "all" || statusFilter === "draft") &&
+    draftBatches.length > 0;
 
   // The editor recycle bin for entries (Issue #89). Unlike "removed" (which
   // swaps to markings/covers), this is the same submission list, so it renders
@@ -1643,7 +1726,11 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                   </Button>
                   <p className="text-sm text-muted-foreground">
                     {effectiveTotalCount === 0 ? (
-                      "0 results"
+                      showDraftBatches ? (
+                        `${draftBatches.length} draft ${draftBatches.length === 1 ? "batch" : "batches"}`
+                      ) : (
+                        "0 results"
+                      )
                     ) : (
                       <>
                         Showing{" "}
@@ -1671,6 +1758,76 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                 </div>
               </div>
 
+              {/* Draft Batches (T155) */}
+              {showDraftBatches && (
+                <section aria-label="Draft Batches" className="space-y-3">
+                  <h2 className="font-heading text-lg font-semibold text-foreground">
+                    Draft Batches
+                  </h2>
+                  <div className="space-y-3">
+                    {draftBatches.map((batch) => {
+                      const updated = dashboardDate(batch.updatedAt || batch.createdAt);
+                      return (
+                        <Card
+                          key={batch.id}
+                          className="shadow-archival-md hover:shadow-archival-lg transition-shadow"
+                        >
+                          <CardContent className="p-5">
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                <h3 className="font-heading text-lg font-semibold text-foreground">
+                                  Draft Batch #{batch.id}
+                                </h3>
+                                {getStatusBadge("draft")}
+                              </div>
+                              {updated && (
+                                <span className="text-xs text-muted-foreground">
+                                  Last updated: {updated}
+                                </span>
+                              )}
+                            </div>
+
+                            <p className="text-sm text-muted-foreground mt-1">
+                              {formatDraftBatchCounts(batch)}
+                            </p>
+
+                            {batch.notes.trim() !== "" && (
+                              <p className="text-sm text-foreground/80 line-clamp-2 mt-1.5">
+                                {batch.notes.trim()}
+                              </p>
+                            )}
+
+                            <div className="mt-3 flex flex-wrap gap-2 justify-end">
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                className="font-medium"
+                                onClick={() =>
+                                  navigate(`/contribute?batch=${batch.id}`, {
+                                    state: { from: dashboardFrom() },
+                                  })
+                                }
+                              >
+                                Continue
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setRemoveBatchTarget(batch)}
+                              >
+                                Remove
+                              </Button>
+                            </div>
+                          </CardContent>
+                        </Card>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
               {/* Submissions List (backed by submissions; can manage linked catalog entry when present) */}
               {loading ? (
                  <div className="flex flex-col justify-center items-center gap-3 py-12 text-muted-foreground">
@@ -1678,15 +1835,17 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                  <p className="text-muted-foreground">Loading submissions...</p>
                </div>
               ) : filteredAndSortedSubmissions.length === 0 ? (
-                <Card className="flex-1 flex items-center justify-center min-h-[200px]">
-                  <CardContent className="text-center">
-                    <p className="text-muted-foreground">
-                      {submissions.length === 0
-                        ? "You haven't submitted anything yet."
-                        : "No submissions found matching your filters."}
-                    </p>
-                  </CardContent>
-                </Card>
+                showDraftBatches ? null : (
+                  <Card className="flex-1 flex items-center justify-center min-h-[200px]">
+                    <CardContent className="text-center">
+                      <p className="text-muted-foreground">
+                        {submissions.length === 0
+                          ? "You haven't submitted anything yet."
+                          : "No submissions found matching your filters."}
+                      </p>
+                    </CardContent>
+                  </Card>
+                )
               ) : (
                 <div className="space-y-4">
                   {paginatedSubmissions.map((submission) => {
@@ -1725,6 +1884,14 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                                 <Badge variant="outline" className="rounded-full px-2.5 py-0.5 text-xs">
                                   {submission.presentation.entryKind}
                                 </Badge>
+                                {submission.batch_id != null && (
+                                  <Badge variant="secondary" className="rounded-full px-2.5 py-0.5 text-xs">
+                                    Batch #{submission.batch_id}
+                                    {submission.batch_item_count != null && submission.batch_item_count >= 2
+                                      ? ` (${submission.batch_item_count})`
+                                      : ""}
+                                  </Badge>
+                                )}
                               </div>
                               {getStatusBadge(submission.status, {
                                 onClick: () => goOpenDashboardItem(submission),
@@ -2235,6 +2402,28 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                   </Button>
                 </div>
 
+                {editorBatchFilter != null && (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/50 px-4 py-2.5 text-sm"
+                    role="status"
+                  >
+                    <span className="font-medium text-foreground">
+                      Filtered to Batch #{editorBatchFilter}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setEditorBatchFilter(null);
+                        setEditorHistoryPage(1);
+                      }}
+                    >
+                      Clear batch filter
+                    </Button>
+                  </div>
+                )}
+
                 {editorHistoryLoading ? (
                   <div className="flex flex-col justify-center items-center gap-3 py-12 text-muted-foreground">
                     <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
@@ -2400,6 +2589,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                             submittedFrom: editorFrom || undefined,
                             submittedTo: editorTo || undefined,
                             source: editorSourceFilter,
+                            batch: editorBatchFilter ?? undefined,
                           }}
                           selectedIds={selectedSubmissionIds}
                           onSelectionChange={setSelectedSubmissionIds}
@@ -2495,6 +2685,22 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                             </div>
                           </div>
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            {item.batch_id != null && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditorBatchFilter(item.batch_id ?? null);
+                                  setEditorHistoryPage(1);
+                                }}
+                                className="inline-flex items-center rounded-full border border-border bg-secondary px-3 py-1 text-xs font-semibold text-secondary-foreground hover:bg-secondary/80 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                aria-label={`Filter queue to Batch #${item.batch_id}`}
+                              >
+                                Batch #{item.batch_id}
+                                {item.batch_item_count != null && item.batch_item_count >= 2
+                                  ? ` (${item.batch_item_count})`
+                                  : ""}
+                              </button>
+                            )}
                             <Badge variant="outline" className="rounded-full px-3 py-1 text-xs font-semibold">
                               {item.presentation.entryKind}
                             </Badge>
@@ -2709,6 +2915,43 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
           </Button>
           <Button onClick={() => void handleArchiveConfirm()} disabled={archiving}>
             {archiving ? "Archiving..." : "Archive Entry"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog
+      open={removeBatchTarget != null}
+      onOpenChange={(open) => {
+        if (removingBatch) return;
+        if (!open) setRemoveBatchTarget(null);
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Remove draft batch?</DialogTitle>
+          <DialogDescription>
+            {removeBatchTarget
+              ? `This removes Draft Batch #${removeBatchTarget.id} and its unsent draft entries (${formatDraftBatchCounts(removeBatchTarget)}). This cannot be undone.`
+              : "This removes the draft batch and its unsent draft entries."}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setRemoveBatchTarget(null)}
+            disabled={removingBatch}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            onClick={() => void handleRemoveDraftBatchConfirm()}
+            disabled={removingBatch}
+          >
+            {removingBatch ? "Removing..." : "Remove"}
           </Button>
         </DialogFooter>
       </DialogContent>

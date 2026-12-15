@@ -1,5 +1,4 @@
 import { Toaster } from "@/components/ui/toaster";
-import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Routes, Route, useLocation, useParams } from "react-router-dom";
@@ -10,7 +9,6 @@ import { Spinner } from "@/components/ui/spinner";
 import Index from "./pages/Index";
 import Search from "./pages/Search";
 import SubmissionDetail from "./pages/SubmissionDetail";
-import Contribute from "./pages/Contribute";
 import Auth from "./pages/Auth";
 import ResetPassword from "./pages/ResetPassword";
 import VerifyEmail from "./pages/VerifyEmail";
@@ -25,7 +23,7 @@ import NotFound from "./pages/NotFound";
 // landing path. EntryDetail is reused across /record/:id, /covers/:coverId,
 // and /record/:id/cover/:coverId -- React.lazy caches the chunk after the
 // first load so the second hit is free.
-const CoverEdit = lazy(() => import("./pages/CoverEdit"));
+const SubmissionWorkflow = lazy(() => import("./pages/SubmissionWorkflow"));
 const EntryDetail = lazy(() => import("./pages/EntryDetail"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const PostOfficeDetail = lazy(() => import("./pages/PostOfficeDetail"));
@@ -46,7 +44,6 @@ const App = () => (
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
       <Toaster />
-      <Sonner />
       <BrowserRouter>
         <ScrollToTop>
           <Suspense fallback={<Spinner fullScreen />}>
@@ -56,10 +53,18 @@ const App = () => (
             <Route path="/record/:id" element={<EntryDetail />} />
             <Route path="/covers/:coverId" element={<EntryDetail />} />
             <Route
+              path="/covers/:coverId/edit"
+              element={(
+                <RequireAuth>
+                  <SubmissionWorkflow />
+                </RequireAuth>
+              )}
+            />
+            <Route
               path="/record/:id/cover/new"
               element={(
                 <RequireAuth>
-                  <CoverEdit />
+                  <SubmissionWorkflow />
                 </RequireAuth>
               )}
             />
@@ -68,7 +73,7 @@ const App = () => (
               path="/record/:id/cover/:coverId/edit"
               element={(
                 <RequireAuth>
-                  <CoverEdit />
+                  <SubmissionWorkflow />
                 </RequireAuth>
               )}
             />
@@ -86,7 +91,7 @@ const App = () => (
               path="/contribute"
               element={(
                 <RequireAuth>
-                  <Contribute />
+                  <SubmissionWorkflow />
                 </RequireAuth>
               )}
             />
@@ -94,7 +99,7 @@ const App = () => (
               path="/edit/:id"
               element={(
                 <RequireAuth>
-                  <Contribute />
+                  <SubmissionWorkflow />
                 </RequireAuth>
               )}
             />

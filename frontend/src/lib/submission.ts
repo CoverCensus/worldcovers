@@ -182,6 +182,7 @@ const submittedDataFields = {
   parent_marking_id: field(number, "marking_id"), cover_id: field(number),
   edit_cover_id: field(number), edit_cover_marking_id: field(number),
   materialized_cover_marking_id: field(number, "cover_marking_id", "coverMarkingId"),
+  materialized_cover_marking_ids: field(array(number)),
   source_marking_image_id: field(number), source_marking_image_position: field(number),
   routing_deferred: field(boolean), requires_catalog_marking: field(boolean), requires_catalog_office: field(boolean),
   catalog_code: field(text, "code"), catalog_code_source: field(text),
@@ -241,6 +242,7 @@ export type SubmissionRequest = SubmittedData & {
   desc?: string;
   comment_for_editor?: string;
   marking_id?: number | string;
+  batch_id?: number | string;
   edit_submission_id?: number;
   abandon_draft?: boolean;
   drop_pending_cover?: boolean;

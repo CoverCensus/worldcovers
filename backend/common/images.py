@@ -3,17 +3,55 @@ import hashlib
 import io
 import math
 import mimetypes
+import os
 import struct
+import uuid
 from pathlib import Path
 from typing import Optional
 
+from django.conf import settings
 from PIL import Image as PILImage, ImageCms, ImageOps, PngImagePlugin
 
 ALLOWED_MIME_TYPES = {"image/png", "image/jpeg", "image/jpg"}
+MAX_IMAGE_UPLOAD_BYTES = 100 * 1024 * 1024
 
 # Image.image_description is a TextField, whose max_length Django does not
 # enforce, so every API path that writes a caption caps it here (T43, T87).
 MAX_IMAGE_DESCRIPTION_LENGTH = 500
+
+# Explicit PNG save kwargs safe to forward from Pillow's image.info.
+_SAFE_PNG_SAVE_KEYS = frozenset({"dpi", "exif", "icc_profile", "transparency"})
+
+
+class ImageUploadError(ValueError):
+    """Raised when an uploaded image file cannot be validated or stored."""
+
+
+def _normalize_mime_type(mime_type: str | None) -> str:
+    return (mime_type or "").strip().lower()
+
+
+def _sniff_mime_type(content: bytes, declared_mime: str | None) -> str:
+    mime = _normalize_mime_type(declared_mime)
+    if mime in ALLOWED_MIME_TYPES:
+        return mime
+    if content[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if content[:2] == b"\xff\xd8":
+        return "image/jpeg"
+    return ""
+
+
+def resolve_media_path(storage_filename: str, media_root: Path | str | None = None) -> Path:
+    """Resolve storage_filename inside MEDIA_ROOT, refusing traversal outside it."""
+    root = Path(media_root if media_root is not None else settings.MEDIA_ROOT).resolve()
+    rel = str(storage_filename or "").strip().lstrip("/")
+    if not rel:
+        raise ValueError("Missing storage filename.")
+    candidate = (root / rel).resolve()
+    if not candidate.is_relative_to(root):
+        raise ValueError("Storage path escapes media root.")
+    return candidate
 
 
 def extract_image_metadata(content: bytes, mime_type: str) -> Optional[dict]:
@@ -22,18 +60,19 @@ def extract_image_metadata(content: bytes, mime_type: str) -> Optional[dict]:
     Returns dict with file_checksum, mime_type, image_width, image_height,
     file_size_bytes, or None if the bytes aren't a valid/allowed image.
     """
+    mime = _normalize_mime_type(mime_type)
     if not content:
         return None
-    if mime_type not in ALLOWED_MIME_TYPES:
+    if mime not in ALLOWED_MIME_TYPES:
         return None
     try:
-        img = PILImage.open(io.BytesIO(content))
-        width, height = img.size
+        with PILImage.open(io.BytesIO(content)) as img:
+            width, height = img.size
     except Exception:
-        width, height = 0, 0
+        return None
     return {
         "file_checksum": hashlib.sha256(content).hexdigest(),
-        "mime_type": mime_type[:50],
+        "mime_type": mime[:50],
         "image_width": width,
         "image_height": height,
         "file_size_bytes": len(content),
@@ -102,12 +141,16 @@ def _png_bytes(image: PILImage.Image) -> bytes:
     # PNG has no CMYK mode. Convert using the source profile when available.
     if image.mode == "CMYK":
         if profile := info.get("icc_profile"):
-            destination = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB"))
-            image = ImageCms.profileToProfile(
-                image, ImageCms.ImageCmsProfile(io.BytesIO(profile)), destination,
-                outputMode="RGB",
-            )
-            info["icc_profile"] = destination.tobytes()
+            try:
+                destination = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB"))
+                image = ImageCms.profileToProfile(
+                    image, ImageCms.ImageCmsProfile(io.BytesIO(profile)), destination,
+                    outputMode="RGB",
+                )
+                info["icc_profile"] = destination.tobytes()
+            except Exception:
+                image = image.convert("RGB")
+                info.pop("icc_profile", None)
         else:
             image = image.convert("RGB")
 
@@ -116,7 +159,11 @@ def _png_bytes(image: PILImage.Image) -> bytes:
         if isinstance(value, str):
             text.add_itxt(key, value)
     if xmp := info.get("xmp"):
-        text.add_itxt("XML:com.adobe.xmp", xmp.decode("utf-8"))
+        if isinstance(xmp, bytes):
+            try:
+                text.add_itxt("XML:com.adobe.xmp", xmp.decode("utf-8"))
+            except UnicodeDecodeError:
+                text.add_itxt("XML:com.adobe.xmp", xmp.decode("utf-8", errors="replace"))
     if comment := info.get("comment"):
         if isinstance(comment, bytes):
             text.add_text("Comment", comment.decode("latin-1"))
@@ -126,14 +173,20 @@ def _png_bytes(image: PILImage.Image) -> bytes:
         text.add(b"cHRM", struct.pack(">8I", *(round(v * 100000) for v in info["chromaticity"])))
     if "srgb" in info:
         text.add(b"sRGB", bytes([info["srgb"]]))
+    save_kwargs = {
+        key: value
+        for key, value in info.items()
+        if key in _SAFE_PNG_SAVE_KEYS and value is not None
+    }
     output = io.BytesIO()
-    image.save(output, format="PNG", **{**info, "pnginfo": text})
+    image.save(output, format="PNG", pnginfo=text, **save_kwargs)
     return output.getvalue()
 
 
 def normalize_image_upload(content: bytes, mime_type: str) -> bytes:
     """Convert a PNG or JPEG upload to an upright PNG without JPEG recompression."""
-    if mime_type not in ALLOWED_MIME_TYPES:
+    mime = _normalize_mime_type(mime_type)
+    if mime not in ALLOWED_MIME_TYPES:
         raise ValueError("Unsupported image format.")
     try:
         with PILImage.open(io.BytesIO(content)) as source:
@@ -143,6 +196,56 @@ def normalize_image_upload(content: bytes, mime_type: str) -> bytes:
             return _png_bytes(_oriented_image(source))
     except Exception as exc:
         raise ValueError("Could not process the source image.") from exc
+
+
+def save_uploaded_image(uploaded_file, subdir: str) -> dict:
+    """Validate, normalize to PNG, and store an uploaded image under MEDIA_ROOT/subdir."""
+    try:
+        uploaded_file.seek(0)
+    except Exception:
+        pass
+    content = uploaded_file.read()
+    if not content:
+        raise ImageUploadError("Uploaded file is empty.")
+    if len(content) > MAX_IMAGE_UPLOAD_BYTES:
+        raise ImageUploadError("Uploaded file is too large (max 100MB).")
+    try:
+        uploaded_file.seek(0)
+    except Exception:
+        pass
+
+    declared_mime = getattr(uploaded_file, "content_type", "") or ""
+    # Only sniff when browsers omit or send generic MIME types; explicit non-image
+    # or disallowed image MIME types (like image/tiff) remain rejected.
+    normalized_declared = _normalize_mime_type(declared_mime)
+    if not normalized_declared or normalized_declared == "application/octet-stream":
+        content_type = _sniff_mime_type(content, declared_mime)
+    else:
+        content_type = normalized_declared
+
+    try:
+        content = normalize_image_upload(content, content_type)
+    except ValueError as exc:
+        raise ImageUploadError(str(exc)) from exc
+
+    metadata = extract_image_metadata(content, "image/png")
+    if metadata is None:
+        raise ImageUploadError("Unsupported image format.")
+
+    clean_subdir = (subdir or "").strip().lower().strip("/\\") or "unknown"
+    if ".." in clean_subdir or "/" in clean_subdir or "\\" in clean_subdir:
+        clean_subdir = "unknown"
+    storage_name = f"{clean_subdir}/{uuid.uuid4().hex}.png"
+    target_dir = os.path.join(settings.MEDIA_ROOT, clean_subdir)
+    os.makedirs(target_dir, exist_ok=True)
+    file_path = os.path.join(settings.MEDIA_ROOT, storage_name)
+    with open(file_path, "wb") as handle:
+        handle.write(content)
+    return {
+        "storage_filename": storage_name,
+        "original_filename": (getattr(uploaded_file, "name", "image") or "image")[:255],
+        **metadata,
+    }
 
 
 def normalize_angle(angle: float) -> float:
@@ -221,7 +324,8 @@ def crop_image_bytes(
     changed. The output is PNG so faint strikes have no additional compression
     loss.
     """
-    if mime_type not in ALLOWED_MIME_TYPES:
+    mime = _normalize_mime_type(mime_type)
+    if mime not in ALLOWED_MIME_TYPES:
         raise CropError("Unsupported image format.")
     x, y, width, height = (int(v) for v in box)
     if width <= 0 or height <= 0:
@@ -246,7 +350,10 @@ def crop_image_bytes(
         raise CropError("Crop origin must be inside the image.")
 
     cropped = img.crop((x, y, x + width, y + height))
-    return _png_bytes(cropped)
+    try:
+        return _png_bytes(cropped)
+    except Exception as exc:
+        raise CropError("Could not encode the cropped image.") from exc
 
 
 def rotate_image_bytes(content: bytes, mime_type: str, angle: float) -> bytes:
@@ -258,7 +365,8 @@ def rotate_image_bytes(content: bytes, mime_type: str, angle: float) -> bytes:
     reflection; see ``_rotated`` for the geometry. The output is PNG, like a
     crop. Raises RotateError for anything the caller should turn into a 400.
     """
-    if mime_type not in ALLOWED_MIME_TYPES:
+    mime = _normalize_mime_type(mime_type)
+    if mime not in ALLOWED_MIME_TYPES:
         raise RotateError("Unsupported image format.")
     if not math.isfinite(angle) or normalize_angle(angle) == 0:
         raise RotateError("Turn the image before saving.")
@@ -270,4 +378,7 @@ def rotate_image_bytes(content: bytes, mime_type: str, angle: float) -> bytes:
     except Exception as exc:
         raise RotateError("Could not read the source image.") from exc
 
-    return _png_bytes(_rotated(img, angle))
+    try:
+        return _png_bytes(_rotated(img, angle))
+    except Exception as exc:
+        raise RotateError("Could not encode the rotated image.") from exc

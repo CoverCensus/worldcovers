@@ -4,7 +4,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import Contribute from "./Contribute";
+import SubmissionWorkflow from "./SubmissionWorkflow";
 import { createSubmission, getSubmission } from "@/services/submissions";
 import { getMarkingByIdRaw } from "@/services/markings";
 import { getCountyRegions } from "@/services/regions";
@@ -32,6 +32,12 @@ jest.mock("@/services/submissions", () => ({
   getSubmission: jest.fn(), createSubmission: jest.fn(),
   listSubmissions: jest.fn().mockResolvedValue({ items: [] }),
 }));
+jest.mock("@/services/submissionBatches", () => ({
+  createSubmissionBatch: jest.fn().mockResolvedValue({ id: 100, status: "draft", notes: "", submissions: [], links: [] }),
+  updateSubmissionBatch: jest.fn().mockResolvedValue({ id: 100, status: "draft", notes: "", submissions: [], links: [] }),
+  getSubmissionBatch: jest.fn(),
+  submitSubmissionBatch: jest.fn(),
+}));
 jest.mock("@/services/referenceWorks", () => ({
   ...jest.requireActual("@/services/referenceWorks"), getReferenceWorks: jest.fn().mockResolvedValue([]),
 }));
@@ -55,12 +61,12 @@ beforeAll(() => {
 });
 beforeEach(() => {
   jest.clearAllMocks();
-  (createSubmission as jest.Mock).mockResolvedValue({ id: 1 });
+  (createSubmission as jest.Mock).mockResolvedValue({ submissionId: 1 });
 });
 
 function open(path: string, route: string) {
   return render(<TooltipProvider><MemoryRouter initialEntries={[path]}><Routes>
-    <Route path={route} element={<Contribute />} />
+    <Route path={route} element={<SubmissionWorkflow />} />
     <Route path="/dashboard" element={<div>Saved</div>} />
   </Routes></MemoryRouter></TooltipProvider>);
 }
@@ -74,7 +80,7 @@ it("resumes a draft's county by the state's id and sends id and name with the dr
   await waitFor(() => expect(getCountyRegions).toHaveBeenCalledWith(5));
   await screen.findByText("Accomack");
 
-  fireEvent.click(screen.getByRole("button", { name: /save as draft/i }));
+  fireEvent.click(screen.getByRole("button", { name: /save draft/i }));
   await waitFor(() => expect(createSubmission).toHaveBeenCalled());
   const payload = (createSubmission as jest.Mock).mock.calls[0][0];
   const get = (key: string) => (payload instanceof FormData ? payload.get(key) : payload[key]);
@@ -92,14 +98,14 @@ it("prefills the county from the marking's region links on edit and disables the
     ],
   });
   open("/edit/7", "/edit/:id");
-  await screen.findByRole("button", { name: /save as draft/i });
+  await screen.findByRole("button", { name: /save draft/i });
   await screen.findByText("Accomack");
   expect((screen.getByLabelText("County not listed") as HTMLInputElement).disabled).toBe(true);
 });
 
 it("keeps the County selector and the typed county off until a state is chosen", async () => {
-  open("/contribute", "/contribute");
-  await screen.findByRole("button", { name: /save as draft/i });
+  open("/contribute?step=markings", "/contribute");
+  await screen.findByRole("button", { name: /save draft/i });
   expect((screen.getByRole("combobox", { name: "County" }) as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByLabelText("County not listed") as HTMLInputElement).disabled).toBe(true);
   expect(getCountyRegions).not.toHaveBeenCalled();
@@ -113,12 +119,12 @@ it("changing the state empties the picked county and sends both county keys empt
   await waitFor(() => expect(getCountyRegions).toHaveBeenCalledWith(5));
   await screen.findByText("Accomack");
 
-  fireEvent.click(screen.getByRole("combobox", { name: "State" }));
+  fireEvent.click(screen.getByRole("combobox", { name: "State/Territory" }));
   fireEvent.click(await screen.findByText("Maryland"));
   await waitFor(() => expect(getCountyRegions).toHaveBeenCalledWith(6));
   expect(screen.queryByText("Accomack")).toBeNull();
 
-  fireEvent.click(screen.getByRole("button", { name: /save as draft/i }));
+  fireEvent.click(screen.getByRole("button", { name: /save draft/i }));
   await waitFor(() => expect(createSubmission).toHaveBeenCalled());
   const payload = (createSubmission as jest.Mock).mock.calls[0][0];
   const get = (key: string) => (payload instanceof FormData ? payload.get(key) : payload[key]);
@@ -135,7 +141,7 @@ it("sends a typed county that is not in the list, with no county id", async () =
   open("/contribute?edit=1", "/contribute");
   await waitFor(() => expect(getCountyRegions).toHaveBeenCalledWith(5));
   fireEvent.change(screen.getByLabelText("County not listed"), { target: { value: "Nansemond" } });
-  fireEvent.click(screen.getByRole("button", { name: /save as draft/i }));
+  fireEvent.click(screen.getByRole("button", { name: /save draft/i }));
   await waitFor(() => expect(createSubmission).toHaveBeenCalled());
   const payload = (createSubmission as jest.Mock).mock.calls[0][0];
   const get = (key: string) => (payload instanceof FormData ? payload.get(key) : payload[key]);

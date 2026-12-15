@@ -198,9 +198,13 @@ def compute_marking_date_ranges(marking_ids, *, DateSeen=None, CoverMarking=None
         _fold(bounds, sid, date, gran, pk, source=0)
 
     cover_to_markings = {}
-    for marking_id, cover_id in CoverMarking.objects.filter(
-        marking_id__in=marking_ids
-    ).values_list("marking_id", "cover_id"):
+    cm_qs = CoverMarking.objects.filter(marking_id__in=marking_ids)
+    # Exclude recycle-binned covers when the historical/live Cover model has
+    # the recycle_bin_entry relation.
+    cover_model = CoverMarking._meta.get_field("cover").related_model
+    if any(f.name == "recycle_bin_entry" for f in cover_model._meta.get_fields()):
+        cm_qs = cm_qs.filter(cover__recycle_bin_entry__isnull=True)
+    for marking_id, cover_id in cm_qs.values_list("marking_id", "cover_id"):
         cover_to_markings.setdefault(cover_id, []).append(marking_id)
     if cover_to_markings:
         for cid, date, gran, pk in DateSeen.objects.filter(

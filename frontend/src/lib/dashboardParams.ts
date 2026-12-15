@@ -75,6 +75,8 @@ export interface DashboardTabParams {
   color: string;
   /** Submission source; editor tab only, ignored by My Submissions. */
   source: DashboardSource;
+  /** SubmissionBatch id filter; editor tab only. */
+  batch: number | null;
   from: string;
   to: string;
   sort: SortEntry[];
@@ -97,6 +99,7 @@ export function defaultTabParams(): DashboardTabParams {
     shape: "all",
     color: "all",
     source: DEFAULT_SOURCE,
+    batch: null,
     from: "",
     to: "",
     sort: [...DEFAULT_DASHBOARD_SORT],
@@ -186,10 +189,20 @@ function parsePositiveInt(raw: string | null, fallback: number): number {
   return n;
 }
 
+/** Positive integer or null; guards against "?batch=abc" and "?batch=0". */
+function parseOptionalPositiveInt(raw: string | null): number | null {
+  if (raw === null || raw.trim() === "") return null;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) return null;
+  return n;
+}
+
 const EDITOR_PREFIX = "e_";
 
 function readTab(params: URLSearchParams, prefix: string): DashboardTabParams {
   const k = (key: string) => `${prefix}${key}`;
+  const rawBatch =
+    params.get(k("batch")) ?? (prefix === EDITOR_PREFIX ? params.get("batch") : null);
   return {
     q: getSearchParam(params, k("q"), ""),
     status: getSearchParam(params, k("status"), "all"),
@@ -198,6 +211,7 @@ function readTab(params: URLSearchParams, prefix: string): DashboardTabParams {
     shape: getSearchParam(params, k("shape"), "all"),
     color: getSearchParam(params, k("color"), "all"),
     source: parseSource(params.get(k("source"))),
+    batch: parseOptionalPositiveInt(rawBatch),
     from: getSearchParam(params, k("from"), ""),
     to: getSearchParam(params, k("to"), ""),
     sort: parseSort(params.get(k("order"))),
@@ -215,6 +229,7 @@ function writeTab(out: URLSearchParams, prefix: string, tab: DashboardTabParams)
   if (tab.shape !== "all") out.set(k("shape"), tab.shape);
   if (tab.color !== "all") out.set(k("color"), tab.color);
   if (tab.source !== DEFAULT_SOURCE) out.set(k("source"), tab.source);
+  if (tab.batch != null) out.set(k("batch"), String(tab.batch));
   if (tab.from) out.set(k("from"), tab.from);
   if (tab.to) out.set(k("to"), tab.to);
   if (!isDefaultSort(tab.sort)) out.set(k("order"), serializeSort(tab.sort));

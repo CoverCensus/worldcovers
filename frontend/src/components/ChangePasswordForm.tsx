@@ -8,6 +8,7 @@ import { Formik, Form, Field, FormikHelpers } from "formik";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { clearStoredUser } from "@/lib/auth";
+import { validateNewPassword, validatePasswordConfirmation } from "@/lib/passwordRules";
 import { passwordPost } from "@/services/account";
 import { Eye, EyeOff } from "lucide-react";
 
@@ -26,27 +27,15 @@ const validateChangePassword = (
     errors.currentPassword = "Current password is required";
   }
 
-  if (!values.newPassword) {
-    errors.newPassword = "New password is required";
-  } else if (values.newPassword.length < 8) {
-    errors.newPassword = "Password must be at least 8 characters long";
-  } else {
-    if (!/[A-Z]/.test(values.newPassword)) {
-      errors.newPassword = "Password must include at least one uppercase letter";
-    } else if (!/[a-z]/.test(values.newPassword)) {
-      errors.newPassword = "Password must include at least one lowercase letter";
-    } else if (!/[0-9]/.test(values.newPassword)) {
-      errors.newPassword = "Password must include at least one number";
-    } else if (!/[!@#$%^&*(),.?":{}|<>_\-+=\\[\];'/`~]/.test(values.newPassword)) {
-      errors.newPassword = "Password must include at least one special character";
-    }
-  }
+  const newPasswordError = validateNewPassword(values.newPassword, "New password is required");
+  if (newPasswordError) errors.newPassword = newPasswordError;
 
-  if (!values.confirmPassword) {
-    errors.confirmPassword = "Please confirm your new password";
-  } else if (values.newPassword && values.confirmPassword !== values.newPassword) {
-    errors.confirmPassword = "Passwords do not match";
-  }
+  const confirmError = validatePasswordConfirmation(
+    values.newPassword,
+    values.confirmPassword,
+    "Please confirm your new password",
+  );
+  if (confirmError) errors.confirmPassword = confirmError;
 
   return errors;
 };
@@ -114,6 +103,26 @@ export const ChangePasswordForm = ({ open, onOpenChange, onSignOut }: ChangePass
         >
           {({ errors, touched, isSubmitting, isValid }) => (
             <Form className="space-y-2 sm:space-y-4">
+              {submitError && (
+                <Alert variant="destructive">
+                  <AlertDescription className="flex flex-col gap-2">
+                    <span>{submitError}</span>
+                    {onSignOut && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="self-start"
+                        onClick={() => {
+                          void onSignOut();
+                        }}
+                      >
+                        Sign out
+                      </Button>
+                    )}
+                  </AlertDescription>
+                </Alert>
+              )}
               <div className="space-y-1 sm:space-y-2">
                 <Label htmlFor="current-password">Current password</Label>
                 <div className="relative">

@@ -23,11 +23,27 @@ REMOTE_DIR="${WOCO_BACKUP_DIR:-/var/backups/woco}"
 STALE_SECONDS="${WOCO_STALE_SECONDS:-129600}"   # 36h
 KEEP_WEEKLIES="${WOCO_LOCAL_KEEP:-12}"
 
-# name|ssh-target
+# name|ssh-target (override with WOCO_SSH_USER, WOCO_DEV_SSH, WOCO_PROD_SSH)
+SSH_USER="${WOCO_SSH_USER:-${USER:-root}}"
 HOSTS=(
-  "woco-dev|${WOCO_DEV_SSH:-reese@172.238.189.147}"
-  "prod|${WOCO_PROD_SSH:-reese@hellowoco.app}"
+  "woco-dev|${WOCO_DEV_SSH:-${SSH_USER}@woco.dev}"
+  "prod|${WOCO_PROD_SSH:-${SSH_USER}@hellowoco.app}"
 )
+
+iso_to_epoch() {
+  local ts="$1"
+  date -u -d "$ts" +%s 2>/dev/null \
+    || date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$ts" +%s 2>/dev/null \
+    || echo 0
+}
+
+verify_sha256sums() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum -c --quiet SHA256SUMS
+  else
+    shasum -a 256 -c -q SHA256SUMS
+  fi
+}
 
 ONLY=""; DRY=0
 while (( $# )); do
@@ -58,7 +74,7 @@ for entry in "${HOSTS[@]}"; do
     bad "  UNREACHABLE -- cannot ssh to $TARGET"; RC=1; continue
   fi
 
-  STATUS="$("${SSH[@]}" "cat $REMOTE_DIR/STATUS.json 2>/dev/null" || true)"
+  STATUS="$("${SSH[@]}" "cat '$REMOTE_DIR/STATUS.json' 2>/dev/null" || true)"
   if [[ -z "$STATUS" ]]; then
     bad "  no STATUS.json -- is the backup system installed? (deploy/install-backup.sh)"; RC=1; continue
   fi
@@ -66,7 +82,8 @@ for entry in "${HOSTS[@]}"; do
   LAST_SUCCESS="$(sed -n 's/.*"last_success"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' <<<"$STATUS")"
   FAILS="$(sed -n 's/.*"consecutive_failures"[[:space:]]*:[[:space:]]*\([0-9]*\).*/\1/p' <<<"$STATUS")"
   if [[ -n "$LAST_SUCCESS" ]]; then
-    AGE=$(( $(date -u +%s) - $(date -u -d "$LAST_SUCCESS" +%s) ))
+    LAST_EPOCH="$(iso_to_epoch "$LAST_SUCCESS")"
+    AGE=$(( $(date -u +%s) - LAST_EPOCH ))
     log "  last success $LAST_SUCCESS ($(( AGE / 3600 ))h ago), consecutive_failures=${FAILS:-0}"
     # Pull anyway: a stale backup is still worth having locally. The exit code
     # is what raises the alarm.
@@ -80,7 +97,10 @@ for entry in "${HOSTS[@]}"; do
   LOCAL="$LOCAL_BASE/$NAME/snapshots"
   mkdir -p "$LOCAL"
 
-  mapfile -t REMOTE_SNAPS < <("${SSH[@]}" "ls -1 $REMOTE_DIR/snapshots 2>/dev/null" || true)
+  REMOTE_SNAPS=()
+  while IFS= read -r s; do
+    [[ -n "$s" ]] && REMOTE_SNAPS+=("$s")
+  done < <("${SSH[@]}" "ls -1 '$REMOTE_DIR/snapshots' 2>/dev/null" || true)
   if (( ${#REMOTE_SNAPS[@]} == 0 )); then warn "  no snapshots on $NAME"; continue; fi
 
   # Newest untagged, plus every tagged snapshot: the tagged ones mark
@@ -103,13 +123,13 @@ for entry in "${HOSTS[@]}"; do
 
     log "  pull  $snap"
     rm -rf "$LOCAL/$snap.partial"
-    rsync -a --info=stats2 "${LINK[@]}" \
+    rsync -a "${LINK[@]}" \
       "$TARGET:$REMOTE_DIR/snapshots/$snap/" "$LOCAL/$snap.partial/" >/dev/null
     mv "$LOCAL/$snap.partial" "$LOCAL/$snap"
 
     # Verify the COPY, not just the transfer. This is the step that lets the
     # local store make the same claim the 2026-08-07 manual backup made.
-    if ( cd "$LOCAL/$snap" && sha256sum -c --quiet SHA256SUMS ); then
+    if ( cd "$LOCAL/$snap" && verify_sha256sums ); then
       log "  ok    $snap (sha256 verified)"
       printf '%s\t%s\t%s\tOK\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$NAME" "$snap" >> "$LOCAL_BASE/pull.log"
     else
@@ -122,7 +142,10 @@ for entry in "${HOSTS[@]}"; do
 
   # Local retention: keep the newest N untagged, and every tagged snapshot
   # forever. There is no reason to discard a pre-change snapshot here.
-  mapfile -t LOCAL_UNTAGGED < <(ls -1 "$LOCAL" 2>/dev/null | grep -E '^[0-9-]+T[0-9]+Z$' | sort -r || true)
+  LOCAL_UNTAGGED=()
+  while IFS= read -r s; do
+    [[ -n "$s" ]] && LOCAL_UNTAGGED+=("$s")
+  done < <(ls -1 "$LOCAL" 2>/dev/null | grep -E '^[0-9-]+T[0-9]+Z$' | sort -r || true)
   if (( ${#LOCAL_UNTAGGED[@]} > KEEP_WEEKLIES )); then
     for old in "${LOCAL_UNTAGGED[@]:$KEEP_WEEKLIES}"; do
       if (( DRY )); then log "  would prune local $old"; else log "  prune local $old"; rm -rf "${LOCAL:?}/${old:?}"; fi

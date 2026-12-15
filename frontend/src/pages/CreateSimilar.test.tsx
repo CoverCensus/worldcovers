@@ -2,9 +2,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import Contribute from "./Contribute";
-import CoverEdit from "./CoverEdit";
+import SubmissionWorkflow from "./SubmissionWorkflow";
 import { createSubmission } from "@/services/submissions";
+import { updateSubmissionBatch } from "@/services/submissionBatches";
 import { getMarkingByIdRaw, getMarkingCovers } from "@/services/markings";
 import { listCitationsForSubject } from "@/services/citations";
 
@@ -26,6 +26,13 @@ jest.mock("@/services/submissions", () => ({
   listSubmissions: jest.fn().mockResolvedValue({ items: [] }),
   getDirectCatalogCodeSuggestion: jest.fn().mockResolvedValue({ catalogCode: "VA-NEW" }),
 }));
+jest.mock("@/services/submissionBatches", () => ({
+  createSubmissionBatch: jest.fn().mockResolvedValue({ id: 100, status: "draft", notes: "", submissions: [], links: [] }),
+  updateSubmissionBatch: jest.fn().mockResolvedValue({ id: 100, status: "draft", notes: "", submissions: [], links: [] }),
+  getSubmissionBatch: jest.fn(),
+  submitSubmissionBatch: jest.fn(),
+}));
+jest.mock("@/services/covers", () => ({ getCoverById: jest.fn().mockResolvedValue(null) }));
 jest.mock("@/services/referenceWorks", () => ({
   ...jest.requireActual("@/services/referenceWorks"),
   getReferenceWorks: jest.fn().mockResolvedValue([{ id: 11, title: "ASCC", code: "ASCC1", edition: "" }]),
@@ -50,19 +57,19 @@ beforeAll(() => {
 });
 beforeEach(() => {
   jest.clearAllMocks();
-  (createSubmission as jest.Mock).mockResolvedValue({ id: 1 });
+  (createSubmission as jest.Mock).mockResolvedValue({ submissionId: 1 });
 });
 
-function open(path: string, route: string, page: React.ReactNode) {
+function open(path: string, route: string) {
   render(<TooltipProvider><MemoryRouter initialEntries={[path]}><Routes>
-    <Route path={route} element={page} />
+    <Route path={route} element={<SubmissionWorkflow />} />
     <Route path="/dashboard" element={<div>Saved</div>} />
     <Route path="/record/:id" element={<div>Saved</div>} />
   </Routes></MemoryRouter></TooltipProvider>);
 }
 
 async function saveDraft(): Promise<FormData | Record<string, unknown>> {
-  fireEvent.click(await screen.findByRole("button", { name: /save as draft/i }));
+  fireEvent.click(await screen.findByRole("button", { name: /save draft/i }));
   await waitFor(() => expect(createSubmission).toHaveBeenCalled());
   return (createSubmission as jest.Mock).mock.calls[0][0];
 }
@@ -79,7 +86,7 @@ it("starts a new Marking from another without its identity, dates, or images", a
     images: [{ image_url: "/media/va/source.jpg", is_tracing: false }],
     citations: [{ reference_work: 11, citation_detail: "p. 12" }],
   });
-  open("/contribute?copy=7", "/contribute", <Contribute />);
+  open("/contribute?copy=7", "/contribute");
 
   expect(await screen.findByText(/Started from Richmond, VA - "RICHMOND VA"/)).toBeTruthy();
   const payload = await saveDraft();
@@ -105,17 +112,20 @@ it("starts a new Cover under the same Marking without the source's date, comment
     },
   }] });
   (listCitationsForSubject as jest.Mock).mockResolvedValue([{ referenceWorkId: 11, citationDetail: "p. 3" }]);
-  open("/record/7/cover/new?copy=9", "/record/:id/cover/new", <CoverEdit />);
+  open("/record/7/cover/new?copy=9", "/record/:id/cover/new");
 
   expect(await screen.findByText(/Started from Cover C-9/)).toBeTruthy();
   await waitFor(() => expect(listCitationsForSubject).toHaveBeenCalledWith({ subjectType: "COVER", subjectId: 9 }));
   const payload = await saveDraft();
   expect(get(payload, "type")).toBe("FC");
   expect(get(payload, "description")).toBe("Folded letter");
-  expect(get(payload, "is_backstamp")).toBe("true");
   expect(get(payload, "is_institutional")).toBe("true");
   expect((payload as FormData).getAll("reference_work_ids[]")).toEqual(["11"]);
   for (const key of ["edit_cover_id", "edit_cover_marking_id", "cover_date_year", "cover_date", "contributor_comment"]) {
     expect(get(payload, key)).toBeNull();
   }
+  await waitFor(() => expect(updateSubmissionBatch).toHaveBeenCalled());
+  expect(updateSubmissionBatch).toHaveBeenCalledWith(100, expect.objectContaining({
+    links: [expect.objectContaining({ marking_id: 7, is_backstamp: true })],
+  }));
 });

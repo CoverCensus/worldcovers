@@ -6,7 +6,6 @@
 ## cover-valuations are cover-scoped.
 ###################################################################################################
 from django.urls import include, path
-from django.views.decorators.csrf import csrf_exempt
 from rest_framework.routers import DefaultRouter
 
 from common.api.auth import (
@@ -49,6 +48,7 @@ router.register(r"cover-valuations", views.CoverValuationViewSet, basename="cove
 
 # Moderation, governance, admin
 router.register(r"submissions", views.SubmissionViewSet, basename="submission")
+router.register(r"submission-batches", views.SubmissionBatchViewSet, basename="submission-batch")
 router.register(r"collections", views.CollectionViewSet, basename="collection")
 
 urlpatterns = [
@@ -57,7 +57,7 @@ urlpatterns = [
     path("login/", LoginView.as_view(), name="login"),
     path("logout/", LogoutView.as_view(), name="logout"),
     path("me/", CurrentUserView.as_view(), name="current-user"),
-    path("login-requests/", csrf_exempt(LoginRequestView.as_view()), name="login-request"),
+    path("login-requests/", LoginRequestView.as_view(), name="login-request"),
     path("login-requests/pending/", PendingLoginRequestsView.as_view(), name="login-requests-pending"),
     path("forgot-password/", ForgotPasswordApiView.as_view(), name="forgot-password"),
     path("reset-password/", ResetPasswordApiView.as_view(), name="reset-password"),

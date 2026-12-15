@@ -35,6 +35,8 @@ from common.models import (
     CollectionAssignment,
     Color,
     Submission,
+    SubmissionBatch,
+    SubmissionLink,
     Cover,
     CoverMarking,
     CoverRecycleBin,
@@ -59,6 +61,7 @@ from .permissions import (
     _user_is_responsible_for_cover,
     _user_is_responsible_for_marking,
     REVIEW_SUBMISSION_PERM,
+    user_assigned_collection_ids,
     user_can_review_submissions,
 )
 
@@ -67,9 +70,7 @@ User = get_user_model()
 
 
 def _viewer_may_see_catalog_code(user) -> bool:
-    if not user or not getattr(user, "is_authenticated", False):
-        return False
-    return bool(user.is_superuser or user.has_perm(REVIEW_SUBMISSION_PERM))
+    return user_can_review_submissions(user)
 
 
 def _redact_catalog_code(serializer, data):
@@ -435,6 +436,16 @@ class ImageSerializer(serializers.ModelSerializer):
             "file_checksum": {"required": False, "allow_blank": True},
         }
 
+    def validate_image_description(self, value):
+        from common.images import MAX_IMAGE_DESCRIPTION_LENGTH
+
+        text = (value or "").strip()
+        if len(text) > MAX_IMAGE_DESCRIPTION_LENGTH:
+            raise serializers.ValidationError(
+                f"Caption is longer than {MAX_IMAGE_DESCRIPTION_LENGTH} characters."
+            )
+        return text
+
     def get_unique_together_validators(self):
         # File uploads get a new server-generated path in create(). The
         # manual-import path still needs the subject/path uniqueness check.
@@ -544,63 +555,29 @@ class ImageSerializer(serializers.ModelSerializer):
         ):
             validated_data.pop(k, None)
 
-        from django.conf import settings
-        from common.images import extract_image_metadata, normalize_image_upload
-        import os
-        import uuid
-
-        content_type = (getattr(uploaded, "content_type", "") or "").strip().lower()
-        try:
-            uploaded.seek(0)
-        except Exception:
-            pass
-        content = uploaded.read()
-        if not content:
-            raise serializers.ValidationError({"file": "Uploaded file is empty."})
-        max_size_bytes = 100 * 1024 * 1024
-        if len(content) > max_size_bytes:
-            raise serializers.ValidationError({"file": "Uploaded file is too large (max 100MB)."})
-        try:
-            uploaded.seek(0)
-        except Exception:
-            pass
-
-        # Browsers sometimes omit or mislabel Content-Type on multipart parts.
-        if content_type not in {"image/png", "image/jpeg", "image/jpg"}:
-            if content[:8] == b"\x89PNG\r\n\x1a\n":
-                content_type = "image/png"
-            elif content[:2] == b"\xff\xd8":
-                content_type = "image/jpeg"
-            else:
-                content_type = ""
+        from common.images import ImageUploadError, save_uploaded_image
 
         try:
-            content = normalize_image_upload(content, content_type)
-        except ValueError as exc:
+            saved = save_uploaded_image(uploaded, "uploads")
+        except ImageUploadError as exc:
             raise serializers.ValidationError({"file": str(exc)}) from exc
-        content_type = "image/png"
-        metadata = extract_image_metadata(content, content_type)
-        if metadata is None:
-            raise serializers.ValidationError({"file": "Unsupported image format."})
 
-        subdir = "uploads"
-        storage_name = f"{subdir}/{uuid.uuid4().hex}.png"
-        os.makedirs(os.path.join(settings.MEDIA_ROOT, subdir), exist_ok=True)
-        file_path = os.path.join(settings.MEDIA_ROOT, storage_name)
-        with open(file_path, "wb") as f:
-            f.write(content)
+        validated_data["storage_filename"] = saved["storage_filename"]
+        validated_data["original_filename"] = saved["original_filename"]
+        validated_data["mime_type"] = saved["mime_type"]
+        validated_data["image_width"] = saved["image_width"]
+        validated_data["image_height"] = saved["image_height"]
+        validated_data["file_size_bytes"] = saved["file_size_bytes"]
+        validated_data["file_checksum"] = saved["file_checksum"]
 
-        validated_data["storage_filename"] = storage_name
-        validated_data["original_filename"] = (
-            (getattr(uploaded, "name", "") or "image")[:255]
-        )
-        validated_data["mime_type"] = metadata.get("mime_type") or content_type or "image/jpeg"
-        validated_data["image_width"] = metadata.get("image_width")
-        validated_data["image_height"] = metadata.get("image_height")
-        validated_data["file_size_bytes"] = metadata.get("file_size_bytes") or len(content)
-        validated_data["file_checksum"] = metadata.get("file_checksum")
+        from pathlib import Path
 
-        return super().create(validated_data)
+        written_path = Path(settings.MEDIA_ROOT) / saved["storage_filename"]
+        try:
+            return super().create(validated_data)
+        except Exception:
+            written_path.unlink(missing_ok=True)
+            raise
 
     def get_image_url(self, obj):
         return image_public_url(obj, self.context.get("request"))
@@ -620,12 +597,29 @@ class CitationSerializer(serializers.ModelSerializer):
     class Meta:
         model = Citation
         fields = "__all__"
-        read_only_fields = ["id", "created_date", "modified_date"]
+        read_only_fields = ["id", "created_date", "modified_date", "created_by", "modified_by"]
 
     def validate_subject_type(self, value):
         if value not in {"COVER", "MARKING"}:
             raise serializers.ValidationError("subject_type must be COVER or MARKING.")
         return value
+
+    def validate(self, attrs):
+        subject_type = attrs.get(
+            "subject_type",
+            self.instance.subject_type if self.instance is not None else None,
+        )
+        subject_id = attrs.get(
+            "subject_id",
+            self.instance.subject_id if self.instance is not None else None,
+        )
+        if subject_type and subject_id is not None:
+            model = Cover if subject_type == "COVER" else Marking
+            if not model.all_objects.filter(pk=subject_id).exists():
+                raise serializers.ValidationError(
+                    {"subject_id": f"{subject_type} {subject_id} does not exist."}
+                )
+        return attrs
 
 
 ###################################################################################################
@@ -776,6 +770,8 @@ class CoverSerializer(serializers.ModelSerializer):
     # filtered to subject_type='COVER' and subject_id=cover.pk.
     color_name = serializers.CharField(source="color.name", read_only=True)
     dates_seen = serializers.SerializerMethodField()
+    thumbnail_url = serializers.SerializerMethodField()
+    associated_markings_summary = serializers.SerializerMethodField()
     is_removed = serializers.SerializerMethodField()
     can_remove = serializers.SerializerMethodField()
     # Derived display name of the submitter (the cover's created_by, i.e. the
@@ -801,6 +797,8 @@ class CoverSerializer(serializers.ModelSerializer):
             "can_change_submitter_name",
             "description",
             "dates_seen",
+            "thumbnail_url",
+            "associated_markings_summary",
             "is_removed",
             "can_remove",
             "created_date",
@@ -840,16 +838,97 @@ class CoverSerializer(serializers.ModelSerializer):
         return _validate_submitter_name_preference(self, value)
 
     def get_dates_seen(self, obj):
+        preloaded = getattr(obj, "_cover_dates_seen", None)
+        if preloaded is not None:
+            return DateSeenSerializer(preloaded, many=True).data
         qs = DateSeen.objects.filter(
             subject_type=DateSeen.SUBJECT_COVER,
             subject_id=obj.pk,
         ).order_by("date", "date_year", "date_month", "date_day", "pk")
         return DateSeenSerializer(qs, many=True).data
 
+    def get_thumbnail_url(self, obj):
+        request = self.context.get("request") if self.context else None
+        if hasattr(obj, "_cover_thumbnail_image"):
+            img = obj._cover_thumbnail_image
+        else:
+            img = (
+                Image.objects.filter(
+                    subject_type=Image.SUBJECT_COVER,
+                    subject_id=obj.pk,
+                )
+                .order_by("display_order", "image_id")
+                .first()
+            )
+        if img is None:
+            return None
+        return image_public_url(img, request)
+
+    def get_associated_markings_summary(self, obj):
+        preloaded = getattr(obj, "_cover_markings_summary", None)
+        if preloaded is not None:
+            return preloaded
+        active_marking_ids = set(
+            Marking.objects.filter(
+                pk__in=obj.cover_markings.values_list("marking_id", flat=True)
+            ).values_list("pk", flat=True)
+        )
+        rows = []
+        for cm in obj.cover_markings.all():
+            if cm.marking_id not in active_marking_ids:
+                continue
+            marking = cm.marking
+            po = marking.post_office if marking and marking.post_office_id else None
+            region = po.region if po is not None else None
+            rows.append(
+                {
+                    "id": marking.pk,
+                    "type": marking.type,
+                    "inscription_txt": marking.inscription_txt or "",
+                    "town": po.name if po is not None else "",
+                    "state": (region.abbrev or region.name or "") if region is not None else "",
+                    "is_backstamp": bool(cm.is_backstamp),
+                    "placement": cm.placement or "",
+                }
+            )
+        return rows
+
     def get_is_removed(self, obj):
+        preloaded = getattr(obj, "_cover_is_removed", None)
+        if preloaded is not None:
+            return bool(preloaded)
         return CoverRecycleBin.objects.filter(cover_id=obj.pk).exists()
 
     def get_can_remove(self, obj):
+        if "assigned_region_ids" in self.context:
+            assigned_ids = self.context["assigned_region_ids"]
+            if assigned_ids == "ALL":
+                return True
+            if not assigned_ids:
+                return False
+            cms = list(obj.cover_markings.all())
+            if cms:
+                region_ids = set()
+                for cm in cms:
+                    post_office = cm.marking.post_office if cm.marking_id and cm.marking else None
+                    region = post_office.region if post_office else None
+                    if region is None:
+                        return False
+                    region_ids.add(region.pk)
+                return bool(region_ids) and region_ids.issubset(assigned_ids)
+            assigned_cols = self.context.get("assigned_collection_ids") or set()
+            if not assigned_cols:
+                return False
+            sub_col_ids = getattr(obj, "_approved_submission_collection_ids", None)
+            if sub_col_ids is None:
+                sub_col_ids = set(
+                    Submission.objects.filter(
+                        cover_id=obj.pk,
+                        status=Submission.STATUS_APPROVED,
+                        collection__isnull=False,
+                    ).values_list("collection_id", flat=True)
+                )
+            return bool(sub_col_ids) and sub_col_ids.issubset(assigned_cols)
         request = self.context.get("request")
         user = getattr(request, "user", None)
         if user is None:
@@ -1002,7 +1081,7 @@ def _viewer_may_see_submission_notes(user, submission) -> bool:
         return False
     if submission is None:
         return False
-    if user.is_superuser or user.has_perm(REVIEW_SUBMISSION_PERM):
+    if user_can_review_submissions(user):
         return True
     return getattr(submission, "contributor_id", None) == user.id
 
@@ -1411,21 +1490,9 @@ class MarkingSerializer(serializers.ModelSerializer):
 ## Submission (moderation queue)
 ###################################################################################################
 def _submission_submitted_data_is_cover(sd) -> bool:
-    if not isinstance(sd, dict):
-        return False
-    kind = str(sd.get("submission_kind") or sd.get("submissionKind") or "").strip().lower()
-    if kind == "cover":
-        return True
-    if kind in {"marking", "townmark", "ratemark", "auxmark"}:
-        return False
-    type_value = str(sd.get("type") or "").strip().upper()
-    has_cover_type = type_value in Cover.COVER_TYPE_CODES
-    has_marking_type = type_value in {"TOWNMARK", "RATEMARK", "AUXMARK"}
-    has_town = bool(str(sd.get("town") or "").strip())
-    parent_raw = sd.get("parent_marking_id") or sd.get("marking_id")
-    has_parent = parent_raw not in (None, "")
-    has_cover_date = _submitted_cover_date_label(sd) != ""
-    return bool(has_parent and (has_cover_type or has_cover_date) and not has_town and not has_marking_type)
+    from common.submission_payload import is_cover_payload
+
+    return is_cover_payload(sd)
 
 
 _MONTH_LABELS = {
@@ -1521,6 +1588,8 @@ class SubmissionListSerializer(serializers.ModelSerializer):
     """List view for submissions (moderation queue)."""
     contributor_username = serializers.CharField(source="contributor.username", read_only=True)
     reviewer_username = serializers.CharField(source="reviewer.username", read_only=True, allow_null=True)
+    batch_id = serializers.IntegerField(read_only=True)
+    batch_item_count = serializers.SerializerMethodField()
     marking_id = serializers.SerializerMethodField()
     cover_id = serializers.SerializerMethodField()
     state_display = serializers.SerializerMethodField()
@@ -1543,9 +1612,12 @@ class SubmissionListSerializer(serializers.ModelSerializer):
         model = Submission
         fields = [
             "id",
+            "batch_id",
+            "batch_item_count",
             "contributor",
             "contributor_username",
             "marking",
+            "cover",
             "marking_id",
             "cover_id",
             "collection",
@@ -1566,6 +1638,14 @@ class SubmissionListSerializer(serializers.ModelSerializer):
             "archive_reason",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
+
+    def get_batch_item_count(self, obj):
+        if obj.batch_id is None:
+            return None
+        counts = (self.context or {}).get("batch_item_counts")
+        if isinstance(counts, dict) and obj.batch_id in counts:
+            return counts[obj.batch_id]
+        return Submission.objects.filter(batch_id=obj.batch_id).count()
 
     def _archive_entry(self, obj):
         # OneToOne reverse accessor raises when absent; the viewset does not
@@ -1603,27 +1683,38 @@ class SubmissionListSerializer(serializers.ModelSerializer):
     def get_cover_id(self, obj):
         return _submission_target_cover_id(obj)
 
+    def get_batch_links(self, obj):
+        from .batch_helpers import serialize_submission_link, submission_links_for_submission
+
+        request = self.context.get("request") if self.context else None
+        viewer = getattr(request, "user", None)
+        assigned_cols = None
+        if viewer is not None and getattr(viewer, "is_authenticated", False) and not viewer.is_superuser:
+            if user_can_review_submissions(viewer):
+                assigned_cols = set(user_assigned_collection_ids(viewer))
+        links = submission_links_for_submission(obj)
+        return [
+            serialize_submission_link(
+                link,
+                viewer,
+                request,
+                assigned_collection_ids=assigned_cols,
+            )
+            for link in links
+        ]
+
     def _parent_location(self, obj):
-        """(town, state) inherited from a cover draft's parent marking.
-
-        Issue #135/#137. A cover submission carries no town of its own --
-        CoverEdit never sends one, and it must not:
-        _submission_submitted_data_is_cover keys "this is a cover" partly on
-        the ABSENCE of a town, so denormalizing one into submitted_data would
-        reclassify every cover draft as a marking. The town lives on the parent
-        marking and has to be looked up.
-
-        The map is built once per page by the viewset
-        (_submission_parent_locations) and arrives through context, so this is
-        a dict hit rather than a query per row. An empty pair is the honest
-        answer when the map is absent (a serializer used outside the list view)
-        or the parent cannot be resolved -- callers degrade, never fail.
-        """
+        """(town, state) inherited from a cover's parent marking or batch links."""
         marking_id = _submission_target_marking_id(obj)
-        if marking_id is None:
-            return "", ""
-        locations = (self.context or {}).get("parent_marking_locations") or {}
-        return locations.get(marking_id, ("", ""))
+        if marking_id is not None:
+            locations = (self.context or {}).get("parent_marking_locations") or {}
+            found = locations.get(marking_id)
+            if found:
+                return found
+        cover_locations = (self.context or {}).get("cover_submission_locations") or {}
+        if obj.pk in cover_locations:
+            return cover_locations[obj.pk]
+        return "", ""
 
     def get_state_display(self, obj):
         sd = obj.submitted_data or {}
@@ -1680,8 +1771,10 @@ class SubmissionListSerializer(serializers.ModelSerializer):
 class SubmissionDetailSerializer(serializers.ModelSerializer):
     contributor_username = serializers.CharField(source="contributor.username", read_only=True)
     reviewer_username = serializers.CharField(source="reviewer.username", read_only=True, allow_null=True)
+    batch_id = serializers.IntegerField(read_only=True)
     marking_id = serializers.SerializerMethodField()
     cover_id = serializers.SerializerMethodField()
+    batch_links = serializers.SerializerMethodField()
     source_marking_image = serializers.SerializerMethodField()
     edit_baseline = serializers.SerializerMethodField()
     county_intent = serializers.SerializerMethodField()
@@ -1692,11 +1785,14 @@ class SubmissionDetailSerializer(serializers.ModelSerializer):
         model = Submission
         fields = [
             "id",
+            "batch_id",
             "contributor",
             "contributor_username",
             "marking",
+            "cover",
             "marking_id",
             "cover_id",
+            "batch_links",
             "source_marking_image",
             "edit_baseline",
             "county_intent",
@@ -1709,7 +1805,7 @@ class SubmissionDetailSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "contributor", "marking", "created_at"]
+        read_only_fields = ["id", "batch_id", "contributor", "marking", "cover", "created_at"]
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -1726,6 +1822,26 @@ class SubmissionDetailSerializer(serializers.ModelSerializer):
 
     def get_cover_id(self, obj):
         return _submission_target_cover_id(obj)
+
+    def get_batch_links(self, obj):
+        from .batch_helpers import serialize_submission_link, submission_links_for_submission
+
+        request = self.context.get("request") if self.context else None
+        viewer = getattr(request, "user", None)
+        assigned_cols = None
+        if viewer is not None and getattr(viewer, "is_authenticated", False) and not viewer.is_superuser:
+            if user_can_review_submissions(viewer):
+                assigned_cols = set(user_assigned_collection_ids(viewer))
+        links = submission_links_for_submission(obj)
+        return [
+            serialize_submission_link(
+                link,
+                viewer,
+                request,
+                assigned_collection_ids=assigned_cols,
+            )
+            for link in links
+        ]
 
     def get_source_marking_image(self, obj):
         """
@@ -1793,10 +1909,15 @@ class SubmissionDetailSerializer(serializers.ModelSerializer):
         marking_id = _parse_int(sd.get("edit_marking_id"))
         if marking_id is None:
             return None
-        marking = Marking.all_objects.filter(pk=marking_id).first()
+        marking = (
+            Marking.all_objects.filter(pk=marking_id)
+            .select_related("post_office", "shape", "lettering", "color")
+            .prefetch_related("post_office__post_office_regions__region")
+            .first()
+        )
         if marking is None:
             return None
-        return marking_edit_baseline(MarkingSerializer(marking, context=self.context).data)
+        return marking_edit_baseline(marking)
 
 
     def get_county_intent(self, obj):
@@ -1822,6 +1943,132 @@ class SubmissionApproveRejectSerializer(serializers.Serializer):
     office_code = serializers.CharField(required=False, max_length=40)
     marking_code = serializers.CharField(required=False, max_length=30)
     marking_is_backstamp = serializers.BooleanField(required=False, default=False)
+
+
+class SubmissionBatchListSerializer(serializers.ModelSerializer):
+    contributor_username = serializers.CharField(source="contributor.username", read_only=True)
+    cover_count = serializers.SerializerMethodField()
+    marking_count = serializers.SerializerMethodField()
+    link_count = serializers.SerializerMethodField()
+    created_at = serializers.DateTimeField(source="created_date", read_only=True)
+    updated_at = serializers.DateTimeField(source="modified_date", read_only=True)
+
+    class Meta:
+        model = SubmissionBatch
+        fields = [
+            "id",
+            "contributor",
+            "contributor_username",
+            "status",
+            "notes",
+            "cover_count",
+            "marking_count",
+            "link_count",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "contributor", "status", "created_at", "updated_at"]
+
+    def _submissions(self, obj):
+        return list(obj.submissions.all())
+
+    def get_cover_count(self, obj):
+        return sum(
+            1 for s in self._submissions(obj) if _submission_submitted_data_is_cover(s.submitted_data or {})
+        )
+
+    def get_marking_count(self, obj):
+        return sum(
+            1 for s in self._submissions(obj) if not _submission_submitted_data_is_cover(s.submitted_data or {})
+        )
+
+    def get_link_count(self, obj):
+        return len(list(obj.links.all()))
+
+
+class SubmissionBatchDetailSerializer(SubmissionBatchListSerializer):
+    submissions = serializers.SerializerMethodField()
+    links = serializers.SerializerMethodField()
+
+    class Meta(SubmissionBatchListSerializer.Meta):
+        fields = [
+            *SubmissionBatchListSerializer.Meta.fields,
+            "submissions",
+            "links",
+        ]
+
+    def _assigned_collection_ids(self):
+        request = self.context.get("request") if self.context else None
+        viewer = getattr(request, "user", None)
+        if viewer is None or not getattr(viewer, "is_authenticated", False):
+            return set()
+        if viewer.is_superuser:
+            return None
+        if user_can_review_submissions(viewer):
+            return set(user_assigned_collection_ids(viewer))
+        return set()
+
+    def get_submissions(self, obj):
+        request = self.context.get("request") if self.context else None
+        viewer = getattr(request, "user", None)
+        is_owner_or_super = bool(
+            viewer
+            and getattr(viewer, "is_authenticated", False)
+            and (viewer.is_superuser or viewer.pk == obj.contributor_id)
+        )
+        assigned_cols = self._assigned_collection_ids()
+        rows = sorted(obj.submissions.all(), key=lambda s: s.pk)
+        result = []
+        for sub in rows:
+            is_cover = _submission_submitted_data_is_cover(sub.submitted_data or {})
+            can_review = bool(
+                viewer
+                and getattr(viewer, "is_authenticated", False)
+                and (
+                    viewer.is_superuser
+                    or (assigned_cols is not None and sub.collection_id in assigned_cols)
+                )
+            )
+            if is_owner_or_super or can_review:
+                item = SubmissionDetailSerializer(sub, context=self.context).data
+                item["kind"] = "cover" if is_cover else "marking"
+                item["can_review"] = can_review
+                result.append(item)
+            else:
+                sd = sub.submitted_data or {}
+                result.append(
+                    {
+                        "id": sub.pk,
+                        "batch_id": obj.pk,
+                        "kind": "cover" if is_cover else "marking",
+                        "status": sub.status,
+                        "collection": sub.collection_id,
+                        "marking_id": _submission_target_marking_id(sub),
+                        "cover_id": _submission_target_cover_id(sub),
+                        "town_display": str(sd.get("town") or ""),
+                        "state_display": str(sd.get("state") or ""),
+                        "type_display": str(sd.get("type") or ""),
+                        "can_review": False,
+                    }
+                )
+        return result
+
+    def get_links(self, obj):
+        from .batch_helpers import serialize_submission_link
+
+        request = self.context.get("request") if self.context else None
+        viewer = getattr(request, "user", None)
+        assigned_cols = self._assigned_collection_ids()
+        links = sorted(obj.links.all(), key=lambda lnk: lnk.pk)
+        return [
+            serialize_submission_link(
+                link,
+                viewer,
+                request,
+                assigned_collection_ids=assigned_cols,
+            )
+            for link in links
+        ]
 
 
 ###################################################################################################
@@ -1856,22 +2103,10 @@ class CollectionSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "created_date", "modified_date", "editor_count"]
 
     def get_editor_count(self, obj):
+        annotated = getattr(obj, "_editor_count", None)
+        if annotated is not None:
+            return annotated
         return obj.editor_assignments.count()
-
-
-class CollectionAssignmentSerializer(serializers.ModelSerializer):
-    username = serializers.CharField(source="user.username", read_only=True)
-
-    class Meta:
-        model = CollectionAssignment
-        fields = [
-            "id",
-            "user",
-            "username",
-            "collection",
-            "created_date",
-        ]
-        read_only_fields = ["id", "created_date"]
 
 
 ###################################################################################################

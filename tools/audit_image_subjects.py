@@ -255,8 +255,22 @@ def vision_verdict(llm, model, image_bytes: bytes) -> tuple[str, str]:
 def run_vision_pass(records: list[dict], provider: str | None, model_arg: str | None,
                     limit: int) -> None:
     """Overwrite verdicts on `records` in place using a vision model."""
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from pipeline_llm import make_pipeline_llm, resolve_model, resolve_provider
+    tools_dir = Path(__file__).resolve().parent
+    sys.path.insert(0, str(tools_dir))
+    try:
+        import bodger_tools
+        bodger_root, _ = bodger_tools.installation()
+        bodger_tools_dir = bodger_root / "tools"
+        if str(bodger_tools_dir) not in sys.path:
+            sys.path.insert(0, str(bodger_tools_dir))
+    except SystemExit:
+        pass
+    try:
+        from pipeline_llm import make_pipeline_llm, resolve_model, resolve_provider
+    except ImportError as exc:
+        raise SystemExit(
+            "audit_image_subjects --vision requires a bodger checkout providing tools/pipeline_llm.py"
+        ) from exc
 
     resolved_provider = resolve_provider(provider)
     model = resolve_model(resolved_provider, model_arg)

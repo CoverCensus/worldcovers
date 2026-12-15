@@ -2,7 +2,7 @@
  * Shapes (v2 Shape entity): GET /shapes/.
  * Shape is a shared vocabulary used by Townmark, Ratemark, and Auxmark.
  */
-import apiClient from "@/lib/api";
+import { fetchAllPages } from "@/lib/apiHelpers";
 
 /** One item from GET /shapes/ (DRF snake_case) */
 export interface ShapeApiResultItem {
@@ -39,26 +39,8 @@ function mapApiResultToOption(item: ShapeApiResultItem): ShapeOption {
  * Fetches all pages of v2 shapes.
  */
 export async function getShapes(): Promise<ShapeOption[]> {
-  const allResults: ShapeOption[] = [];
-  let nextUrl: string | null = "/shapes/";
-  let safetyCounter = 0;
-
-  while (nextUrl && safetyCounter < 50) {
-    const res = await apiClient.get<ShapeApiResponse>(nextUrl);
-    const data = res.data;
-    if (!Array.isArray(data.results)) {
-      throw new Error("Shapes API: invalid response (missing results array)");
-    }
-
-    allResults.push(
-      ...data.results
-        .map(mapApiResultToOption)
-        .filter((x) => x.id > 0 && x.name.trim() !== "")
-    );
-
-    nextUrl = typeof data.next === "string" && data.next.trim() !== "" ? data.next : null;
-    safetyCounter += 1;
-  }
-
-  return allResults;
+  const rows = await fetchAllPages<ShapeApiResultItem>("/shapes/", {
+    label: "Shapes API",
+  });
+  return rows.map(mapApiResultToOption).filter((x) => x.id > 0 && x.name.trim() !== "");
 }

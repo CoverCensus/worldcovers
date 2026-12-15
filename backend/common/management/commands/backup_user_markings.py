@@ -42,7 +42,10 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db.models import Q
 from django.utils import timezone
 
-from common.management.commands.backup_marking import _cover_submission_marking_id
+from common.management.commands.backup_marking import (
+    _cover_submission_marking_id,
+    _marking_edit_submission_marking_id,
+)
 from common.models import (
     Submission,
     Cover,
@@ -113,7 +116,7 @@ class Command(BaseCommand):
             pk__in=self._collect_marking_ids(options["uploaders"])
         )
         if region_filter is not None:
-            markings = markings.filter(region_filter)
+            markings = markings.filter(region_filter).distinct()
 
         coded = list(
             markings.exclude(code__isnull=True)
@@ -209,6 +212,13 @@ class Command(BaseCommand):
             marking_id = _cover_submission_marking_id(submission)
             if marking_id is not None:
                 ids.add(marking_id)
+        for submission in Submission.objects.filter(
+            Q(submitted_data__has_key="edit_marking_id")
+            | Q(submitted_data__has_key="editMarkingId")
+        ):
+            marking_id = _marking_edit_submission_marking_id(submission)
+            if marking_id is not None:
+                ids.add(marking_id)
         if uploaders:
             ids.update(
                 Image.objects.filter(
@@ -222,30 +232,27 @@ class Command(BaseCommand):
     def _region_marking_filter(self, states, region_codes):
         if not states and not region_codes:
             return None
-        prefixes = []
+        region_ids = set()
         for code in region_codes:
             region = Region.objects.filter(code=code).first()
             if region is None:
                 raise CommandError(f"No Region found with code={code!r}.")
-            prefixes.append(f"{region.code}-")
+            region_ids.add(region.pk)
         for abbrev in states:
+            term = abbrev.strip()
             matches = list(
-                Region.objects.filter(abbrev__iexact=abbrev.strip()).order_by("code")
+                Region.matching_state_term(term)
+                .filter(region_tier__in=Region.configured_primary_tiers())
+                .order_by("pk")
             )
-            if not matches:
-                raise CommandError(f"No Region found with abbrev={abbrev!r}.")
             if len(matches) > 1:
                 codes = ", ".join(r.code or f"pk={r.pk}" for r in matches)
                 raise CommandError(
-                    f"Region abbrev {abbrev!r} is ambiguous ({codes}); "
-                    "use --region-code."
+                    f"Region {abbrev!r} is ambiguous ({codes}); use --region-code."
                 )
-            if not matches[0].code:
-                raise CommandError(
-                    f"Region pk={matches[0].pk} has no code; cannot scope by prefix."
-                )
-            prefixes.append(f"{matches[0].code}-")
-        region_q = Q()
-        for prefix in prefixes:
-            region_q |= Q(post_office__code__startswith=prefix)
-        return region_q
+            region = matches[0] if matches else Region.primary_for_state_term(term)
+            if region is None:
+                raise CommandError(f"No Region found for {abbrev!r}.")
+            region_ids.add(region.pk)
+        expanded = Region.including_counties(Region.objects.filter(pk__in=region_ids))
+        return Q(post_office__post_office_regions__region__in=expanded)

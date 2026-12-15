@@ -25,7 +25,7 @@ import imageNotAvailable from "@/assets/image-not-available.jpg";
 import { ToastAction } from "@/components/ui/toast";
 import { useToast } from "@/hooks/use-toast";
 import { dashboardHref, dashboardHrefForTab } from "@/lib/dashboardParams";
-import { readReturnTo, returnToLabel } from "@/lib/returnTo";
+import { readReturnTo, returnToLabel, withReturnTo } from "@/lib/returnTo";
 import { useAuth } from "@/hooks/useAuth";
 import { useSiteInfo } from "@/hooks/useSiteInfo";
 import { resolveSiteBrand } from "@/services/site";
@@ -52,6 +52,11 @@ import {
 import { submittedDataToFieldInput } from "@/lib/submissionToFields";
 import { readVphcProvenance } from "@/lib/vphcProvenance";
 import { VphcProvenanceCard } from "@/components/VphcProvenanceCard";
+import {
+  BatchBadge,
+  BatchLinksCard,
+} from "@/components/entry-detail/BatchLinksCard";
+import { findNextPendingBatchSubmission } from "@/lib/batchNavigation";
 import { EntryCitationsCard } from "@/components/entry-detail/EntryCitationsCard";
 import { ImageFigcaption } from "@/components/entry-detail/ImageFigcaption";
 import { EditComparisonCard } from "@/components/entry-detail/EditComparisonCard";
@@ -152,6 +157,8 @@ const SubmissionDetail = () => {
     returnTo ?? dashboardHrefForTab(dashboardTab ?? fallbackTab);
   const backLabel = returnToLabel(returnTo);
   const canReview = canReviewSubmission(user, submission);
+  const isEditor =
+    user?.role === "editor" || user?.role === "administrator" || user?.is_superuser === true;
   const unsupportedFields = submission?.unsupportedSubmissionFields ?? [];
   /** True when this user submitted the Submission. */
   const isContributor =
@@ -317,35 +324,73 @@ const SubmissionDetail = () => {
         ...(kind === "approve" && submission.submittedData.requires_catalog_office ? { officeCode: officeCode.trim() } : {}),
       });
       const actionLabel = kind === "approve" ? "Approved" : kind === "reject" ? "Rejected" : "Submission returned";
+      const unlinkedCoverIds = Array.isArray(result.unlinkedCoverIds)
+        ? result.unlinkedCoverIds
+        : [];
+      if (kind === "reject" && unlinkedCoverIds.length > 0) {
+        const coverIdList = unlinkedCoverIds.map((cid) => `#${cid}`).join(", ");
+        const warningDescription =
+          result.warning ||
+          `Cover ${coverIdList} no longer has any linked Markings.`;
+        toast({
+          title: actionLabel,
+          description: warningDescription,
+          variant: "destructive",
+          action: (
+            <ToastAction
+              altText="View the unlinked Cover"
+              onClick={() => navigate(`/covers/${unlinkedCoverIds[0]}`)}
+            >
+              View Cover
+            </ToastAction>
+          ),
+        });
+        navigate(returnHref("editor"));
+        return;
+      }
       // Issue #87: every decision returns to the review queue the editor came
       // from. Approving used to redirect to the new catalog record instead,
       // which stranded the editor mid-queue; the record is reachable from the
       // toast action rather than by hijacking the navigation.
+      const hasLegacyPendingCover = kind === "approve" && result.pendingCoverSubmissionId != null;
+      const nextBatchSubmissionId =
+        !hasLegacyPendingCover && submission.batchId != null
+          ? await findNextPendingBatchSubmission(submission.batchId, submission.id)
+          : null;
+      const nextBatchPath =
+        nextBatchSubmissionId != null
+          ? withReturnTo(`/submission/${nextBatchSubmissionId}`, returnTo)
+          : null;
       toast({
         title: actionLabel,
-        description: "Your comment was saved for the contributor.",
+        description: hasLegacyPendingCover
+          ? "Your comment was saved. A Cover submission was created for review."
+          : "Your comment was saved for the contributor.",
         // Trello T37: a Marking that carried a Cover has just produced a Cover
         // submission; the queue the editor returns to lists it, and the toast
         // offers it directly.
-        ...(kind === "approve" && result.pendingCoverSubmissionId != null
-          ? { description: "Your comment was saved. A Cover submission was created for review." }
-          : {}),
-        action:
-          kind === "approve" && result.pendingCoverSubmissionId != null ? (
-            <ToastAction
-              altText="Review the Cover submission created with this marking"
-              onClick={() => navigate(`/submission/${result.pendingCoverSubmissionId}`)}
-            >
-              Review the Cover
-            </ToastAction>
-          ) : kind === "approve" && result.markingId != null ? (
-            <ToastAction
-              altText="View the approved record"
-              onClick={() => navigate(`/record/${result.markingId}`)}
-            >
-              View record
-            </ToastAction>
-          ) : undefined,
+        action: hasLegacyPendingCover ? (
+          <ToastAction
+            altText="Review the Cover submission created with this marking"
+            onClick={() => navigate(`/submission/${result.pendingCoverSubmissionId}`)}
+          >
+            Review the Cover
+          </ToastAction>
+        ) : nextBatchPath ? (
+          <ToastAction
+            altText="Review the next pending submission in this batch"
+            onClick={() => navigate(nextBatchPath)}
+          >
+            Next in batch
+          </ToastAction>
+        ) : kind === "approve" && result.markingId != null ? (
+          <ToastAction
+            altText="View the approved record"
+            onClick={() => navigate(`/record/${result.markingId}`)}
+          >
+            View record
+          </ToastAction>
+        ) : undefined,
       });
       navigate(returnHref("editor"));
     } catch (err) {
@@ -589,6 +634,9 @@ const SubmissionDetail = () => {
               <Badge variant="outline" className="rounded-full px-2.5 py-0.5 text-xs">
                 {entryKindForSubmission(sd)}
               </Badge>
+              {submission.batchId != null && (
+                <BatchBadge batchId={submission.batchId} isEditor={isEditor} />
+              )}
               <Badge className={statusBadgeClassName}>{statusLabel}</Badge>
               {markingId != null && (
                 <Button variant="outline" size="sm" asChild>
@@ -895,6 +943,15 @@ const SubmissionDetail = () => {
                   {vphc ? <VphcProvenanceCard provenance={vphc} /> : null}
                 </CardContent>
               </Card>
+              {(submission.batchLinks ?? []).length > 0 && (
+                <BatchLinksCard
+                  perspective="marking"
+                  links={submission.batchLinks}
+                  batchId={submission.batchId}
+                  isEditor={isEditor}
+                  returnTo={returnTo}
+                />
+              )}
               {referenceWorksError && <p role="alert" className="text-destructive">{referenceWorksError}</p>}
               <EntryCitationsCard
                 citations={submissionCitations(submission.submittedData ?? {}, referenceWorks)}

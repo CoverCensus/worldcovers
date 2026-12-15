@@ -4,11 +4,16 @@ from dataclasses import dataclass
 from typing import Any
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import BigIntegerField, Max, Model, TextField, Value
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast, Coalesce, NullIf, Substr, Trim
 
 from common.models import Citation, Submission, Cover, Marking, ReferenceWork, Region
+from common.submission_payload import (
+    is_cover_payload,
+    parse_positive_int as _parse_positive_int,
+)
 
 
 DEFAULT_REFERENCE_CODE = "APMC"
@@ -95,6 +100,14 @@ def validate_unique_catalog_code(
     return normalized
 
 
+def _existing_entry_code(subject_type: str, subject_id: int | None) -> str:
+    if subject_id is None:
+        return ""
+    model = _model_for_subject(subject_type)
+    raw = model.all_objects.filter(pk=subject_id).values_list("code", flat=True).first()
+    return normalize_catalog_code(raw)
+
+
 def suggest_for_submission(
     contrib: Submission,
     *,
@@ -104,6 +117,15 @@ def suggest_for_submission(
     existing = code_value_from_payload(payload)
     if existing and not force:
         return _suggestion_from_existing(contrib, existing)
+
+    if not force:
+        subject_type = "COVER" if _payload_is_cover(payload) else "MARKING"
+        target_code = _existing_entry_code(
+            subject_type,
+            _existing_subject_id(contrib, subject_type, payload),
+        )
+        if target_code:
+            return _suggestion_from_existing(contrib, target_code)
 
     suggestion = _build_submission_suggestion(contrib, payload)
     payload["catalog_code"] = suggestion.catalog_code
@@ -121,17 +143,22 @@ def final_code_for_submission(
     requested_code: str | None,
 ) -> CatalogCodeSuggestion:
     payload = dict(contrib.submitted_data or {})
+    subject_type = "COVER" if _payload_is_cover(payload) else "MARKING"
+    exclude_id = _existing_subject_id(contrib, subject_type, payload)
     override = normalize_catalog_code(requested_code)
     if override:
         suggestion = _suggestion_from_existing(contrib, override)
     else:
         stored = code_value_from_payload(payload)
-        suggestion = (
-            _suggestion_from_existing(contrib, stored)
-            if stored
-            else _build_submission_suggestion(contrib, payload)
-        )
-    exclude_id = _existing_subject_id(contrib, suggestion.subject_type, payload)
+        if stored:
+            suggestion = _suggestion_from_existing(contrib, stored)
+        else:
+            existing_entry_code = _existing_entry_code(subject_type, exclude_id)
+            suggestion = (
+                _suggestion_from_existing(contrib, existing_entry_code)
+                if existing_entry_code
+                else _build_submission_suggestion(contrib, payload)
+            )
     final_code = validate_unique_catalog_code(
         subject_type=suggestion.subject_type,
         code=suggestion.catalog_code,
@@ -158,10 +185,27 @@ def final_code_for_submission(
 def suggest_direct_catalog_code(payload: dict[str, Any]) -> CatalogCodeSuggestion:
     subject_type = _subject_type_from_payload(payload)
     if subject_type == "COVER":
-        parent_marking = _parent_marking_from_payload(payload)
-        region = _region_for_marking(parent_marking, subject_type="COVER")
-        reference_code = _reference_code_for_cover(parent_marking)
-        exclude_id = _parse_positive_int(payload.get("exclude_id") or payload.get("cover_id"))
+        edit_cover_id = _parse_positive_int(
+            payload.get("edit_cover_id") or payload.get("editCoverId")
+        )
+        existing_code = _existing_entry_code("COVER", edit_cover_id)
+        if existing_code:
+            return _suggestion_from_existing_code("COVER", existing_code)
+        parent_marking = _optional_parent_marking_from_payload(payload)
+        if parent_marking is not None:
+            region = _region_for_marking(parent_marking, subject_type="COVER")
+            reference_code = _reference_code_for_cover(parent_marking)
+        else:
+            try:
+                region = _region_from_payload(payload)
+            except CatalogCodeError as exc:
+                raise CatalogCodeError(
+                    "A parent Marking or Region is required to generate a Catalog Cover code."
+                ) from exc
+            reference_code = _reference_code_from_selected_payload(payload)
+        exclude_id = _parse_positive_int(
+            payload.get("exclude_id") or payload.get("cover_id") or edit_cover_id
+        )
         return _build_suggestion(
             subject_type="COVER",
             prefix_letter="C",
@@ -171,9 +215,17 @@ def suggest_direct_catalog_code(payload: dict[str, Any]) -> CatalogCodeSuggestio
             source="direct_cover",
         )
 
+    edit_marking_id = _parse_positive_int(
+        payload.get("edit_marking_id") or payload.get("editMarkingId")
+    )
+    existing_code = _existing_entry_code("MARKING", edit_marking_id)
+    if existing_code:
+        return _suggestion_from_existing_code("MARKING", existing_code)
     region = _region_from_payload(payload)
     reference_code = _reference_code_from_selected_payload(payload)
-    exclude_id = _parse_positive_int(payload.get("exclude_id") or payload.get("marking_id"))
+    exclude_id = _parse_positive_int(
+        payload.get("exclude_id") or payload.get("marking_id") or edit_marking_id
+    )
     return _build_suggestion(
         subject_type="MARKING",
         prefix_letter="M",
@@ -189,12 +241,20 @@ def _build_submission_suggestion(
     payload: dict[str, Any],
 ) -> CatalogCodeSuggestion:
     if _payload_is_cover(payload):
-        parent_marking = _parent_marking_from_payload(payload)
+        parent_marking = _optional_parent_marking_from_payload(payload)
+        if parent_marking is None:
+            parent_marking = _linked_published_marking_for_cover_submission(contrib)
+        if parent_marking is not None:
+            region = _region_for_marking(parent_marking, subject_type="COVER")
+            reference_code = _reference_code_for_cover(parent_marking)
+        else:
+            region = _region_for_cover_submission(contrib, payload)
+            reference_code = _reference_code_for_cover_submission(contrib, payload)
         return _build_suggestion(
             subject_type="COVER",
             prefix_letter="C",
-            reference_code=_reference_code_for_cover(parent_marking),
-            region=_region_for_marking(parent_marking, subject_type="COVER"),
+            reference_code=reference_code,
+            region=region,
             exclude_id=_existing_subject_id(contrib, "COVER", payload),
             source="submission_cover",
             exclude_submission_id=contrib.pk,
@@ -230,6 +290,9 @@ def _build_suggestion(
             f"Catalog {_model_for_subject(subject_type).__name__} code."
         )
     prefix = "{}-{}-{}".format(reference, region_abbrev, prefix_letter)
+    if transaction.get_connection().in_atomic_block:
+        # Serialize serial minting for the same Region inside an active approval transaction.
+        Region.objects.select_for_update().filter(pk=region.pk).exists()
     serial = _next_serial(
         subject_type=subject_type,
         prefix=prefix,
@@ -326,12 +389,10 @@ def _max_serial(queryset, *, code_expr, prefix) -> int:
     return row["_max"] or 0
 
 
-def _suggestion_from_existing(
-    contrib: Submission,
+def _suggestion_from_existing_code(
+    subject_type: str,
     code: str,
 ) -> CatalogCodeSuggestion:
-    payload = dict(contrib.submitted_data or {})
-    subject_type = "COVER" if _payload_is_cover(payload) else "MARKING"
     normalized = normalize_catalog_code(code)
     parts = normalized.split("-")
     reference_code = parts[0] if len(parts) >= 3 else default_reference_code()
@@ -345,6 +406,15 @@ def _suggestion_from_existing(
         subject_type=subject_type,
         source="existing",
     )
+
+
+def _suggestion_from_existing(
+    contrib: Submission,
+    code: str,
+) -> CatalogCodeSuggestion:
+    payload = dict(contrib.submitted_data or {})
+    subject_type = "COVER" if _payload_is_cover(payload) else "MARKING"
+    return _suggestion_from_existing_code(subject_type, code)
 
 
 def _model_for_subject(subject_type: str) -> type[Model]:
@@ -369,13 +439,7 @@ def _subject_type_from_payload(payload: dict[str, Any]) -> str:
 
 
 def _payload_is_cover(payload: dict[str, Any]) -> bool:
-    kind = str(payload.get("submission_kind") or payload.get("submissionKind") or "").strip().lower()
-    if kind == "cover":
-        return True
-    if kind in {"marking", "townmark", "ratemark", "auxmark"}:
-        return False
-    type_value = str(payload.get("type") or "").strip().upper()
-    return type_value in Cover.COVER_TYPE_CODES or bool(payload.get("parent_marking_id"))
+    return is_cover_payload(payload)
 
 
 def _existing_subject_id(
@@ -395,7 +459,99 @@ def _existing_subject_id(
         or payload.get("editCoverId")
         or payload.get("cover_id")
         or payload.get("coverId")
+        or contrib.cover_id
     )
+
+
+def _optional_parent_marking_from_payload(payload: dict[str, Any]) -> Marking | None:
+    marking_id = _parse_positive_int(
+        payload.get("parent_marking_id")
+        or payload.get("parentMarkingId")
+        or payload.get("marking_id")
+        or payload.get("markingId")
+        or payload.get("marking")
+    )
+    if marking_id is None:
+        return None
+    try:
+        return (
+            Marking.all_objects
+            .select_related("post_office")
+            .prefetch_related("post_office__post_office_regions__region")
+            .get(pk=marking_id)
+        )
+    except Marking.DoesNotExist:
+        raise CatalogCodeError(
+            f"Cannot generate a Catalog Cover code: parent Marking {marking_id} was not found."
+        )
+
+
+def _linked_published_marking_for_cover_submission(contrib: Submission) -> Marking | None:
+    links = list(
+        contrib.cover_links.select_related(
+            "marking__post_office",
+            "marking_submission__marking__post_office",
+        )
+        .prefetch_related(
+            "marking__post_office__post_office_regions__region",
+            "marking_submission__marking__post_office__post_office_regions__region",
+        )
+        .order_by("id")
+    )
+    resolved: list[Marking] = []
+    for link in links:
+        if link.marking_id is not None and link.marking is not None:
+            resolved.append(link.marking)
+        elif (
+            link.marking_submission_id is not None
+            and link.marking_submission is not None
+            and link.marking_submission.status == Submission.STATUS_APPROVED
+        ):
+            msub = link.marking_submission
+            if msub.marking_id is not None and msub.marking is not None:
+                resolved.append(msub.marking)
+            else:
+                msd = msub.submitted_data if isinstance(msub.submitted_data, dict) else {}
+                mid = _parse_positive_int(msd.get("edit_marking_id") or msd.get("marking_id"))
+                if mid is not None:
+                    found = (
+                        Marking.all_objects.filter(pk=mid)
+                        .select_related("post_office")
+                        .prefetch_related("post_office__post_office_regions__region")
+                        .first()
+                    )
+                    if found is not None:
+                        resolved.append(found)
+    if not resolved:
+        return None
+    resolved.sort(key=lambda m: 0 if m.type == "TOWNMARK" else 1)
+    return resolved[0]
+
+
+def _region_for_cover_submission(contrib: Submission, payload: dict[str, Any]) -> Region:
+    if contrib.collection_id is not None and contrib.collection is not None:
+        if contrib.collection.region_id is not None:
+            return contrib.collection.region
+    try:
+        return _region_from_payload(payload)
+    except CatalogCodeError as exc:
+        raise CatalogCodeError(
+            "A parent Marking or Region is required to generate a Catalog Cover code."
+        ) from exc
+
+
+def _reference_code_for_cover_submission(contrib: Submission, payload: dict[str, Any]) -> str:
+    if _first_reference_work_id(payload) is not None:
+        return _reference_code_from_selected_payload(payload)
+    links = list(
+        contrib.cover_links.select_related("marking_submission").order_by("id")
+    )
+    for link in links:
+        msub = link.marking_submission
+        if msub is not None and isinstance(msub.submitted_data, dict):
+            if _first_reference_work_id(msub.submitted_data) is not None:
+                return _reference_code_from_selected_payload(msub.submitted_data)
+    return default_reference_code()
 
 
 def _parent_marking_from_payload(payload: dict[str, Any]) -> Marking:
@@ -519,12 +675,3 @@ def _first_reference_work_id(payload: dict[str, Any]) -> int | None:
                     return value
     return _parse_positive_int(raw)
 
-
-def _parse_positive_int(value: Any) -> int | None:
-    if value in (None, ""):
-        return None
-    try:
-        parsed = int(value)
-    except (TypeError, ValueError):
-        return None
-    return parsed if parsed > 0 else None

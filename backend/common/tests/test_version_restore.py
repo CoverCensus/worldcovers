@@ -312,7 +312,7 @@ class VersionRestoreTests(TestCase):
         before = self.counts()
         client = APIClient(raise_request_exception=False)
         client.force_authenticate(self.editor)
-        with mock.patch("common.api.v2.views.create_marking_version", side_effect=RuntimeError("boom")):
+        with mock.patch("common.api.v2.views.markings.create_marking_version", side_effect=RuntimeError("boom")):
             response = client.post(
                 f"/api/v2/markings/{self.marking.pk}/restore-version/", {"version_no": 1}, format="json"
             )

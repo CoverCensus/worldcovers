@@ -3,8 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { EntryImageGalleryCard } from "@/components/entry-detail/EntryImageGalleryCard";
-import Contribute from "./Contribute";
-import CoverEdit from "./CoverEdit";
+import SubmissionWorkflow from "./SubmissionWorkflow";
 import { createSubmission, getSubmission } from "@/services/submissions";
 
 jest.mock("@/assets/image-not-available.jpg", () => "image-not-available.jpg");
@@ -23,6 +22,13 @@ jest.mock("@/services/submissions", () => ({
   getSubmission: jest.fn(), createSubmission: jest.fn(),
   listSubmissions: jest.fn().mockResolvedValue({ items: [] }),
 }));
+jest.mock("@/services/submissionBatches", () => ({
+  createSubmissionBatch: jest.fn().mockResolvedValue({ id: 100, status: "draft", notes: "", submissions: [], links: [] }),
+  updateSubmissionBatch: jest.fn().mockResolvedValue({ id: 100, status: "draft", notes: "", submissions: [], links: [] }),
+  getSubmissionBatch: jest.fn(),
+  submitSubmissionBatch: jest.fn(),
+}));
+jest.mock("@/services/covers", () => ({ getCoverById: jest.fn().mockResolvedValue(null) }));
 jest.mock("@/services/referenceWorks", () => ({
   ...jest.requireActual("@/services/referenceWorks"), getReferenceWorks: jest.fn().mockResolvedValue([]),
 }));
@@ -33,7 +39,7 @@ jest.mock("@/lib/rotateImageFile", () => ({
 }));
 jest.mock("@/services/markings", () => ({
   ...jest.requireActual("@/services/markings"),
-  getMarkingByIdRaw: jest.fn(),
+  getMarkingByIdRaw: jest.fn().mockResolvedValue(null),
   routingStateFromMarkingRecord: () => "VA",
   getMarkingById: jest.fn().mockResolvedValue({ id: 7, state: "Virginia", stateAbbrev: "VA" }),
   getMarkingCovers: jest.fn().mockResolvedValue({ covers: [] }),
@@ -60,7 +66,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
   jest.clearAllMocks();
-  (createSubmission as jest.Mock).mockResolvedValue({ id: 1 });
+  (createSubmission as jest.Mock).mockResolvedValue({ submissionId: 1 });
 });
 
 function resumeDraft(kind: "marking" | "cover", extra: Record<string, unknown> = {}) {
@@ -68,11 +74,11 @@ function resumeDraft(kind: "marking" | "cover", extra: Record<string, unknown> =
     state: "VA", type: kind === "cover" ? "FC" : "TOWNMARK", submission_kind: kind,
     parent_marking_id: 7, ...extra,
   } });
-  const [path, route, page] = kind === "cover"
-    ? ["/markings/7/covers/new?edit=1", "/markings/:id/covers/new", <CoverEdit />]
-    : ["/contribute?edit=1", "/contribute", <Contribute />];
+  const [path, route] = kind === "cover"
+    ? ["/markings/7/covers/new?edit=1", "/markings/:id/covers/new"]
+    : ["/contribute?edit=1", "/contribute"];
   return render(<TooltipProvider><MemoryRouter initialEntries={[path]}><Routes>
-    <Route path={route} element={page} />
+    <Route path={route} element={<SubmissionWorkflow />} />
     <Route path="/dashboard" element={<div>Saved</div>} />
   </Routes></MemoryRouter></TooltipProvider>);
 }
@@ -81,7 +87,7 @@ it.each(["marking", "cover"] as const)(
   "sends a %s upload's caption and keeps caption keys out of the drop zone",
   async (kind) => {
     const { container } = resumeDraft(kind);
-    await screen.findByRole("button", { name: /save as draft/i }, { timeout: 5000 });
+    await screen.findByRole("button", { name: /save draft/i }, { timeout: 5000 });
     const picker = container.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(picker, {
       target: { files: [new File(["png"], "strike.png", { type: "image/png" })] },
@@ -95,7 +101,7 @@ it.each(["marking", "cover"] as const)(
     expect(pickerClick).not.toHaveBeenCalled();
 
     fireEvent.change(caption, { target: { value: "Strike on the front " } });
-    fireEvent.click(screen.getByRole("button", { name: /save as draft/i }));
+    fireEvent.click(screen.getByRole("button", { name: /save draft/i }));
     await waitFor(() => expect(createSubmission).toHaveBeenCalled());
     const payload = (createSubmission as jest.Mock).mock.calls[0][0] as FormData;
     expect(JSON.parse(String(payload.get(`${kind}_image_descriptions`)))).toEqual(["Strike on the front"]);
@@ -105,7 +111,7 @@ it.each(["marking", "cover"] as const)(
 // Trello T66 on the Cover form: the turned file replaces the upload and keeps its caption.
 it("sends the rotated copy of a Cover upload in its place", async () => {
   const { container } = resumeDraft("cover");
-  await screen.findByRole("button", { name: /save as draft/i }, { timeout: 5000 });
+  await screen.findByRole("button", { name: /save draft/i }, { timeout: 5000 });
   fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
     target: { files: [new File(["png"], "strike.png", { type: "image/png" })] },
   });
@@ -113,11 +119,11 @@ it("sends the rotated copy of a Cover upload in its place", async () => {
 
   fireEvent.click(screen.getByRole("button", { name: "Rotate image" }));
   fireEvent.load(screen.getByAltText("Image to rotate"));
-  fireEvent.click(screen.getByRole("button", { name: /Turn 90° right/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Turn 90.*right/ }));
   fireEvent.click(screen.getByRole("button", { name: "Save rotation" }));
   await waitFor(() => expect(screen.queryByAltText("Image to rotate")).toBeNull());
 
-  fireEvent.click(screen.getByRole("button", { name: /save as draft/i }));
+  fireEvent.click(screen.getByRole("button", { name: /save draft/i }));
   await waitFor(() => expect(createSubmission).toHaveBeenCalled());
   const payload = (createSubmission as jest.Mock).mock.calls[0][0] as FormData;
   expect((payload.getAll("cover_image") as File[]).map((f) => f.name)).toEqual(["strike-rotated.png"]);
@@ -130,7 +136,7 @@ it("lets a resumed Marking draft change a saved image's caption and sends only t
   });
   const caption = await screen.findByDisplayValue("Back of the cover", {}, { timeout: 5000 });
   fireEvent.change(caption, { target: { value: "Front of the cover " } });
-  fireEvent.click(screen.getByRole("button", { name: /save as draft/i }));
+  fireEvent.click(screen.getByRole("button", { name: /save draft/i }));
   await waitFor(() => expect(createSubmission).toHaveBeenCalled());
   const payload = (createSubmission as jest.Mock).mock.calls[0][0];
   const sent = payload instanceof FormData
@@ -139,27 +145,26 @@ it("lets a resumed Marking draft change a saved image's caption and sends only t
   expect(sent).toEqual({ "/media/va/mine.png": "Front of the cover" });
 });
 
-// The Cover staged on a new-Marking form (T37) captions its images like the Cover form.
-it("sends captions for the Cover staged on a new Marking form", async () => {
-  const { container } = resumeDraft("marking", {
-    pending_cover: { type: "ENV", image_metas: [{ storage_filename: "va/cover.png", image_description: "Old" }] },
+// Resumed Cover drafts caption both newly uploaded and previously saved images.
+it("sends captions for saved and newly uploaded Cover draft images", async () => {
+  const { container } = resumeDraft("cover", {
+    cover_image_metas: [{ storage_filename: "va/cover.png", image_description: "Old" }],
   });
   const saved = await screen.findByDisplayValue("Old", {}, { timeout: 5000 });
   fireEvent.change(saved, { target: { value: "Back " } });
-  fireEvent.change(container.querySelector("#pending-cover-file-input") as HTMLInputElement, {
+  fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
     target: { files: [new File(["png"], "front.png", { type: "image/png" })] },
   });
-  fireEvent.change(container.querySelector("#pending-cover-caption-0") as HTMLInputElement, {
-    target: { value: " Front" },
-  });
+  const captions = await screen.findAllByLabelText("Caption (optional)");
+  fireEvent.change(captions[1], { target: { value: " Front" } });
 
-  fireEvent.click(screen.getByRole("button", { name: /save as draft/i }));
+  fireEvent.click(screen.getByRole("button", { name: /save draft/i }));
   await waitFor(() => expect(createSubmission).toHaveBeenCalled());
   const payload = (createSubmission as jest.Mock).mock.calls[0][0] as FormData;
-  expect((payload.getAll("pending_cover_image") as File[]).map((f) => f.name)).toEqual(["front.png"]);
-  expect(JSON.parse(String(payload.get("pending_cover_image_descriptions")))).toEqual(["Front"]);
-  expect(JSON.parse(String(payload.get("pending_cover_existing_image_descriptions")))).toEqual({
-    "va/cover.png": "Back",
+  expect((payload.getAll("cover_image") as File[]).map((f) => f.name)).toEqual(["front.png"]);
+  expect(JSON.parse(String(payload.get("cover_image_descriptions")))).toEqual(["Front"]);
+  expect(JSON.parse(String(payload.get("existing_image_descriptions")))).toEqual({
+    "/media/va/cover.png": "Back",
   });
 });
 

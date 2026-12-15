@@ -14,22 +14,22 @@ submissions. The importer's own --truncate handles the 14 catalog tables;
 this command only clears the non-catalog submission rows that would otherwise
 dangle once the catalog is re-imported.
 
-What is WIPED (6 tables, all rows):
+What is WIPED (7 tables, all rows, plus nulling CatalogSourceItem.submission):
     SubmissionTransactions   submission / moderation audit log
     MarkingVersions          marking snapshot history
     CoverVersions            cover snapshot history
     marking_recycle_bin      soft-deleted markings
     cover_recycle_bin        soft-deleted covers
-    Submissions            pending / draft / approved submissions
+    submission_recycle_bin   archived submissions
+    Submissions              pending / draft / approved submissions
 
-What is PRESERVED:
+What is PRESERVED by wipe_user_data itself:
     * the 14 ASCC catalog tables (handled by import_ascc_bundle --truncate)
     * auth Users / Groups (use backup_auth / restore_auth to manage those)
-    * Collections + CollectionAssignments -- editor curation config tied to the
-      preserved Users. Each Collection wraps one Region (OneToOne); since the
-      importer re-inserts Regions under their stable CSV-driven ids, the
-      Collections (and the assignments pointing at them) stay consistent across
-      a --truncate re-import.
+    * Collections + CollectionAssignments -- untouched by wipe_user_data, but
+      NOTE that `import_ascc_bundle --truncate` DOES clear Collections and
+      CollectionAssignments before recreating default Collections, so run
+      backup_auth / restore_auth around a `--truncate` reload.
     * FAQEntries (admin-authored public site content)
 
 Usage:
@@ -41,7 +41,9 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
 
 from common.models import (
+    CatalogSourceItem,
     Submission,
+    SubmissionRecycleBin,
     CoverRecycleBin,
     CoverVersion,
     MarkingRecycleBin,
@@ -62,6 +64,7 @@ WIPE_ORDER = (
     CoverVersion,
     MarkingRecycleBin,
     CoverRecycleBin,
+    SubmissionRecycleBin,
     Submission,
 )
 
@@ -118,6 +121,9 @@ class Command(BaseCommand):
                     if is_mysql:
                         cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
                     try:
+                        CatalogSourceItem.objects.filter(
+                            submission__isnull=False
+                        ).update(submission=None)
                         for model in WIPE_ORDER:
                             table = model._meta.db_table
                             # Raw DELETE (not TRUNCATE) so it stays inside the

@@ -127,13 +127,6 @@ export interface ColorOption {
   label: string;
 }
 
-export interface FilterOptions {
-  colors: ColorOption[];
-  states?: { value: string; label: string }[];
-  types?: { value: string; label: string }[];
-  valuations?: { value: string; label: string }[];
-}
-
 /**
  * Returns the current Django csrftoken cookie value, or null if unset.
  * Browsers strip the cookie from client-side reads when it is set with
@@ -164,16 +157,5 @@ export async function ensureCsrfToken(): Promise<string | null> {
   }
   return getCsrfTokenFromCookie();
 }
-
-// API functions
-export const fetchColorOptions = async (): Promise<ColorOption[]> => {
-  const response = await apiClient.get<ColorOption[]>('/filters/colors');
-  return response.data;
-};
-
-export const fetchFilterOptions = async (): Promise<FilterOptions> => {
-  const response = await apiClient.get<FilterOptions>('/filters');
-  return response.data;
-};
 
 export default apiClient;

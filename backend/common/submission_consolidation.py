@@ -16,62 +16,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Iterable
 
+from django.db.models import Q
+
 from common.models import Submission, Cover, Marking, SubmissionTransaction
+from common.submission_payload import (
+    is_cover_payload as _is_cover_payload,
+    parse_positive_int as _parse_positive_int,
+)
 
 
 @dataclass(frozen=True)
 class SubmissionTarget:
     kind: str
     id: int
-
-
-def _parse_positive_int(value) -> int | None:
-    if value in (None, ""):
-        return None
-    try:
-        parsed = int(value)
-    except (TypeError, ValueError):
-        return None
-    return parsed if parsed > 0 else None
-
-
-def _is_cover_payload(submitted_data: dict) -> bool:
-    kind = str(
-        submitted_data.get("submission_kind")
-        or submitted_data.get("submissionKind")
-        or ""
-    ).strip().lower()
-    if kind == "cover":
-        return True
-    if kind == "marking":
-        return False
-    type_value = str(submitted_data.get("type") or "").strip().upper()
-    if type_value in {"TOWNMARK", "RATEMARK", "AUXMARK"}:
-        return False
-    parent = (
-        submitted_data.get("parent_marking_id")
-        or submitted_data.get("parentMarkingId")
-        or submitted_data.get("marking_id")
-        or submitted_data.get("markingId")
-    )
-    has_parent = _parse_positive_int(parent) is not None
-    has_cover_type = type_value in Cover.COVER_TYPE_CODES
-    has_cover_date = bool(
-        str(
-            submitted_data.get("cover_date")
-            or submitted_data.get("coverDate")
-            or ""
-        ).strip()
-    )
-    has_cover_date = has_cover_date or any(
-        submitted_data.get(key) not in (None, "")
-        for key in ("cover_date_year", "cover_date_month", "cover_date_day")
-    )
-    has_cover_date = has_cover_date or str(
-        submitted_data.get("cover_date_unknown") or ""
-    ).strip().lower() in {"true", "1", "yes", "on"}
-    has_town = bool(str(submitted_data.get("town") or "").strip())
-    return has_parent and (has_cover_type or has_cover_date) and not has_town
 
 
 def _first_positive_int(submitted_data: dict, keys: Iterable[str]) -> int | None:
@@ -89,16 +46,19 @@ def submission_target(submission: Submission) -> SubmissionTarget | None:
         else {}
     )
     if _is_cover_payload(submitted_data):
-        cover_id = _first_positive_int(
-            submitted_data,
-            (
-                "cover_id",
-                "coverId",
-                "edit_cover_id",
-                "editCoverId",
-                "materialized_cover_id",
-                "materializedCoverId",
-            ),
+        cover_id = (
+            _parse_positive_int(submission.cover_id)
+            or _first_positive_int(
+                submitted_data,
+                (
+                    "cover_id",
+                    "coverId",
+                    "edit_cover_id",
+                    "editCoverId",
+                    "materialized_cover_id",
+                    "materializedCoverId",
+                ),
+            )
         )
         if cover_id is None:
             return None
@@ -167,8 +127,40 @@ def consolidate_superseded_submissions(
         return 0
 
     target_obj = _target_object(resolved)
+    tid_int, tid_str = resolved.id, str(resolved.id)
+    if resolved.kind == "marking":
+        target_q = Q(marking_id=tid_int)
+        for key in (
+            "edit_marking_id",
+            "editMarkingId",
+            "original_marking_id",
+            "originalMarkingId",
+            "marking_id",
+            "markingId",
+        ):
+            target_q |= Q(**{f"submitted_data__{key}": tid_int}) | Q(
+                **{f"submitted_data__{key}": tid_str}
+            )
+    else:
+        target_q = Q(cover_id=tid_int)
+        for key in (
+            "cover_id",
+            "coverId",
+            "edit_cover_id",
+            "editCoverId",
+            "materialized_cover_id",
+            "materializedCoverId",
+        ):
+            target_q |= Q(**{f"submitted_data__{key}": tid_int}) | Q(
+                **{f"submitted_data__{key}": tid_str}
+            )
+
     candidates = (
-        Submission.objects.filter(contributor=current.contributor, catalog_source__isnull=True)
+        Submission.objects.filter(
+            contributor=current.contributor,
+            catalog_source__isnull=True,
+        )
+        .filter(target_q)
         .exclude(pk=current.pk)
         .exclude(status=Submission.STATUS_DRAFT)
         .order_by("modified_date", "pk")

@@ -5,7 +5,6 @@
 import os
 import sys
 
-from datetime import datetime
 from pathlib import Path
 
 from decouple import config
@@ -39,7 +38,7 @@ REPO_ROOT = BASE_DIR.parent
 SECRET_KEY = config("DJANGO_SECRET_KEY")
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = config("DEBUG", default=True, cast=bool)
+DEBUG = config("DEBUG", default=False, cast=bool)
 TESTING = "test" in sys.argv or "PYTEST_VERSION" in os.environ
 
 if TESTING:
@@ -118,8 +117,8 @@ INSTALLED_APPS = [
 
     "common.apps.CommonConfig",
 ]
-if not TESTING:
-    # django_debug_toolbar cannot be present in automated testing
+if DEBUG and not TESTING:
+    # django_debug_toolbar is dev-only and cannot be present in automated testing
     INSTALLED_APPS = [
         *INSTALLED_APPS,
         "debug_toolbar"
@@ -139,8 +138,8 @@ MIDDLEWARE = [
     "allauth.account.middleware.AccountMiddleware",
     "reversion.middleware.RevisionMiddleware",
 ]
-if not TESTING:
-    # django_debug_toolbar cannot be present in automated testing
+if DEBUG and not TESTING:
+    # django_debug_toolbar is dev-only and cannot be present in automated testing
     MIDDLEWARE = [
         "debug_toolbar.middleware.DebugToolbarMiddleware",
         *MIDDLEWARE
@@ -356,11 +355,8 @@ _file_handler_config = {}
 if _use_file_handler:
     _log_handlers.append("file")
     _file_handler_config["file"] = {
-        "class": "logging.handlers.TimedRotatingFileHandler",
+        "class": "logging.handlers.WatchedFileHandler",
         "filename": str(LOG_PATH),
-        "when": "midnight",
-        "interval": 1,
-        "backupCount": 30,
         "formatter": "verbose",
         "encoding": "utf-8",
     }
@@ -396,7 +392,7 @@ LOGGING = {
         },
         "common": {
             "handlers": _log_handlers,
-            "level": "DEBUG",
+            "level": DJANGO_LOG_LEVEL,
             "propagate": False,
         },
     },
@@ -405,31 +401,34 @@ LOGGING = {
 # CORS (adjust for frontend). Session auth requires credentials.
 CORS_ALLOW_CREDENTIALS = True
 CORS_EXPOSE_HEADERS = ["X-Request-ID"]
-# 8080 = common dev port; 5173 = Vite default
+# 8080 = common dev port; 5173 = Vite default. Allowed only when DEBUG=True.
+_dev_origins = (
+    [
+        "http://localhost:8080",
+        "http://localhost:8000",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
+    if DEBUG
+    else []
+)
 CORS_ALLOWED_ORIGINS = [
-    "http://localhost:8080",
-    "http://localhost:8000",
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
+    *_dev_origins,
     *(f"https://{host}" for host in SERVED_HOSTNAMES),
 ]
 
 # CSRF: allow frontend origins so cookie-based auth works with same-host.
 CSRF_TRUSTED_ORIGINS = [
-    "http://localhost:8080",
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-    "http://localhost:8000",
+    *_dev_origins,
     *(f"https://{host}" for host in SERVED_HOSTNAMES),
 ]
 
 # Security Settings (for production)
-if not DEBUG:
+if not DEBUG and not TESTING:
     SECURE_SSL_REDIRECT = True
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
-    SECURE_BROWSER_XSS_FILTER = True
     SECURE_CONTENT_TYPE_NOSNIFF = True
     X_FRAME_OPTIONS = "DENY"
     SECURE_HSTS_SECONDS = 31536000

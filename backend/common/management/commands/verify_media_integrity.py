@@ -67,7 +67,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        media_root = Path(options["media_root"] or settings.MEDIA_ROOT)
+        media_root = Path(options["media_root"] or settings.MEDIA_ROOT).resolve()
         if not media_root.is_dir():
             raise CommandError(f"Not a directory: {media_root}")
 
@@ -89,8 +89,17 @@ class Command(BaseCommand):
         )
 
         for storage_filename, rows in sorted(by_file.items()):
-            path = media_root / storage_filename
-            if not path.is_file():
+            rel = Path(storage_filename)
+            if rel.is_absolute() or ".." in rel.parts or "\\" in storage_filename:
+                missing.append(
+                    {
+                        "storage_filename": storage_filename,
+                        "image_ids": [r.image_id for r in rows],
+                    }
+                )
+                continue
+            path = (media_root / rel).resolve()
+            if not path.is_relative_to(media_root) or not path.is_file():
                 missing.append(
                     {
                         "storage_filename": storage_filename,
@@ -101,7 +110,7 @@ class Command(BaseCommand):
 
             actual_size = path.stat().st_size
             for row in rows:
-                if row.file_size_bytes and row.file_size_bytes != actual_size:
+                if row.file_size_bytes is not None and row.file_size_bytes != actual_size:
                     size_drift.append(
                         {
                             "storage_filename": storage_filename,
@@ -126,7 +135,7 @@ class Command(BaseCommand):
 
         referenced = set(by_file)
         on_disk = {
-            str(p.relative_to(media_root))
+            p.relative_to(media_root).as_posix()
             for p in media_root.rglob("*")
             # Same exclusions the backup rsync uses, so "orphan" means the same
             # thing here as it does in a snapshot.

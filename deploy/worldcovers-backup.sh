@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# worldcovers-backup — nightly verified database + media snapshot.
+# worldcovers-backup -- nightly verified database + media snapshot.
 # Installed to /usr/local/sbin/worldcovers-backup by deploy/install-backup.sh.
 #
 #   worldcovers-backup --scheduled        # nightly: verify -> publish -> prune
@@ -33,7 +33,7 @@ ZSTD_LEVEL="${WOCO_ZSTD_LEVEL:-19}"
 LOCK_WAIT="${WOCO_LOCK_WAIT:-1800}"
 
 # `sudo -u wocod worldcovers-backup ...` inherits the CALLER's working
-# directory, which wocod typically cannot read (e.g. /home/reese, mode 0750).
+# directory, which wocod typically cannot read (e.g. a user home, mode 0750).
 # GNU find then aborts with "Failed to restore initial working directory" after
 # it has already done its work. Resolve $0 first, then move somewhere every user
 # can read. The systemd unit sets WorkingDirectory=, so this only bites the
@@ -216,6 +216,12 @@ if [[ "$MODE" == "select-prunable" ]]; then
   exit 0
 fi
 
+[[ "$DB_NAME" =~ ^[A-Za-z0-9_]+$ ]] || die "invalid database name: $DB_NAME"
+
+if [[ "$MODE" == "scheduled" && -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+  die "--scheduled may not be invoked via operator sudo (use --tag or systemd)"
+fi
+
 if [[ "$MODE" == "tag" ]]; then
   [[ -n "$TAG" ]] || die "--tag requires a slug"
   # Strict slug: this script is reachable over a NOPASSWD sudo grant, and the
@@ -274,6 +280,8 @@ verify_snapshot() {
 
 if [[ "$MODE" == "verify" ]]; then
   [[ -n "$VERIFY_TARGET" ]] || die "--verify-only requires a snapshot name"
+  [[ "$VERIFY_TARGET" =~ ^[A-Za-z0-9._-]+$ && "$VERIFY_TARGET" != "." && "$VERIFY_TARGET" != ".." ]] \
+    || die "invalid snapshot name: $VERIFY_TARGET"
   d="$DEST/snapshots/$VERIFY_TARGET"
   [[ -d "$d" ]] || die "no such snapshot: $VERIFY_TARGET"
   if msg="$(verify_snapshot "$d")"; then
@@ -346,6 +354,7 @@ TABLE_COUNT="${#TABLES[@]}"
 
 COUNT_SQL=""
 for t in "${TABLES[@]}"; do
+  [[ "$t" =~ ^[A-Za-z0-9_]+$ ]] || die "unsafe table identifier: $t"
   COUNT_SQL+="SELECT '$t', COUNT(*) FROM \`$t\` UNION ALL "
 done
 COUNT_SQL="${COUNT_SQL% UNION ALL }"

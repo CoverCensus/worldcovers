@@ -15,6 +15,7 @@ export const SUBMISSION_LABELS = {
     submitCover: "Submit Cover",
     submitNewCover: "Submit New Cover",
     submitEditToCover: "Submit Edit to Cover",
+    submitBatch: "Submit Batch",
     // Start a NEW Submission from an existing Entry's fields (Trello T44).
     createSimilarMarking: "Create Similar Marking",
     createSimilarCover: "Create Similar Cover",
@@ -24,6 +25,7 @@ export const SUBMISSION_LABELS = {
     // read as a choice; contributors keep the mode-specific label above.
     submitForReview: "Submit for Review",
     submitAndApprove: "Submit & Approve",
+    submitAndApproveAll: "Submit & Approve All",
     saveDraft: "Save Draft",
   },
 } as const;

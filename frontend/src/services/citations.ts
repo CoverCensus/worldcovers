@@ -3,7 +3,7 @@
  * Links a ReferenceWork to a subject (Cover or Marking) with a
  * free-form `citation_detail` string.
  */
-import apiClient, { ensureCsrfToken } from "@/lib/api";
+import { fetchAllPages } from "@/lib/apiHelpers";
 
 /** Subject polymorphic discriminator (v2 model) */
 export type CitationSubjectType = "COVER" | "MARKING";
@@ -38,31 +38,6 @@ export interface CitationRecord {
   citationDetail: string;
   createdDate: string;
   modifiedDate: string;
-}
-
-function mapApiResultToRecord(item: CitationApiResultItem): CitationRecord {
-  return {
-    id: item.citation_id,
-    referenceWorkId: item.reference_work_id,
-    subjectId: item.subject_id,
-    subjectType: item.subject_type,
-    catalogNumber: typeof item.catalog_number === "string" ? item.catalog_number : "",
-    citationDetail: item.citation_detail,
-    createdDate: item.created_date,
-    modifiedDate: item.modified_date,
-  };
-}
-
-/**
- * Fetches citations from GET /citations/.
- */
-export async function getCitations(): Promise<CitationRecord[]> {
-  const res = await apiClient.get<CitationApiResponse>("/citations/");
-  const data = res.data;
-  if (!Array.isArray(data.results)) {
-    throw new Error("Citations API: invalid response (missing results array)");
-  }
-  return data.results.map(mapApiResultToRecord);
 }
 
 /** Polymorphic subject type accepted by v2 Citation rows. */
@@ -107,72 +82,16 @@ export async function listCitationsForSubject(params: {
   subjectType: WritableCitationSubjectType;
   subjectId: number;
 }): Promise<CitationSubjectRow[]> {
-  const rows: CitationSubjectRow[] = [];
-  let next: string | null = "/citations/";
-  while (next) {
-    const res = await apiClient.get<{ results?: unknown[]; next: string | null }>(next, {
-      params: {
-        subject_type: params.subjectType,
-        subject_id: params.subjectId,
-      },
-    });
-    if (!Array.isArray(res.data?.results)) {
-      throw new Error("Citations API: invalid response (missing results array)");
-    }
-    for (const raw of res.data.results) {
-      const row = mapCitationSubjectRow(raw);
-      if (!row) throw new Error("Citations API: invalid Citation");
-      rows.push(row);
-    }
-    next = res.data.next;
-  }
-  return rows;
-}
-
-export async function createCitationSubject(params: {
-  referenceWorkId: number;
-  subjectType: WritableCitationSubjectType;
-  subjectId: number;
-  catalogNumber?: string;
-  citationDetail: string;
-}): Promise<CitationSubjectRow | null> {
-  try {
-    await ensureCsrfToken();
-    const res = await apiClient.post("/citations/", {
-      reference_work: params.referenceWorkId,
+  const rawRows = await fetchAllPages<unknown>("/citations/", {
+    params: {
       subject_type: params.subjectType,
       subject_id: params.subjectId,
-      catalog_number: params.catalogNumber ?? "",
-      citation_detail: params.citationDetail,
-    });
-    return mapCitationSubjectRow(res.data);
-  } catch {
-    return null;
-  }
-}
-
-export async function updateCitationSubject(
-  id: number,
-  citationDetail: string,
-  catalogNumber?: string,
-): Promise<boolean> {
-  try {
-    await ensureCsrfToken();
-    const body: Record<string, string> = { citation_detail: citationDetail };
-    if (catalogNumber !== undefined) body.catalog_number = catalogNumber;
-    await apiClient.patch(`/citations/${id}/`, body);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export async function deleteCitationSubject(id: number): Promise<boolean> {
-  try {
-    await ensureCsrfToken();
-    await apiClient.delete(`/citations/${id}/`);
-    return true;
-  } catch {
-    return false;
-  }
+    },
+    label: "Citations API",
+  });
+  return rawRows.map((raw) => {
+    const row = mapCitationSubjectRow(raw);
+    if (!row) throw new Error("Citations API: invalid Citation");
+    return row;
+  });
 }

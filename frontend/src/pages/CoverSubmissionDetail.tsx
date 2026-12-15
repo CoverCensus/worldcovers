@@ -2,7 +2,8 @@ import { SubmissionDataNotice } from "@/components/SubmissionDataNotice";
 import { type SubmittedData } from "@/lib/submission";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { CheckCircle, ExternalLink, Loader2, MessageSquare, Pencil, Trash2, XCircle } from "lucide-react";
+import { CheckCircle, ExternalLink, Info, Loader2, MessageSquare, Pencil, Trash2, XCircle } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -14,6 +15,11 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { AssociatedMarkingPreviewCard } from "@/components/entry-detail/AssociatedMarkingPreviewCard";
+import {
+  BatchBadge,
+  BatchLinksCard,
+} from "@/components/entry-detail/BatchLinksCard";
+import { findNextPendingBatchSubmission } from "@/lib/batchNavigation";
 import { EntryAssociatedThumbnailsCard } from "@/components/entry-detail/EntryAssociatedThumbnailsCard";
 import { EntryCitationsCard } from "@/components/entry-detail/EntryCitationsCard";
 import { EntryDetailLayout } from "@/components/entry-detail/EntryDetailLayout";
@@ -35,7 +41,7 @@ import { CARRIED_OVER_LABEL,
 } from "@/lib/coverFromImageHandoff";
 import { dashboardHref, dashboardHrefForTab } from "@/lib/dashboardParams";
 import { coverTypeLabel as sharedCoverTypeLabel } from "@/lib/coverTypes";
-import { readReturnTo } from "@/lib/returnTo";
+import { readReturnTo, withReturnTo } from "@/lib/returnTo";
 import {
   coverSubmissionDisplayName,
   isCoverSubmissionData,
@@ -317,11 +323,20 @@ export default function CoverSubmissionDetail({ initialSubmission = null }: Cove
       setCatalogCode(sd.catalog_code);
       return;
     }
-    if (parentMarkingId == null) return;
     let cancelled = false;
     setCatalogCodeLoading(true);
     setCatalogCodeError(null);
-    getDirectCatalogCodeSuggestion({ subjectType: "COVER", markingId: parentMarkingId })
+    const request =
+      parentMarkingId != null
+        ? getDirectCatalogCodeSuggestion({ subjectType: "COVER", markingId: parentMarkingId })
+        : getDirectCatalogCodeSuggestion({
+            subjectType: "COVER",
+            state: typeof sd.state === "string" ? sd.state : undefined,
+            referenceWorkIds: Array.isArray(sd.reference_work_ids)
+              ? (sd.reference_work_ids as number[])
+              : undefined,
+          });
+    request
       .then((suggestion) => {
         if (!cancelled) setCatalogCode(suggestion.catalogCode);
       })
@@ -336,7 +351,15 @@ export default function CoverSubmissionDetail({ initialSubmission = null }: Cove
     return () => {
       cancelled = true;
     };
-  }, [submissionId, canReview, parentMarkingId, sd.requires_catalog_marking, sd.catalog_code]);
+  }, [
+    submissionId,
+    canReview,
+    parentMarkingId,
+    sd.requires_catalog_marking,
+    sd.catalog_code,
+    sd.state,
+    sd.reference_work_ids,
+  ]);
 
   const ensureCatalogCode = async (): Promise<string> => {
     if (!submission) return "";
@@ -385,10 +408,25 @@ export default function CoverSubmissionDetail({ initialSubmission = null }: Cove
             ? `/record/${parentMarkingId}/cover/${result.coverId}`
             : `/covers/${result.coverId}`
           : null;
+      const nextBatchSubmissionId =
+        submission.batchId != null
+          ? await findNextPendingBatchSubmission(submission.batchId, submission.id)
+          : null;
+      const nextBatchPath =
+        nextBatchSubmissionId != null
+          ? withReturnTo(`/submission/${nextBatchSubmissionId}`, returnTo)
+          : null;
       toast({
         title: actionLabel,
         description: "Your comment was saved for the contributor.",
-        action: approvedCoverPath ? (
+        action: nextBatchPath ? (
+          <ToastAction
+            altText="Review the next pending submission in this batch"
+            onClick={() => navigate(nextBatchPath)}
+          >
+            Next in batch
+          </ToastAction>
+        ) : approvedCoverPath ? (
           <ToastAction altText="View the approved cover" onClick={() => navigate(approvedCoverPath)}>
             View cover
           </ToastAction>
@@ -492,6 +530,16 @@ export default function CoverSubmissionDetail({ initialSubmission = null }: Cove
   const showReviewNotes = !!submission.reviewNotes?.trim();
   const showEditorFeedbackCard =
     submission.status !== "pending" || !!(submission.reviewNotes && submission.reviewNotes.trim());
+  const batchLinks = submission.batchLinks ?? [];
+  const hasBatchLinks = batchLinks.length > 0;
+  const hasPendingMarkingLinks = batchLinks.some((link) => {
+    if (link.coverMarkingId != null) return false;
+    const isMarkingSub =
+      link.markingSubmissionId != null || link.markingSummary?.kind === "submission";
+    if (!isMarkingSub) return false;
+    const status = String(link.markingSummary?.status ?? "pending").toLowerCase();
+    return status === "pending" || status === "needs_revision";
+  });
   const associatedMarkingCount = parentMarkingId != null ? 1 : 0;
 
   const openParentMarking = () => {
@@ -522,6 +570,11 @@ export default function CoverSubmissionDetail({ initialSubmission = null }: Cove
       onBack={handleBack}
       backLabel={returnToLabel(returnTo)}
       title="Cover"
+      headerAction={
+        submission.batchId != null ? (
+          <BatchBadge batchId={submission.batchId} isEditor={isStateEditor} />
+        ) : undefined
+      }
       leftColumn={(
         <>
           <EntryImageGalleryCard
@@ -592,6 +645,14 @@ export default function CoverSubmissionDetail({ initialSubmission = null }: Cove
                   />
                   {commentError ? <p className="text-sm text-destructive">{commentError}</p> : null}
                 </div>
+                {hasPendingMarkingLinks && (
+                  <Alert variant="warning" data-testid="pending-markings-notice">
+                    <Info className="h-4 w-4" aria-hidden="true" />
+                    <AlertDescription>
+                      Some associated Markings are still pending review. Approving now publishes this Cover immediately and automatically links each Marking once it is approved.
+                    </AlertDescription>
+                  </Alert>
+                )}
                 <div className="flex flex-wrap gap-2 pt-2">
                   <Button
                     type="button"
@@ -660,14 +721,19 @@ export default function CoverSubmissionDetail({ initialSubmission = null }: Cove
               <div className="flex items-center justify-between gap-3">
                 <CardTitle className="font-heading text-lg">Cover Details</CardTitle>
                 <div className="flex flex-wrap items-center gap-2">
-                  {canContributorEdit && parentMarkingId != null && (
+                  {canContributorEdit && (
                     <Button
                       variant="outline"
                       size="sm"
                       onClick={() =>
-                        navigate(`/record/${parentMarkingId}/cover/new?edit=${submission.id}`, {
-                          state: { from: location.pathname + location.search },
-                        })
+                        navigate(
+                          parentMarkingId != null
+                            ? `/record/${parentMarkingId}/cover/new?edit=${submission.id}`
+                            : `/contribute?edit=${submission.id}`,
+                          {
+                            state: { from: location.pathname + location.search },
+                          },
+                        )
                       }
                       disabled={submitting || deleting}
                     >
@@ -709,7 +775,7 @@ export default function CoverSubmissionDetail({ initialSubmission = null }: Cove
                 type={coverTypeLabel(typeCode)}
                 date={formatCoverDate(sd)}
                 institutionallyOwned={boolLabel(sd.is_institutional)}
-                backstamp={boolLabel(sd.is_backstamp)}
+                backstamp={hasBatchLinks ? "Per associated Marking" : boolLabel(sd.is_backstamp)}
                 description={String(sd.description ?? "")}
               />
               {contributorComment && (
@@ -725,44 +791,54 @@ export default function CoverSubmissionDetail({ initialSubmission = null }: Cove
             </CardContent>
           </Card>
 
-          <Card className="shadow-archival-md">
-            <CardHeader>
-              <CardTitle className="font-heading text-lg">
-                Associated Markings ({associatedMarkingCount})
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4 pt-0">
-              {parentMarkingError && (
-                <p className="text-sm text-destructive rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2">
-                  {parentMarkingError}
-                </p>
-              )}
-              {parentMarking ? (
-                <AssociatedMarkingPreviewCard
-                  marking={parentMarking}
-                  defaultImageUrl={parentMarking.mainImage?.imageUrl ?? null}
-                  onOpenMarking={openParentMarking}
-                />
-              ) : parentMarkingId != null ? (
-                <div className="rounded-md border border-border px-4 py-3">
-                  <Button variant="outline" size="sm" onClick={openParentMarking}>
-                    Open parent marking
-                  </Button>
-                </div>
-              ) : (
-                <p className="text-sm text-muted-foreground">No parent marking linked to this cover submission.</p>
-              )}
-              {createdFromSubmissionId != null && (
-                <p className="text-sm text-muted-foreground" data-testid="created-from-note">
-                  Created when{" "}
-                  <Link to={`/submission/${createdFromSubmissionId}`} className="text-primary underline">
-                    Marking submission #{createdFromSubmissionId}
-                  </Link>{" "}
-                  was approved; the contributor submitted both together.
-                </p>
-              )}
-            </CardContent>
-          </Card>
+          {hasBatchLinks ? (
+            <BatchLinksCard
+              perspective="cover"
+              links={batchLinks}
+              batchId={submission.batchId}
+              isEditor={isStateEditor}
+              returnTo={returnTo}
+            />
+          ) : (
+            <Card className="shadow-archival-md">
+              <CardHeader>
+                <CardTitle className="font-heading text-lg">
+                  Associated Markings ({associatedMarkingCount})
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4 pt-0">
+                {parentMarkingError && (
+                  <p className="text-sm text-destructive rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2">
+                    {parentMarkingError}
+                  </p>
+                )}
+                {parentMarking ? (
+                  <AssociatedMarkingPreviewCard
+                    marking={parentMarking}
+                    defaultImageUrl={parentMarking.mainImage?.imageUrl ?? null}
+                    onOpenMarking={openParentMarking}
+                  />
+                ) : parentMarkingId != null ? (
+                  <div className="rounded-md border border-border px-4 py-3">
+                    <Button variant="outline" size="sm" onClick={openParentMarking}>
+                      Open parent marking
+                    </Button>
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground">No parent marking linked to this cover submission.</p>
+                )}
+                {createdFromSubmissionId != null && (
+                  <p className="text-sm text-muted-foreground" data-testid="created-from-note">
+                    Created when{" "}
+                    <Link to={`/submission/${createdFromSubmissionId}`} className="text-primary underline">
+                      Marking submission #{createdFromSubmissionId}
+                    </Link>{" "}
+                    was approved; the contributor submitted both together.
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+          )}
 
           {referenceWorksError && <p role="alert" className="text-destructive">{referenceWorksError}</p>}
           <EntryCitationsCard

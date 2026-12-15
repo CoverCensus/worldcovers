@@ -20,10 +20,6 @@ export const DATE_FMT_LABELS: Record<DateFmt, string> = {
   YMDD: "Year, month and day date",
 };
 
-/** v2 Marking.date_type values */
-export const DATE_TYPE_VALUES = ["BISHOP MARK", "FRANKLIN MARK", "QUAKER DATE"] as const;
-export type DateType = (typeof DATE_TYPE_VALUES)[number];
-
 /** v2 Marking.impression values */
 export const IMPRESSION_VALUES = ["Normal", "Stencil", "Negative"] as const;
 export type Impression = (typeof IMPRESSION_VALUES)[number];

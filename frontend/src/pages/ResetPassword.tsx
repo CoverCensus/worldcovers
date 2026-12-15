@@ -9,6 +9,7 @@ import { Formik, Form, Field, FormikHelpers } from "formik";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useEffect, useMemo } from "react";
 import { syncCurrentUser } from "@/lib/auth";
+import { validateNewPassword, validatePasswordConfirmation } from "@/lib/passwordRules";
 import { passwordPost } from "@/services/account";
 import { useSiteInfo } from "@/hooks/useSiteInfo";
 import { resolveSiteBrand } from "@/services/site";
@@ -22,30 +23,14 @@ const validateResetPassword = (
   values: ResetPasswordValues
 ): Partial<Record<keyof ResetPasswordValues, string>> => {
   const errors: Partial<Record<keyof ResetPasswordValues, string>> = {};
-
-  if (!values.password) {
-    errors.password = "Password is required";
-  } else if (values.password.length < 8) {
-    errors.password = "Password must be at least 8 characters long";
-  } else {
-    // Strong password: at least one upper, one lower, one digit, one symbol
-    if (!/[A-Z]/.test(values.password)) {
-      errors.password = "Password must include at least one uppercase letter";
-    } else if (!/[a-z]/.test(values.password)) {
-      errors.password = "Password must include at least one lowercase letter";
-    } else if (!/[0-9]/.test(values.password)) {
-      errors.password = "Password must include at least one number";
-    } else if (!/[!@#$%^&*(),.?":{}|<>_\-+=\\[\];'/`~]/.test(values.password)) {
-      errors.password = "Password must include at least one special character";
-    }
-  }
-
-  if (!values.confirmPassword) {
-    errors.confirmPassword = "Please confirm your password";
-  } else if (values.password && values.confirmPassword !== values.password) {
-    errors.confirmPassword = "Passwords do not match";
-  }
-
+  const passwordError = validateNewPassword(values.password, "Password is required");
+  if (passwordError) errors.password = passwordError;
+  const confirmError = validatePasswordConfirmation(
+    values.password,
+    values.confirmPassword,
+    "Please confirm your password",
+  );
+  if (confirmError) errors.confirmPassword = confirmError;
   return errors;
 };
 

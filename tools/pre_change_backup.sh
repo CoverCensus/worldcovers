@@ -46,7 +46,7 @@ Refusing to truncate-import with no backup.
 This operation DELETEs all 14 catalog tables before reloading, and there is no
 dry run for it. Install the backup system first:
 
-  ssh -t reese@<host>
+  ssh -t <operator>@<host>
   sudo /srv/woco/deploy/install-backup.sh
 
 To override anyway (you will not be able to undo this), set:

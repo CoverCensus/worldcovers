@@ -3,18 +3,10 @@
 from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
 
-from common.collection_archive import collection_scope
-from common.collection_removal import delete_contents, remove_transferred_collection
-from common.models import (
-    Collection,
-    Submission,
-    CoverMarking,
-    Marking,
-    PostOffice,
-    Region,
-)
+from common.catalog_package import delete_region_contents
+from common.collection_removal import remove_transferred_collection
+from common.models import Region
 
 
 class Command(BaseCommand):
@@ -26,7 +18,8 @@ class Command(BaseCommand):
         parser.add_argument("--dry-run", action="store_true", help="Report scope and roll back changes.")
         parser.add_argument("--bundle", type=Path, help="Collection bundle to guard source removal.")
         parser.add_argument(
-            "--verification-report", type=Path,
+            "--verification-report",
+            type=Path,
             help="Passing comparison report from the destination instance.",
         )
 
@@ -44,7 +37,9 @@ class Command(BaseCommand):
             return matches[0]
         if not matches:
             raise CommandError(f"No Region found with abbrev={ascii(abbrev)}.")
-        codes = ", ".join(ascii(region.code) if region.code else f"pk={region.pk}" for region in matches)
+        codes = ", ".join(
+            ascii(region.code) if region.code else f"pk={region.pk}" for region in matches
+        )
         raise CommandError(
             f"Region abbrev {ascii(abbrev)} is ambiguous ({codes}); use --region-code."
         )
@@ -62,31 +57,11 @@ class Command(BaseCommand):
                 region, Path(bundle), Path(report), dry_run,
             )
         else:
-            collection = Collection.objects.filter(region=region).first()
-            if collection:
-                scope = collection_scope(collection)
-            else:
-                # Keep the existing prefix selection for imported states
-                # that do not yet have a Collection.
-                offices = set(PostOffice.objects.filter(
-                    code__startswith=f"{region.code}-",
-                ).values_list("pk", flat=True))
-                markings = set(Marking.all_objects.filter(
-                    post_office_id__in=offices,
-                ).values_list("pk", flat=True))
-                scope = {
-                    "regions": {region.pk}, "post_offices": offices, "markings": markings,
-                    "covers": set(CoverMarking.objects.filter(
-                        marking_id__in=markings,
-                    ).values_list("cover_id", flat=True)),
-                    "submissions": set(Submission.objects.filter(
-                        marking_id__in=markings,
-                    ).values_list("pk", flat=True)),
-                }
-            with transaction.atomic():
-                counts = delete_contents(scope)
-                if dry_run:
-                    transaction.set_rollback(True)
+            counts = delete_region_contents(
+                region,
+                dry_run=dry_run,
+                include_region_links=False,
+            )
 
         for label, count in counts:
             self.stdout.write(f"  {label:<32s} count={count:>5d}")

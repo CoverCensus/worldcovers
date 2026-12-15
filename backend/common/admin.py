@@ -19,10 +19,12 @@ from django.contrib import messages
 from import_export import resources, fields
 from import_export.admin import ImportExportModelAdmin
 from import_export.widgets import CharWidget, ForeignKeyWidget, Widget
+from django.db import transaction
 from django.db.models import CharField as DjangoCharField, TextField as DjangoTextField
 from django.utils.dateparse import parse_datetime
 from django.core.exceptions import ValidationError
 
+from common.audit import log_submission_transaction
 from common.auth_resources import (
     CollectionAssignmentResource as AuthCollectionAssignmentResource,
     CollectionResource as AuthCollectionResource,
@@ -77,6 +79,7 @@ class NullableCharWidget(CharWidget):
 from reversion_compare.admin import CompareVersionAdmin
 
 from .models import (
+    CatalogRequestMarking,
     Color,
     Marking,
     MarkingType,
@@ -97,6 +100,9 @@ from .models import (
     Collection,
     CollectionAssignment,
     Submission,
+    SubmissionBatch,
+    SubmissionLink,
+    SubmissionTransaction,
     FAQEntry,
 )
 
@@ -140,15 +146,18 @@ class TimestampedModelAdmin(ReversionImportExportAdmin):
 
 
 class InlineRevisionMixin:
-    """Populate created_by / modified_by on inline objects."""
+    """Populate created_by / modified_by on inline objects and persist changes."""
 
     def save_formset(self, request, form, formset, change):
         instances = formset.save(commit=False)
+        for obj in formset.deleted_objects:
+            obj.delete()
         for obj in instances:
             if hasattr(obj, "created_by") and getattr(obj, "created_by_id", None) is None:
                 obj.created_by = request.user
             if hasattr(obj, "modified_by"):
                 obj.modified_by = request.user
+            obj.save()
         formset.save_m2m()
 
 
@@ -204,7 +213,29 @@ class TimestampedModelResource(resources.ModelResource):
 
 
 class PolymorphicSubjectResourceMixin:
-    """Resolve CSV subject_id codes to DB PKs before import-export matching."""
+    """Resolve CSV subject_id codes to DB PKs on import and codes on export."""
+
+    def before_export(self, queryset, *args, **kwargs):
+        super().before_export(queryset, *args, **kwargs)
+        self._marking_code_by_pk = dict(
+            Marking.all_objects.exclude(code__isnull=True).values_list('pk', 'code')
+        )
+        self._cover_code_by_pk = dict(
+            Cover.all_objects.exclude(code__isnull=True).values_list('pk', 'code')
+        )
+
+    def dehydrate_subject_id(self, obj):
+        if obj.subject_type == 'MARKING':
+            code = getattr(self, '_marking_code_by_pk', {}).get(obj.subject_id)
+            if code is None:
+                code = Marking.all_objects.filter(pk=obj.subject_id).values_list('code', flat=True).first()
+            return code or obj.subject_id
+        if obj.subject_type == 'COVER':
+            code = getattr(self, '_cover_code_by_pk', {}).get(obj.subject_id)
+            if code is None:
+                code = Cover.all_objects.filter(pk=obj.subject_id).values_list('code', flat=True).first()
+            return code or obj.subject_id
+        return obj.subject_id
 
     def before_import(self, dataset, **kwargs):
         super().before_import(dataset, **kwargs)
@@ -414,35 +445,6 @@ class CitationResource(PolymorphicSubjectResourceMixin, TimestampedModelResource
         import_id_fields = ['reference_work', 'subject_type', 'subject_id', 'catalog_number', 'citation_detail']
 
 
-class CollectionAssignmentResource(resources.ModelResource):
-    user = fields.Field(
-        column_name='user',
-        attribute='user',
-        widget=ForeignKeyWidget(User, 'id'),
-    )
-    collection = fields.Field(
-        column_name='collection',
-        attribute='collection',
-        widget=ForeignKeyWidget(Collection, 'id'),
-    )
-
-    class Meta:
-        model = CollectionAssignment
-        import_id_fields = ['id']
-
-
-class CollectionResource(resources.ModelResource):
-    region = fields.Field(
-        column_name='region',
-        attribute='region',
-        widget=ForeignKeyWidget(Region, 'id'),
-    )
-
-    class Meta:
-        model = Collection
-        import_id_fields = ['id']
-
-
 class FAQEntryResource(TimestampedModelResource):
     class Meta(TimestampedModelResource.Meta):
         model = FAQEntry
@@ -516,16 +518,6 @@ class MarkingAdmin(InlineRevisionMixin, TimestampedModelAdmin):
     )
 
 
-class CatalogRequestMarking(Marking):
-    """Proxy that scopes the Marking changelist to user-contributed entries
-    awaiting / under editorial review."""
-
-    class Meta:
-        proxy = True
-        verbose_name = 'Catalog request'
-        verbose_name_plural = 'Catalog requests'
-
-
 @admin.register(CatalogRequestMarking)
 class CatalogRequestMarkingAdmin(MarkingAdmin):
     """Admin view restricted to Markings linked to a Submission row."""
@@ -586,7 +578,7 @@ class CoverMarkingForCoverInline(admin.TabularInline):
 
 
 @admin.register(Cover)
-class CoverAdmin(TimestampedModelAdmin):
+class CoverAdmin(InlineRevisionMixin, TimestampedModelAdmin):
     # DateSeen is polymorphic (subject_type/subject_id) and no longer carries
     # an FK to Cover, so it cannot be edited via TabularInline here. Manage
     # DateSeen rows through the standalone DateSeenAdmin, filtering by
@@ -670,14 +662,6 @@ class PostcoverAdmin(InlineRevisionMixin, TimestampedModelAdmin):
 
 
 # ========== USER ADMIN ==========
-
-class CollectionAssignmentInline(admin.TabularInline):
-    model = CollectionAssignment
-    extra = 0
-    raw_id_fields = ['collection']
-    verbose_name = 'Collection assignment'
-    verbose_name_plural = 'Collection assignments'
-
 
 class EmailAddressInline(admin.TabularInline):
     model = EmailAddress
@@ -804,7 +788,7 @@ class CollectionUserChangeForm(DjangoUserAdmin.form):
 
     def save_m2m(self):
         super().save_m2m()
-        self._save_collections()
+        self._save_collections(request_user=getattr(self, "_request_user", None))
         self._save_role_groups()
 
     class Media:
@@ -828,11 +812,8 @@ class CustomUserAdmin(DjangoUserAdmin):
     inlines = [EmailAddressInline]
 
     def save_related(self, request, form, formsets, change):
+        form._request_user = request.user
         super().save_related(request, form, formsets, change)
-        if hasattr(form, '_save_collections'):
-            form._save_collections(request_user=request.user)
-        if hasattr(form, '_save_role_groups'):
-            form._save_role_groups()
 
     _base_fieldsets = list(DjangoUserAdmin.fieldsets)
     try:
@@ -851,12 +832,44 @@ class CustomUserAdmin(DjangoUserAdmin):
 
 # ========== SUBMISSION ADMIN ==========
 
+@admin.register(SubmissionBatch)
+class SubmissionBatchAdmin(TimestampedModelAdmin):
+    list_display = ["id", "contributor", "status", "created_date", "modified_date"]
+    list_filter = ["status"]
+    search_fields = ["contributor__username", "notes"]
+    readonly_fields = ["created_date", "modified_date", "created_by", "modified_by"]
+
+
+@admin.register(SubmissionLink)
+class SubmissionLinkAdmin(TimestampedModelAdmin):
+    list_display = [
+        "id",
+        "batch",
+        "cover_submission",
+        "cover",
+        "marking_submission",
+        "marking",
+        "is_backstamp",
+        "cover_marking",
+    ]
+    list_filter = ["is_backstamp"]
+    raw_id_fields = [
+        "batch",
+        "cover_submission",
+        "cover",
+        "marking_submission",
+        "marking",
+        "cover_marking",
+    ]
+    readonly_fields = ["created_date", "modified_date", "created_by", "modified_by"]
+
+
 @admin.register(Submission)
-class SubmissionAdmin(CompareVersionAdmin):
-    list_display = ["id", "contributor", "status", "get_state", "get_town", "reviewer", "created_date"]
+class SubmissionAdmin(TimestampedModelAdmin):
+    list_display = ["id", "contributor", "batch", "status", "get_state", "get_town", "reviewer", "created_date"]
     list_filter = ["status"]
     search_fields = ["contributor__username", "submitted_data"]
-    readonly_fields = ["created_date", "modified_date", "created_by", "modified_by", "marking"]
+    readonly_fields = ["created_date", "modified_date", "created_by", "modified_by", "marking", "cover"]
     actions = ["reject_submissions"]
 
     def get_state(self, obj):
@@ -873,10 +886,22 @@ class SubmissionAdmin(CompareVersionAdmin):
         for contrib in queryset:
             if contrib.status != Submission.STATUS_PENDING:
                 continue
-            contrib.status = Submission.STATUS_REJECTED
-            contrib.reviewer = request.user
-            contrib.modified_by = request.user
-            contrib.save(update_fields=["status", "reviewer", "modified_date", "modified_by"])
+            with transaction.atomic():
+                before_submission = dict(contrib.submitted_data or {})
+                contrib.status = Submission.STATUS_REJECTED
+                contrib.reviewer = request.user
+                contrib.modified_by = request.user
+                contrib.save(update_fields=["status", "reviewer", "modified_date", "modified_by"])
+                log_submission_transaction(
+                    action=SubmissionTransaction.ACTION_REJECT,
+                    actor=request.user,
+                    submission=contrib,
+                    marking=contrib.marking,
+                    source=SubmissionTransaction.SOURCE_ADMIN,
+                    before_payload=before_submission,
+                    after_payload=before_submission,
+                    extra_payload={"review_notes": contrib.review_notes or ""},
+                )
             rejected += 1
         if rejected:
             self.message_user(

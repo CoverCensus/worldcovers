@@ -50,10 +50,24 @@ NATURAL_KEYS = {
     "common.image": ("subject_type", "subject_id", "storage_filename"),
     "common.citation": ("subject_type", "subject_id", "reference_work", "catalog_number", "citation_detail"),
     "common.dateseen": ("subject_type", "subject_id", "date_year", "date_month", "date_day", "granularity"),
-    "common.covervaluation": ("cover", "appraisal_date", "amt"),
+    "common.covervaluation": ("cover", "appraisal_date"),
     "reversion.revision": ("date_created", "user", "comment"),
     "reversion.version": ("revision", "content_type", "object_id", "db", "format"),
 }
+
+SHARED_LOOKUP_MODELS = frozenset({
+    "common.color",
+    "common.shape",
+    "common.lettering",
+    "common.region",
+    "common.referencework",
+})
+AUDIT_FIELDS = frozenset({
+    "created_date",
+    "modified_date",
+    "created_by_id",
+    "modified_by_id",
+})
 
 
 class UnresolvedReference(Exception):
@@ -163,8 +177,11 @@ def normalized(value: Any) -> Any:
 
 def compare_record(obj: models.Model, fields: dict[str, Any], key: str) -> None:
     differences = []
+    label = obj._meta.label_lower
     for name, expected in fields.items():
-        if obj._meta.label_lower == "common.marking" and name in DERIVED_FIELDS:
+        if label == "common.marking" and name in DERIVED_FIELDS:
+            continue
+        if label in SHARED_LOOKUP_MODELS and name in AUDIT_FIELDS:
             continue
         actual = getattr(obj, name)
         if name == "serialized_data":

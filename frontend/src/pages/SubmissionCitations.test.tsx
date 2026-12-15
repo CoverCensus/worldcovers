@@ -2,8 +2,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import Contribute from "./Contribute";
-import CoverEdit from "./CoverEdit";
+import SubmissionWorkflow from "./SubmissionWorkflow";
 import { createSubmission, getSubmission } from "@/services/submissions";
 import { getReferenceWorks } from "@/services/referenceWorks";
 import { getMarkingByIdRaw } from "@/services/markings";
@@ -26,16 +25,29 @@ jest.mock("@/services/submissions", () => ({
   getSubmission: jest.fn(), createSubmission: jest.fn(),
   listSubmissions: jest.fn().mockResolvedValue({ items: [] }),
 }));
+jest.mock("@/services/submissionBatches", () => ({
+  createSubmissionBatch: jest.fn().mockResolvedValue({ id: 100, status: "draft", notes: "", submissions: [], links: [] }),
+  updateSubmissionBatch: jest.fn().mockResolvedValue({ id: 100, status: "draft", notes: "", submissions: [], links: [] }),
+  getSubmissionBatch: jest.fn(),
+  submitSubmissionBatch: jest.fn(),
+}));
+jest.mock("@/services/covers", () => ({
+  getCoverById: jest.fn().mockResolvedValue({
+    id: 9, code: "C-9", type: "FC", datesSeen: [], description: "",
+    isInstitutional: false, displaySubmitterName: false, canChangeSubmitterName: true,
+  }),
+}));
 jest.mock("@/services/referenceWorks", () => ({
   ...jest.requireActual("@/services/referenceWorks"), getReferenceWorks: jest.fn(),
 }));
 jest.mock("@/services/citations", () => ({ listCitationsForSubject: jest.fn() }));
 jest.mock("@/services/markings", () => ({
   ...jest.requireActual("@/services/markings"),
-  getMarkingByIdRaw: jest.fn(),
+  getMarkingByIdRaw: jest.fn().mockResolvedValue(null),
   routingStateFromMarkingRecord: () => "VA",
   getMarkingById: jest.fn().mockResolvedValue({ id: 7, state: "Virginia", stateAbbrev: "VA" }),
   getMarkingCovers: jest.fn().mockResolvedValue({ covers: [{ id: 9, coverDetails: { id: 9, datesSeen: [] } }] }),
+  getCoverMarkingsByCover: jest.fn().mockResolvedValue({ links: [], error: null }),
   getImagesForSubject: jest.fn().mockResolvedValue([]),
   normalizeImageUrl: (value: string) => value,
 }));
@@ -52,12 +64,12 @@ beforeAll(() => {
 beforeEach(() => {
   jest.clearAllMocks();
   (getReferenceWorks as jest.Mock).mockResolvedValue(refs);
-  (createSubmission as jest.Mock).mockResolvedValue({ id: 1 });
+  (createSubmission as jest.Mock).mockResolvedValue({ submissionId: 1 });
 });
 
-function open(path: string, route: string, page: React.ReactNode) {
+function open(path: string, route: string) {
   return render(<TooltipProvider><MemoryRouter initialEntries={[path]}><Routes>
-    <Route path={route} element={page} />
+    <Route path={route} element={<SubmissionWorkflow />} />
     <Route path="/dashboard" element={<div>Saved</div>} />
     <Route path="/record/:id" element={<div>Saved</div>} />
   </Routes></MemoryRouter></TooltipProvider>);
@@ -70,13 +82,12 @@ it.each(["Marking", "Cover"])("resumes and saves both %s Citation selections and
     parent_marking_id: 7, reference_work_ids: [11, 22], reference_work_details: details,
   } });
   open(kind === "Cover" ? "/markings/7/covers/new?edit=1" : "/contribute?edit=1",
-    kind === "Cover" ? "/markings/:id/covers/new" : "/contribute",
-    kind === "Cover" ? <CoverEdit /> : <Contribute />);
+    kind === "Cover" ? "/markings/:id/covers/new" : "/contribute");
   // The first render of the whole form can pass the 1 s default when the full
   // suite runs in parallel; this waits for the resumed draft, not a race.
   expect(await screen.findByDisplayValue("https://example.com/11", {}, { timeout: 5000 })).toBeTruthy();
   expect(screen.getByDisplayValue("https://example.com/22")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: /save as draft/i }));
+  fireEvent.click(screen.getByRole("button", { name: /save draft/i }));
   await waitFor(() => expect(createSubmission).toHaveBeenCalled());
   const payload = (createSubmission as jest.Mock).mock.calls[0][0];
   if (payload instanceof FormData) {
@@ -93,10 +104,10 @@ it("preloads existing Marking Citations before saving an edit", async () => {
     id: 7, state: "VA", town: "Richmond", type: "TOWNMARK", images: [],
     citations: refs.map((work) => ({ reference_work: work.id, citation_detail: `p. ${work.id} - https://example.com/${work.id}` })),
   });
-  open("/edit/7", "/edit/:id", <Contribute />);
+  open("/edit/7", "/edit/:id");
   expect(await screen.findByDisplayValue("https://example.com/11")).toBeTruthy();
   expect(screen.getByDisplayValue("https://example.com/22")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: /save as draft/i }));
+  fireEvent.click(screen.getByRole("button", { name: /save draft/i }));
   await waitFor(() => expect(createSubmission).toHaveBeenCalled());
   const payload = (createSubmission as jest.Mock).mock.calls[0][0] as FormData;
   expect(payload.getAll("reference_work_ids[]")).toEqual(["11", "22"]);
@@ -105,9 +116,9 @@ it("preloads existing Marking Citations before saving an edit", async () => {
 
 it("blocks a Cover edit when existing Citations cannot be loaded", async () => {
   (listCitationsForSubject as jest.Mock).mockRejectedValue(new Error("Network error"));
-  open("/markings/7/covers/9/edit", "/markings/:id/covers/:coverId/edit", <CoverEdit />);
+  open("/markings/7/covers/9/edit", "/markings/:id/covers/:coverId/edit");
   await waitFor(() => expect(listCitationsForSubject).toHaveBeenCalled());
-  fireEvent.click(await screen.findByRole("button", { name: /save as draft/i }));
+  fireEvent.click(await screen.findByRole("button", { name: /save draft/i }));
   expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({
     description: "Could not load Citations. Reload before saving.",
   }));

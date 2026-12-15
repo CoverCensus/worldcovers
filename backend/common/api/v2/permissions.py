@@ -23,7 +23,6 @@ from common.models import Submission, Region
 
 
 REVIEW_SUBMISSION_PERM = "common.review_submission"
-APPROVE_IMAGE_PERM = "common.approve_image"
 
 
 def user_assigned_collection_ids(user) -> set[int]:
@@ -88,13 +87,16 @@ def _user_is_responsible_for_marking(user, marking):
 
 def _user_is_responsible_for_cover(user, cover):
     """
-    A cover has no region of its own; its regions are derived from the markings
-    linked to it (CoverMarking -> Marking -> post_office -> region). An editor
-    is responsible for the whole cover only if every one of those regions is in
-    their assigned regions. This prevents an editor from removing a multi-state
-    cover through one assigned marking while lacking authority over its other
-    markings. A cover with no linked markings has no region, so only a
-    superuser can act on it.
+    A cover's regions are derived from the markings linked to it
+    (CoverMarking -> Marking -> post_office -> region). An editor is
+    responsible for the whole cover only if every one of those regions is in
+    their assigned regions.
+
+    When an approved Cover has no CoverMarking rows yet (for example, it was
+    approved before its sibling Marking Submissions in a reverse-workflow
+    batch), fall back to the Collection(s) of its approved Cover Submissions.
+    A Cover with neither linked Markings nor an approved Submission remains
+    superuser-only.
     """
     if not user or not user.is_authenticated:
         return False
@@ -105,19 +107,34 @@ def _user_is_responsible_for_cover(user, cover):
     assigned_ids = set(
         _get_user_assigned_regions(user).values_list("pk", flat=True)
     )
-    if not assigned_ids:
+    assigned_collection_ids = user_assigned_collection_ids(user)
+    if not assigned_ids and not assigned_collection_ids:
         return False
-    region_ids = set()
-    for cm in cover.cover_markings.select_related("marking__post_office").all():
-        post_office = cm.marking.post_office if cm.marking else None
-        # PostOffice.region is a property resolving the most-recent active region.
-        region = post_office.region if post_office else None
-        if region is None:
+    cms = list(cover.cover_markings.select_related("marking__post_office").all())
+    if cms:
+        if not assigned_ids:
             return False
-        region_ids.add(region.pk)
-    if not region_ids:
+        region_ids = set()
+        for cm in cms:
+            post_office = cm.marking.post_office if cm.marking else None
+            # PostOffice.region is a property resolving the most-recent active region.
+            region = post_office.region if post_office else None
+            if region is None:
+                return False
+            region_ids.add(region.pk)
+        return bool(region_ids) and region_ids.issubset(assigned_ids)
+    if not assigned_collection_ids:
         return False
-    return region_ids.issubset(assigned_ids)
+    approved_collection_ids = set(
+        Submission.objects.filter(
+            cover_id=cover.pk,
+            status=Submission.STATUS_APPROVED,
+            collection__isnull=False,
+        ).values_list("collection_id", flat=True)
+    )
+    if not approved_collection_ids:
+        return False
+    return approved_collection_ids.issubset(assigned_collection_ids)
 
 
 class IsSuperuser(BasePermission):
@@ -215,7 +232,65 @@ def user_is_responsible_for_image(user, image):
     return user_is_responsible_for_subject(user, image.subject_type, image.subject_id)
 
 
-class IsResponsibleForImageSubject(BasePermission):
+class _ResponsibleWritePermission(BasePermission):
+    """Shared base for object-level Editor/Admin writes scoped to a Collection."""
+
+    def has_permission(self, request, view):
+        if request.method in SAFE_METHODS:
+            return True
+        user = request.user
+        return bool(
+            user
+            and user.is_authenticated
+            and (user.is_superuser or user_can_review_submissions(user))
+        )
+
+    def has_object_permission(self, request, view, obj):
+        if request.method in SAFE_METHODS:
+            return True
+        return self._is_responsible(request.user, obj)
+
+    def _is_responsible(self, user, obj) -> bool:
+        raise NotImplementedError
+
+
+class IsResponsibleForRegion(_ResponsibleWritePermission):
+    """Object-level write check for Marking-bound resources."""
+
+    def _is_responsible(self, user, obj) -> bool:
+        from common.models import Marking
+
+        marking = obj if isinstance(obj, Marking) else getattr(obj, "marking", None)
+        return _user_is_responsible_for_marking(user, marking)
+
+
+class IsResponsibleForCover(_ResponsibleWritePermission):
+    """Object-level write check for Cover and CoverValuation rows."""
+
+    def _is_responsible(self, user, obj) -> bool:
+        from common.models import Cover
+
+        cover = obj if isinstance(obj, Cover) else getattr(obj, "cover", None)
+        if cover is None:
+            return bool(user and user.is_authenticated and user.is_superuser)
+        return _user_is_responsible_for_cover(user, cover)
+
+
+class IsResponsibleForCoverMarking(_ResponsibleWritePermission):
+    """Object-level write check for CoverMarking rows, scoped to Marking's region."""
+
+    def _is_responsible(self, user, obj) -> bool:
+        return _user_is_responsible_for_marking(user, getattr(obj, "marking", None))
+
+
+class IsResponsibleForSubject(_ResponsibleWritePermission):
+    """Object-level write check for polymorphic (subject_type, subject_id) rows."""
+
+    def _is_responsible(self, user, obj) -> bool:
+        return user_is_responsible_for_subject(user, obj.subject_type, obj.subject_id)
+
+
+class IsResponsibleForImageSubject(_ResponsibleWritePermission):
     """
     Object-level write check for Image rows, scoped to the subject's region.
 
@@ -223,76 +298,28 @@ class IsResponsibleForImageSubject(BasePermission):
     checked in ImageViewSet against the validated subject before saving.
     """
 
-    def has_permission(self, request, view):
-        if request.method in SAFE_METHODS:
-            return True
-        user = request.user
-        return bool(
-            user
-            and user.is_authenticated
-            and (user.is_superuser or user_can_review_submissions(user))
-        )
-
-    def has_object_permission(self, request, view, obj):
-        if request.method in SAFE_METHODS:
-            return True
-        return user_is_responsible_for_image(request.user, obj)
+    def _is_responsible(self, user, obj) -> bool:
+        return user_is_responsible_for_image(user, obj)
 
 
-class IsResponsibleForDateSeenSubject(BasePermission):
+class IsResponsibleForDateSeenSubject(IsResponsibleForSubject):
     """
     Object-level write check for DateSeen rows, scoped to the subject's region.
-
-    DateSeenViewSet carried only the role check (IsEditorOrAdminWrite), so any
-    editor could alter or delete any marking's dates in any state (issue #128).
 
     This covers PUT/PATCH/DELETE only -- DRF does not call
     has_object_permission on create, so DateSeenViewSet.perform_create runs the
     same check by hand against validated_data.
     """
 
-    def has_permission(self, request, view):
-        if request.method in SAFE_METHODS:
-            return True
-        user = request.user
-        return bool(
-            user
-            and user.is_authenticated
-            and (user.is_superuser or user_can_review_submissions(user))
-        )
 
-    def has_object_permission(self, request, view, obj):
-        if request.method in SAFE_METHODS:
-            return True
-        return user_is_responsible_for_subject(
-            request.user, obj.subject_type, obj.subject_id
-        )
-
-
-class IsResponsibleForTenureOffice(BasePermission):
+class IsResponsibleForTenureOffice(_ResponsibleWritePermission):
     """
     Object-level write check for PostmasterTenure rows, scoped to the office's
-    region (Trello T71). Same shape as IsResponsibleForDateSeenSubject: DRF
-    does not call has_object_permission on create, so
-    PostmasterTenureViewSet.perform_create runs the same predicate by hand,
-    and perform_update re-runs it against a new office when a PATCH moves
-    the row.
+    region (Trello T71).
     """
 
-    def has_permission(self, request, view):
-        if request.method in SAFE_METHODS:
-            return True
-        user = request.user
-        return bool(
-            user
-            and user.is_authenticated
-            and (user.is_superuser or user_can_review_submissions(user))
-        )
-
-    def has_object_permission(self, request, view, obj):
-        if request.method in SAFE_METHODS:
-            return True
-        return user_is_responsible_for_post_office(request.user, obj.post_office)
+    def _is_responsible(self, user, obj) -> bool:
+        return user_is_responsible_for_post_office(user, obj.post_office)
 
 
 class CanReviewSubmission(BasePermission):
@@ -335,32 +362,6 @@ class CanReviewSubmission(BasePermission):
         return obj.collection_id in user_assigned_collection_ids(user)
 
 
-class IsDraftOwner(BasePermission):
-    """
-    Object-level: user may hard-DELETE this Submission only if it is a draft
-    that they own. True DELETE is permitted exclusively for drafts
-    (status=draft); a non-draft submission can never be hard-deleted through
-    this path, not even by a superuser (use the marking REMOVE flow instead).
-    For drafts, the owner (contributor or editor) may delete; superusers may
-    delete any draft.
-    """
-
-    def has_permission(self, request, view):
-        user = request.user
-        return bool(user and user.is_authenticated)
-
-    def has_object_permission(self, request, view, obj):
-        user = request.user
-        if not user or not user.is_authenticated:
-            return False
-        # DELETE is for drafts only -- no exceptions, including superusers.
-        if getattr(obj, "status", None) != Submission.STATUS_DRAFT:
-            return False
-        if user.is_superuser:
-            return True
-        return getattr(obj, "contributor_id", None) == user.id
-
-
 class IsOwnDeletableSubmission(BasePermission):
     """
     Object-level: a user may hard-DELETE (withdraw) a Submission they own as
@@ -390,18 +391,11 @@ class IsOwnDeletableSubmission(BasePermission):
         return getattr(obj, "contributor_id", None) == user.id
 
 
-class CanManageReferenceWorks(BasePermission):
+class IsEditorWriteSuperuserDelete(BasePermission):
     """
-    Reads (GET/HEAD/OPTIONS): anyone, signed in or not. Reference Works are
-    public bibliography that every Citation card and the public cover page
-    show; gating them made CoverDetail fail for signed-out visitors, because
-    it loads /reference-works/ alongside the cover and one 403 rejected the
-    whole page.
-    Writes (POST/PUT/PATCH): Editors and Administrators by the project's Editor
-    rule (a CollectionAssignment, the review permission, or superuser), the same
-    rule the Color, Shape and Lettering endpoints use. Trello S19.
-    DELETE: refused except for a superuser -- the story is "add and edit".
-    Closes the F6 gap where reference works were writable by any contributor.
+    Reads (GET/HEAD/OPTIONS): public.
+    POST/PUT/PATCH: Editors and Administrators.
+    DELETE: Administrators (superusers) only.
     """
 
     def has_permission(self, request, view):
@@ -415,3 +409,18 @@ class CanManageReferenceWorks(BasePermission):
         if request.method in ("POST", "PUT", "PATCH"):
             return user_can_review_submissions(user)
         return False
+
+
+class CanManageReferenceWorks(IsEditorWriteSuperuserDelete):
+    """
+    Reads (GET/HEAD/OPTIONS): anyone, signed in or not. Reference Works are
+    public bibliography that every Citation card and the public cover page
+    show; gating them made CoverDetail fail for signed-out visitors, because
+    it loads /reference-works/ alongside the cover and one 403 rejected the
+    whole page.
+    Writes (POST/PUT/PATCH): Editors and Administrators by the project's Editor
+    rule (a CollectionAssignment, the review permission, or superuser), the same
+    rule the Color, Shape and Lettering endpoints use. Trello S19.
+    DELETE: refused except for a superuser -- the story is "add and edit".
+    Closes the F6 gap where reference works were writable by any contributor.
+    """

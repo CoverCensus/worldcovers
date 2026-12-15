@@ -77,6 +77,15 @@ def collect_scope(marking_ids, cover_ids) -> list[ScopeEntry]:
     )
     images = catalog.Image.objects.filter(subject)
     links = Q(marking_id__in=marking_ids) | Q(cover_id__in=cover_ids)
+    deleted_sub_links = catalog.SubmissionLink.objects.filter(
+        links
+        | Q(cover_submission__marking_id__in=marking_ids)
+        | Q(marking_submission__marking_id__in=marking_ids)
+    )
+    relinked_sub_links = catalog.SubmissionLink.objects.filter(
+        Q(cover_marking__marking_id__in=marking_ids)
+        | Q(cover_marking__cover_id__in=cover_ids)
+    ).exclude(pk__in=deleted_sub_links.values("pk"))
     return [
         ("common.marking", DELETED, catalog.Marking.all_objects.filter(pk__in=marking_ids)),
         ("common.cover", DELETED, catalog.Cover.all_objects.filter(pk__in=cover_ids)),
@@ -84,14 +93,14 @@ def collect_scope(marking_ids, cover_ids) -> list[ScopeEntry]:
          catalog.MarkingRecycleBin.objects.filter(marking_id__in=marking_ids)),
         ("common.coverrecyclebin", DELETED,
          catalog.CoverRecycleBin.objects.filter(cover_id__in=cover_ids)),
-        # Submission's only catalog foreign key is its Marking; a Cover
-        # submission names its Cover inside submitted_data, which no delete
-        # follows, so cover_ids add no Submission rows here.
+        # Marking Submissions cascade via marking_id; Cover Submissions keep
+        # their audit row with cover set to NULL (handled under RELINKED below).
         ("common.submission", DELETED,
          catalog.Submission.objects.filter(marking_id__in=marking_ids)),
         ("common.submissionrecyclebin", DELETED,
          catalog.SubmissionRecycleBin.objects.filter(submission__marking_id__in=marking_ids)),
         ("common.covermarking", DELETED, catalog.CoverMarking.objects.filter(links)),
+        ("common.submissionlink", DELETED, deleted_sub_links),
         ("common.markingversion", DELETED,
          catalog.MarkingVersion.objects.filter(marking_id__in=marking_ids)),
         ("common.coverversion", DELETED,
@@ -101,8 +110,16 @@ def collect_scope(marking_ids, cover_ids) -> list[ScopeEntry]:
         ("common.image", DELETED, images),
         ("common.dateseen", DELETED, catalog.DateSeen.objects.filter(subject)),
         ("common.citation", DELETED, catalog.Citation.objects.filter(subject)),
+        ("common.submission", RELINKED,
+         catalog.Submission.objects.filter(cover_id__in=cover_ids).exclude(
+             marking_id__in=marking_ids
+         )),
+        ("common.submissionlink", RELINKED, relinked_sub_links),
         ("common.submissiontransaction", RELINKED,
          catalog.SubmissionTransaction.objects.filter(
+             links | Q(submission__marking_id__in=marking_ids))),
+        ("common.catalogsourceitem", RELINKED,
+         catalog.CatalogSourceItem.objects.filter(
              links | Q(submission__marking_id__in=marking_ids))),
         ("common.image", RELINKED,
          catalog.Image.objects.filter(cropped_from__in=images).exclude(pk__in=images)),
@@ -340,17 +357,21 @@ def verify_bundle(path: Path, scope: list[ScopeEntry]) -> dict[str, Any]:
     covered = set(files) | set(manifest.get("missing_files", [])) | set(manifest.get("invalid_files", []))
     if covered != names:
         raise CommandError("Archive media manifest does not cover the deleted Image rows.")
-    recorded = dict(
-        deleted_images(scope).exclude(file_checksum="")
+    recorded_by_name: dict[str, set[str]] = {}
+    for name, checksum in (
+        deleted_images(scope)
+        .exclude(file_checksum="")
         .values_list("storage_filename", "file_checksum")
-    )
+    ):
+        recorded_by_name.setdefault(name, set()).add(checksum)
     for name, info in files.items():
         file = safe_path(path / "media", name)
         if (not isinstance(info, dict) or not file.is_file()
                 or file.stat().st_size != info.get("size")
                 or _sha256(file) != info.get("sha256")):
             raise CommandError(f"Missing or damaged archive media: {ascii(name)}")
-        if recorded.get(name, info["sha256"]) != info["sha256"]:
+        recorded_checksums = recorded_by_name.get(name, set())
+        if any(checksum != info["sha256"] for checksum in recorded_checksums):
             raise CommandError(
                 f"Archived file differs from its Image checksum: {ascii(name)}. "
                 "Run verify_media_integrity --check-checksums and repair the row first."

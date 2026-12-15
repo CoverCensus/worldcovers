@@ -6,6 +6,7 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.db.models import Case, IntegerField, Q, When
 from django.utils import timezone
 
+from common.dataset_io import dataset_payload as _dataset_payload
 from common.marking_resources import (
     MARKING_BACKUP_SCHEMA,
     SUBJECT_KIND_COVER,
@@ -13,11 +14,13 @@ from common.marking_resources import (
     build_polymorphic_code_lookup,
     marking_dataset_specs,
 )
+from common.submission_payload import parse_positive_int as _parse_int
 from common.models import (
     Citation,
     Collection,
     Color,
     Submission,
+    SubmissionRecycleBin,
     Cover,
     CoverMarking,
     CoverRecycleBin,
@@ -38,28 +41,22 @@ from common.models import (
 )
 
 
-def _dataset_payload(dataset):
-    return {
-        "headers": list(dataset.headers or []),
-        "rows": [dict(row) for row in dataset.dict],
-    }
-
-
-def _parse_int(value):
-    if value in (None, ""):
-        return None
-    try:
-        parsed = int(value)
-    except (TypeError, ValueError):
-        return None
-    return parsed if parsed > 0 else None
-
-
 def _is_cover_submission_data(data):
     if not isinstance(data, dict):
         return False
     kind = str(data.get("submission_kind") or data.get("submissionKind") or "")
     return kind.strip().lower() == "cover"
+
+
+def _marking_edit_submission_marking_id(submission):
+    data = submission.submitted_data or {}
+    if not isinstance(data, dict) or _is_cover_submission_data(data):
+        return None
+    for key in ("edit_marking_id", "editMarkingId"):
+        marking_id = _parse_int(data.get(key))
+        if marking_id is not None:
+            return marking_id
+    return None
 
 
 def _cover_submission_marking_id(submission):
@@ -230,6 +227,14 @@ class Command(BaseCommand):
             cover_id = _cover_submission_cover_id(submission)
             if cover_id is not None:
                 cover_ids.add(cover_id)
+        for submission in Submission.objects.filter(
+            Q(submitted_data__edit_marking_id=root.pk)
+            | Q(submitted_data__edit_marking_id=str(root.pk))
+            | Q(submitted_data__editMarkingId=root.pk)
+            | Q(submitted_data__editMarkingId=str(root.pk))
+        ):
+            if _marking_edit_submission_marking_id(submission) == root.pk:
+                submission_ids.add(submission.pk)
         collection_ids = set(
             Submission.objects.filter(pk__in=submission_ids).values_list(
                 "collection_id",
@@ -357,6 +362,9 @@ class Command(BaseCommand):
             "submissions": Submission.objects.filter(
                 pk__in=scope["submission_ids"],
             ).order_by("marking__code", "pk"),
+            "submission_recycle_bin": SubmissionRecycleBin.objects.filter(
+                submission_id__in=scope["submission_ids"],
+            ).order_by("submission_id"),
             "submission_transactions": SubmissionTransaction.objects.filter(
                 pk__in=scope["submission_transaction_ids"],
             ).order_by("created_at", "pk"),
@@ -373,7 +381,17 @@ class Command(BaseCommand):
             "dates_seen": DateSeen.objects.filter(
                 scope["polymorphic_filter"],
             ).order_by("subject_type", "subject_id", "date", "pk"),
-            "images": Image.objects.filter(scope["polymorphic_filter"]).order_by(
+            "images": Image.objects.filter(scope["polymorphic_filter"])
+            .select_related("cropped_from")
+            .annotate(
+                _crop_order=Case(
+                    When(cropped_from__isnull=True, then=0),
+                    default=1,
+                    output_field=IntegerField(),
+                )
+            )
+            .order_by(
+                "_crop_order",
                 "subject_type",
                 "subject_id",
                 "display_order",

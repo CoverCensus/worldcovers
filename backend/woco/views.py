@@ -155,17 +155,20 @@ class ServeSPAView(View):
     """
 
     def get(self, request, frontend_path="", *_args, **_kwargs):
-        root = Path(settings.FRONTEND_DIST)
+        root = Path(settings.FRONTEND_DIST).resolve()
         if not root.is_dir():
             raise Http404(
                 "Frontend not built. From project root run: cd frontend && npm run build"
             )
-        # Safe path: no traversal, no leading slash
-        safe_path = (frontend_path or "").lstrip("/").replace("..", "")
-        if safe_path:
-            file_path = (root / safe_path).resolve()
-            if file_path.is_file() and str(file_path).startswith(str(root.resolve())):
-                return FileResponse(file_path.open("rb"))
+        # Serve static assets under FRONTEND_DIST directly, except index.html
+        # which must always be rendered with window.__WOCO_SITE__ metadata.
+        raw_path = (frontend_path or "").strip()
+        if raw_path and not raw_path.startswith("/") and "\\" not in raw_path:
+            parts = Path(raw_path).parts
+            if ".." not in parts and raw_path.lstrip("/") != "index.html":
+                file_path = (root / raw_path).resolve()
+                if file_path.is_file() and file_path.is_relative_to(root):
+                    return FileResponse(file_path.open("rb"))
         index_path = root / "index.html"
         if not index_path.is_file():
             raise Http404(

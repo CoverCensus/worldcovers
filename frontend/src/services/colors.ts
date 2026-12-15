@@ -1,7 +1,7 @@
 /**
  * Colors (v2 Color entity): GET /colors/.
  */
-import apiClient from "@/lib/api";
+import { fetchAllPages } from "@/lib/apiHelpers";
 
 /** One item from the /colors/ response */
 export interface ColorsApiResultItem {
@@ -39,20 +39,8 @@ function mapApiResultToOption(item: ColorsApiResultItem): ColorOption {
  * Fetches all pages of v2 colors.
  */
 export async function getColors(): Promise<ColorOption[]> {
-  const allResults: ColorOption[] = [];
-  let nextUrl: string | null = "/colors/";
-  let safetyCounter = 0;
-
-  while (nextUrl && safetyCounter < 50) {
-    const res = await apiClient.get<ColorsApiResponse>(nextUrl);
-    const data = res.data;
-    if (!Array.isArray(data.results)) {
-      throw new Error("Colors API: invalid response (missing results array)");
-    }
-    allResults.push(...data.results.map(mapApiResultToOption));
-    nextUrl = typeof data.next === "string" && data.next.trim() !== "" ? data.next : null;
-    safetyCounter += 1;
-  }
-
-  return allResults.filter((x) => x.id > 0 && x.name.trim() !== "");
+  const rows = await fetchAllPages<ColorsApiResultItem>("/colors/", {
+    label: "Colors API",
+  });
+  return rows.map(mapApiResultToOption).filter((x) => x.id > 0 && x.name.trim() !== "");
 }

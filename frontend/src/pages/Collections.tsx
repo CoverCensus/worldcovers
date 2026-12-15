@@ -17,7 +17,9 @@ import {
   type CollectionRecord,
   type CollectionEditor,
 } from "@/services/collections";
-import apiClient from "@/lib/api";
+import { fetchAllPages } from "@/lib/apiHelpers";
+import { useSiteInfo } from "@/hooks/useSiteInfo";
+import { resolveSiteBrand } from "@/services/site";
 
 interface RegionOption {
   id: number;
@@ -27,6 +29,8 @@ interface RegionOption {
 
 const Collections = () => {
   const { toast } = useToast();
+  const brand = resolveSiteBrand(useSiteInfo());
+  const primaryTiersKey = brand.primaryRegionTiers.join(",");
   const [collections, setCollections] = useState<CollectionRecord[]>([]);
   const [regions, setRegions] = useState<RegionOption[]>([]);
   const [loading, setLoading] = useState(true);
@@ -60,15 +64,17 @@ const Collections = () => {
   }, [reload]);
 
   useEffect(() => {
-    // Pull a flat region list for the create-collection dropdown.
-    apiClient
-      .get("/regions/", { params: { page_size: 500 } })
-      .then((res) => {
-        const data = res.data as { results?: unknown[] } | unknown[];
-        const rows = Array.isArray(data) ? data : data.results || [];
+    let cancelled = false;
+    const params: Record<string, string | number> = { page_size: 100 };
+    if (primaryTiersKey) {
+      params.region_tier__in = primaryTiersKey;
+    }
+    fetchAllPages<Record<string, unknown>>("/regions/", params)
+      .then((rows) => {
+        if (cancelled) return;
         const opts: RegionOption[] = rows
           .map((raw) => {
-            const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+            const r = raw && typeof raw === "object" ? raw : {};
             return {
               id: Number(r.id ?? r.region_id),
               name: String(r.name ?? "").trim(),
@@ -78,8 +84,13 @@ const Collections = () => {
           .filter((r: RegionOption) => r.id && r.name);
         setRegions(opts.sort((a, b) => a.name.localeCompare(b.name)));
       })
-      .catch(() => setRegions([]));
-  }, []);
+      .catch(() => {
+        if (!cancelled) setRegions([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [primaryTiersKey]);
 
   const refreshEditors = async (collectionId: number) => {
     try {

@@ -77,7 +77,7 @@ You need bodger only to build a new bundle from a source catalog (Part 1).
   [BUILD.md](BUILD.md).
 - A successful command exits with code 0.
 - A command that changes data commits by default. Add `--dry-run` to
-  preview. `repair_vphc_rate` is the exception: it needs `--commit`.
+  preview.
 - Put inputs in `tools/wip/in/`, outputs in `tools/wip/out/`, and caches in
   `tools/wip/cache/`. Git ignores all three.
 
@@ -128,14 +128,11 @@ These shortcuts do not load Django:
 | [`tools/push_data.sh`](#toolspush_datash) | Sync local bundles and media to a host |
 | [`tools/refresh_data.sh`](#toolsrefresh_datash) | Import a bundle on a host and keep existing catalog data |
 | [`tools/reload_data.sh`](#toolsreload_datash) | Truncate and reload catalog data on staging |
-| [`tools/rebuild_staging_db.sh`](#toolsrebuild_staging_dbsh) | Ensure the database exists, migrate, create the admin user, import |
 
 **Part 4: Repair And Report**
 
 | Command | What it does |
 |---|---|
-| [`repair_vphc_rate`](#repair_vphc_rate) | Fix rates that took a VPHC drawing number |
-| [`repair_ascc_child_inscriptions`](#repair_ascc_child_inscriptions) | Remove added Townmark prefixes from Ratemarks and Auxmarks |
 | [`repair_catalog_colors`, `tools/check_catalog_colors.py`](#color-repair) | Apply and verify a reviewed Color correction map |
 | [`report_duplicate_markings`](#report_duplicate_markings) | Read-only report of candidate duplicate Markings |
 | [`consolidate_superseded_contributions`](#consolidate_superseded_contributions) | Delete superseded non-draft Submissions |
@@ -179,7 +176,6 @@ below. Run `./woco <command> --help` before using one.
 | `restore_user_markings` | Batch-restore those backups and write `restore_report.json` |
 | `recompute_marking_date_ranges` | Recompute or verify the cached earliest and latest dates on Markings |
 | `set_color_display_hex` | Fill placeholder Color hex values with approximate screen colors |
-| `load_legacy_bundle` | Load a legacy id-based bundle directly. Volume-test databases only. |
 | `seed_volume_test` | Clone-amplify the catalog to a target Marking count. Volume testing only. |
 
 ---
@@ -748,74 +744,9 @@ deletes all 14 catalog import tables, including covers, before reloading the
 bundle. Run `wipe_user_data` first when submission, version, and recycle-bin
 history must also be cleared.
 
-### `tools/rebuild_staging_db.sh`
-
-Run from repo root, with `mysql.cnf` present:
-
-```sh
-WOCO_ADMIN_PASSWORD=<password> ./tools/rebuild_staging_db.sh
-WOCO_ADMIN_PASSWORD=<password> ./tools/rebuild_staging_db.sh --no-import
-```
-
-Expected exit code: `0`.
-
-Ensures the `worldcovers` database exists, runs migrations, creates the
-Django admin user, and imports CSVs from `backend/imports/` (skipped with
-`--no-import`). It does not drop the database. One-time prerequisite: run
-`tools/setup_worldcovers_db.sql` as MariaDB root to create the database and
-app user.
-
 ---
 
 ## Part 4: Repair And Report
-
-### `repair_vphc_rate`
-
-Repair VPHC RATEMARK contribution rates that came from a drawing number
-instead of the inscription. This edits payloads in place; do not rerun the
-ledger to perform this repair. Contributions without a `vphc` provenance key
-are excluded. Already-approved payloads are skipped by default.
-
-```sh
-./woco repair_vphc_rate --actor ACTOR_ID --dry-run --report /tmp/vphc-rates.csv
-./woco repair_vphc_rate --actor ACTOR_ID --expect COUNT --commit
-```
-
-Replace `COUNT` with the number of unapproved contribution rows reported by
-the dry run. `--expect` aborts if that count has changed; it does not count live
-catalog markings. Dry run is the default, and `--dry-run` overrides `--commit`.
-`--report` writes a CSV even in a dry run. A report-file error prints a warning
-but does not stop the repair.
-
-`--audit-live` also examines VPHC-cited RATEMARKs in the catalog. With
-`--commit`, it repairs those live rates too, so it is not a read-only option
-when combined with that flag. `--sync-approved` also updates already-approved
-contribution payloads; it requires `--audit-live` and a clean live-rate audit.
-Live marking repairs and contribution repairs use separate transactions.
-
-### `repair_ascc_child_inscriptions`
-
-`repair_ascc_child_inscriptions` removes the Townmark text that the munger
-prepended to Ratemark and Auxmark inscriptions. It matches Townmarks by
-Post Office and non-empty Catalog Text, then removes one exact inscription
-prefix plus its separating space. It skips missing or conflicting matches
-and cases with no remaining child text, printing their IDs.
-
-Running without switches commits changes. Previewing is optional:
-
-```sh
-./woco repair_ascc_child_inscriptions --dry-run
-./woco repair_ascc_child_inscriptions
-```
-
-The command prints up to five before/after examples and totals. Writes use
-one transaction and record system audit entries and new Marking versions.
-Submissions and recycle-bin records are outside this repair.
-
-Run it on `woco.dev` first, spot-check the corrected records, and repeat
-the dry run to confirm the prefixes are gone. Then repeat on
-`hellowoco.app`. Do not rerun it on a site where it has already run unless
-a new finding calls for it (Trello T50).
 
 ### Color Repair
 
@@ -1201,10 +1132,8 @@ Listed so nobody mistakes their absence above for missing documentation.
 | `setup.sh`, `setup_worldcovers_db.sql` | Environment and database setup; see [BUILD.md](BUILD.md). |
 | `pre_change_backup.sh` | Takes a tagged backup before a destructive change. Sourced by `reload_data.sh` and `wipe_user_data.sh`; not run directly. |
 | `pull_backups.sh`, `rehearse_restore.sh` | Workstation side of server backups; see [BACKUP.md](BACKUP.md). |
-| `run_ascc_pipeline.sh` | Legacy wrapper that delegates to `./woco ascc ocr`. |
 | `fingerprint.sh` | Malware fingerprint scan. The first step of [verification](BUILD.md#verification). |
 | `audit_image_subjects.py` | One-off report of images filed under the wrong subject by the v1 import. |
-| `schema_diff.py`, `export_azure_sql_to_csv.py` | One-off v1 data-migration utilities. |
 | `loadtest/` | Locust load-test scripts and saved results. |
 | `apmc_data_explorer.ipynb` | Jupyter notebook with the v1 source-data analysis behind [v1/v1-legacy-summary.md](v1/v1-legacy-summary.md). |
 | `tests/` | The tools test suite. Run with pytest; see [BUILD.md](BUILD.md#verification). |

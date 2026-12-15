@@ -1,9 +1,9 @@
 /**
  * Canonical user-facing submission-guideline and field-help copy.
  *
- * Centralized here (DRY) so the Marking submit page (Contribute.tsx) and the
- * Cover submit/edit page (CoverEdit.tsx) render identical shared guidance from a
- * single source instead of copy-pasted JSX. Edit once; both pages stay in sync.
+ * Centralized here (DRY) so the Marking and Cover steps of the unified
+ * submission workflow page (SubmissionWorkflow.tsx) render identical shared
+ * guidance from a single source instead of copy-pasted JSX.
  *
  * Authority: Ian/Michael UI-change requests (2026-06). The philatelic wording
  * in MARKING_TYPE_GUIDELINE is a sensible default; Ian can refine it later.
@@ -57,13 +57,13 @@ export const COVER_DATE_VERIFICATION_GUIDELINE: Guideline = {
     "image that verifies the date (for example, the enclosed letter or docketing).",
 };
 
-/** Composed list rendered on the Marking submission form (Contribute.tsx). */
+/** Composed list rendered for Marking submissions (SubmissionWorkflow.tsx). */
 export const MARKING_SUBMISSION_GUIDELINES: Guideline[] = [
   ...SHARED_GUIDELINES,
   MARKING_TYPE_GUIDELINE,
 ];
 
-/** Composed list rendered on the Cover submission form (CoverEdit.tsx). */
+/** Composed list rendered for Cover submissions (SubmissionWorkflow.tsx). */
 export const COVER_SUBMISSION_GUIDELINES: Guideline[] = [
   ...SHARED_GUIDELINES,
   COVER_DATE_VERIFICATION_GUIDELINE,
@@ -72,7 +72,7 @@ export const COVER_SUBMISSION_GUIDELINES: Guideline[] = [
 /**
  * Field help. Two kinds, kept distinct (Trello S33):
  *   - visible description under the control for essential INSTRUCTIONS
- *     ("enter the exact text…") -- persistent for touch and screen-reader
+ *     ("enter the exact text...") -- persistent for touch and screen-reader
  *     users, never hover-only;
  *   - FieldHelp tooltip beside the label for the DEFINITION of the term, in
  *     the glossary's own words (docs/glossary.md, served at /help/glossary).
@@ -94,7 +94,7 @@ export const IMPRESSION_HELP =
 export const IRREGULAR_HELP =
   "Select when the handstamp outline is non-uniform. Not used for Manuscript Markings.";
 
-// ── FieldHelp tooltip definitions (Trello S33) ───────────────────────────
+// -- FieldHelp tooltip definitions (Trello S33) ---------------------------
 // One export per form field; the wording mirrors docs/glossary.md.
 // Marking form first, then the Cover form.
 export const MARKING_TYPE_HELP =

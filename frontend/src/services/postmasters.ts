@@ -145,16 +145,6 @@ export async function createPostmaster(name: string, sortName = ""): Promise<Pos
   return mapPerson(res.data);
 }
 
-/** PATCH /postmasters/{id}/ (Editors): rename, never merge. */
-export async function updatePostmaster(
-  id: number,
-  payload: { name?: string; sort_name?: string },
-): Promise<PostmasterPerson> {
-  await ensureCsrfToken();
-  const res = await apiClient.patch<PostmasterApiResultItem>(`/postmasters/${id}/`, payload);
-  return mapPerson(res.data);
-}
-
 /** POST /postmaster-tenures/ (Editors responsible for the office's region). */
 export async function createTenure(payload: PostmasterTenurePayload): Promise<PostmasterTenure> {
   await ensureCsrfToken();

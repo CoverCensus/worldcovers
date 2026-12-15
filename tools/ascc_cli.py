@@ -584,16 +584,6 @@ def require_v1_doctor(
         raise AsccCliError(details)
 
 
-def require_file(path: Path, label: str) -> None:
-    if not path.exists():
-        raise AsccCliError(f"missing {label}: {path}")
-
-
-def require_dir(path: Path, label: str) -> None:
-    if not path.is_dir():
-        raise AsccCliError(f"missing {label}: {path}")
-
-
 def page_processor_cmd(paths: StatePaths, args) -> list[str]:
     cmd = [BODGER_PYTHON, str(TOOLS_DIR / "ascc_page_processor.py"), paths.basename]
     add_provider_args(cmd, args)

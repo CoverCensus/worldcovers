@@ -17,6 +17,7 @@ REVERSION_EXCLUDED_MODELS = frozenset({
     "coverversion",
     "markingrecyclebin",
     "coverrecyclebin",
+    "submissionrecyclebin",
 })
 
 

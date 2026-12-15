@@ -26,7 +26,22 @@ from common.admin import (
     RegionResource,
     ShapeResource,
 )
-from common.models import CatalogSourceItem, Collection, CollectionAssignment, Region
+from common.models import (
+    CatalogSourceItem,
+    Collection,
+    CollectionAssignment,
+    CollectionTransferMap,
+    CoverRecycleBin,
+    CoverVersion,
+    MarkingRecycleBin,
+    MarkingVersion,
+    Postmaster,
+    PostmasterTenure,
+    Region,
+    Submission,
+    SubmissionRecycleBin,
+    SubmissionTransaction,
+)
 
 
 # Stem -> Resource class. The stem is the CSV basename without extension.
@@ -88,9 +103,19 @@ OPTIONAL_STEMS = frozenset({
 })
 
 TRUNCATE_EXTRA_MODELS = (
+    SubmissionTransaction,
+    MarkingVersion,
+    CoverVersion,
+    MarkingRecycleBin,
+    CoverRecycleBin,
+    SubmissionRecycleBin,
     CatalogSourceItem,
+    Submission,
+    PostmasterTenure,
+    Postmaster,
     CollectionAssignment,
     Collection,
+    CollectionTransferMap,
 )
 
 
