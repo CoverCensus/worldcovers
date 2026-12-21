@@ -104,7 +104,9 @@ export function RotateImageDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="max-w-3xl">
+      {/* One column that can shrink: on a narrow screen no row may push the
+          image wider than the dialog, where it cannot be reached. */}
+      <DialogContent className="max-w-3xl grid-cols-[minmax(0,1fr)]">
         <DialogHeader>
           <DialogTitle>Rotate image</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

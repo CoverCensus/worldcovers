@@ -40,7 +40,7 @@ export function RotateControls({ angle, onChange, pivotRef, disabled }: RotateCo
 
   return (
     <div className="flex flex-col items-center gap-2">
-      <div className="flex items-center justify-center gap-3">
+      <div className="flex flex-wrap items-center justify-center gap-3">
         <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => onChange(angle - 90)}>
           <RotateCcw />
           Turn 90° left
