@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import { RotateControls } from "@/components/RotateControls";
 import { Button } from "@/components/ui/button";
@@ -50,8 +50,15 @@ export function RotateImageDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
+  // The stage is both the drag pivot (a ref object) and the thing measured
+  // (the element itself, so the size is read when the dialog body mounts).
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const stage = useElementSize(stageRef, open && Boolean(imageUrl));
+  const [stageElement, setStageElement] = useState<HTMLDivElement | null>(null);
+  const attachStage = useCallback((node: HTMLDivElement | null) => {
+    stageRef.current = node;
+    setStageElement(node);
+  }, []);
+  const stage = useElementSize(stageElement);
   const turn = (degrees: number) => {
     setError(null);
     setAngle(degrees);
@@ -107,7 +114,7 @@ export function RotateImageDialog({
           <>
             <RotateControls angle={angle} onChange={turn} pivotRef={stageRef} disabled={busy || !natural} />
             <div
-              ref={stageRef}
+              ref={attachStage}
               className="flex h-[50vh] cursor-grab touch-none select-none items-center justify-center overflow-hidden rounded-md bg-muted/40 active:cursor-grabbing"
               {...stageDrag}
             >

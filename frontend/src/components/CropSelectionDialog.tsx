@@ -74,9 +74,11 @@ export function CropSelectionDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const stageRef = useRef<HTMLDivElement | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
-  const stage = useElementSize(stageRef, open && Boolean(imageUrl));
+  // Held in state, not a ref object: the dialog body mounts one pass after
+  // `open`, and the size must be read when the stage actually appears.
+  const [stageElement, setStageElement] = useState<HTMLDivElement | null>(null);
+  const stage = useElementSize(stageElement);
 
   const reset = useCallback(() => {
     setCrop(undefined);
@@ -144,7 +146,12 @@ export function CropSelectionDialog({
         {imageUrl ? (
           <>
             <RotateControls angle={angle} onChange={turn} pivotRef={boxRef} disabled={busy || !natural} />
-            <div ref={stageRef} className="max-h-[60vh] overflow-auto">
+            {/* The gutter is reserved so that a vertical scrollbar appearing cannot
+                narrow the stage, rescale the image and remove itself again. */}
+            <div
+              ref={setStageElement}
+              className="max-h-[60vh] overflow-auto overscroll-contain [scrollbar-gutter:stable]"
+            >
               <ReactCrop
                 crop={crop}
                 onChange={(next) => setCrop(next)}
