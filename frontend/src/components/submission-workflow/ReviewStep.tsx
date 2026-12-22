@@ -763,7 +763,7 @@ export function ReviewStep({
             <>
               <Button
                 type="button"
-                className="w-full sm:flex-1 bg-yellow-500 text-black hover:bg-yellow-600"
+                className="w-full sm:flex-1 bg-yellow-500 text-black hover:bg-yellow-600 active:bg-yellow-700"
                 disabled={submitting || !validation.valid}
                 onClick={onSubmit}
               >
@@ -771,7 +771,7 @@ export function ReviewStep({
               </Button>
               <Button
                 type="button"
-                className="w-full sm:flex-1 bg-green-800 text-white hover:bg-green-900"
+                className="w-full sm:flex-1 bg-green-800 text-white hover:bg-green-900 active:bg-green-950"
                 disabled={submitting || !validation.valid || !onSubmitAndApprove}
                 onClick={onSubmitAndApprove}
               >

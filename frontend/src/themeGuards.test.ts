@@ -228,6 +228,17 @@ describe("burgundy is the one main-action colour", () => {
     for (const line of greenButtons) expect(line).toMatch(/hover:bg-green-\d+ active:bg-green-\d+"/);
   });
 
+  it("a filled button on the entry page's Review step keeps its own colour while pressed", () => {
+    // Same trap, outside pages/: the default variant's `active:bg-primary/80` shows through any
+    // button that sets its own fill and hover but no pressed colour, so it flashes burgundy.
+    const filled = read("components/submission-workflow/ReviewStep.tsx")
+      .split("\n")
+      .filter((line) => /className="[^"]*(?<![:\w-])bg-(yellow|green)-\d+[^"]*hover:bg-/.test(line));
+    // "Submit for review" (yellow) and "Submit & Approve" (green).
+    expect(filled).toHaveLength(2);
+    for (const line of filled) expect(line).toMatch(/hover:bg-(yellow|green)-\d+ active:bg-(yellow|green)-\d+"/);
+  });
+
   it("every Approve button is the same green, single or bulk", () => {
     const approveFills = ["pages/SubmissionDetail.tsx", "pages/CoverSubmissionDetail.tsx", "pages/CoverDetail.tsx", "components/BulkReviewBar.tsx"]
       .map((file) => read(file).match(/"((?<![:\w-])bg-green-\d+ hover:bg-green-\d+ active:bg-green-\d+)"/)?.[1]);
