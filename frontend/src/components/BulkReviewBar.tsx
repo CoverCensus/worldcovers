@@ -496,8 +496,7 @@ export function BulkReviewBar({
       >
         <AlertDialogContent
           onCloseAutoFocus={(event) => {
-            // The dialog has no trigger to return focus to (the same gap
-            // useUnsavedChangesGuard works around). After Cancel the button
+            // The dialog has no trigger to return focus to. After Cancel the button
             // that opened it is still there; after a confirm the bar has
             // become the progress panel, so focus goes to that.
             const target = openerRef.current?.isConnected ? openerRef.current : panelRef.current;

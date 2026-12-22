@@ -7,7 +7,7 @@
  */
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { TestRouter } from "@/test/TestRouter";
+import { MemoryRouter } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { listMySubmissions, listSubmissions } from "@/services/submissions";
 import { getRecycleBinMarkings } from "@/services/markings";
@@ -52,9 +52,9 @@ const draft = {
 function openDashboard(path = "/dashboard") {
   render(
     <TooltipProvider>
-      <TestRouter initialEntries={[path]}>
+      <MemoryRouter initialEntries={[path]}>
         <Dashboard />
-      </TestRouter>
+      </MemoryRouter>
     </TooltipProvider>,
   );
 }

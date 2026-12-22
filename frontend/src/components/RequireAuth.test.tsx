@@ -4,10 +4,9 @@
 // still redirects the moment the server confirms a sign-out or a lost role,
 // and it never shows a page to someone who has not passed the gate for it.
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { Link, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Link, Route, Routes } from "react-router-dom";
 import apiClient from "@/lib/api";
 jest.mock("@/lib/api", () => ({ __esModule: true, default: { get: jest.fn() } }));
-import { TestRouter } from "@/test/TestRouter";
 import { RequireAuth } from "./RequireAuth";
 import { useAuth } from "@/hooks/useAuth";
 import { clearStoredUser, setStoredUser, type AuthUser } from "@/lib/auth";
@@ -32,7 +31,7 @@ function PublicPage() {
 /** Signs `user` in (as the sign-in page does) and opens the app at `start`. */
 function renderGate(user: AuthUser, start = "/contribute") {
   setStoredUser(user);
-  return render(<TestRouter initialEntries={[start]}><Routes>
+  return render(<MemoryRouter initialEntries={[start]}><Routes>
     <Route path="/" element={<PublicPage />} />
     <Route path="/contribute" element={<RequireAuth>
       <Form /><Link to="/admin">Admin link</Link><Link to="/drafts">Drafts link</Link>
@@ -42,7 +41,7 @@ function renderGate(user: AuthUser, start = "/contribute") {
     <Route path="/admin" element={<RequireAuth role="administrator"><p>Admin page</p></RequireAuth>} />
     <Route path="/auth" element={<p>Sign in page</p>} />
     <Route path="/dashboard" element={<p>Dashboard page</p>} />
-  </Routes></TestRouter>);
+  </Routes></MemoryRouter>);
 }
 
 const recheck = () => act(async () => { window.dispatchEvent(new Event("focus")); });

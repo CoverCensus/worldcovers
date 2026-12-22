@@ -129,27 +129,6 @@ function extractErrorMessage(data: unknown): string | null {
   return null;
 }
 
-/** Keys of an error answer that are about the request as a whole, not about one field. */
-const WHOLE_REQUEST_KEYS = new Set(["detail", "message", "error", "errors", "non_field_errors", "code"]);
-const FIELD_MESSAGE_MAX = 300;
-
-/**
- * The server's per-field messages, when its answer names fields
- * (`{"state": ["This field is required."]}`), as field -> first message.
- * Kept on the rejected Error so a form can show each one beside its field and
- * in its error summary (Trello T136) instead of only the first as one sentence.
- */
-function extractFieldErrors(data: unknown): Record<string, string> | undefined {
-  if (!data || typeof data !== "object" || Array.isArray(data)) return undefined;
-  const fields: Record<string, string> = {};
-  for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
-    if (WHOLE_REQUEST_KEYS.has(key)) continue;
-    const first = Array.isArray(value) ? value.find((v) => typeof v === "string" && v.trim()) : value;
-    if (typeof first === "string" && first.trim()) fields[key] = first.trim().slice(0, FIELD_MESSAGE_MAX);
-  }
-  return Object.keys(fields).length > 0 ? fields : undefined;
-}
-
 /**
  * The Error every failed request is rejected with. Its message is the
  * server's own sentence when the answer has one, and otherwise a plain
@@ -161,9 +140,9 @@ export function accountError(
   status?: number,
   requestId?: string,
   code?: string,
-): Error & { status?: number; fieldErrors?: Record<string, string> } {
+): Error & { status?: number } {
   const message = extractErrorMessage(data) || requestMessage({ code, status });
-  return Object.assign(new Error(message + referenceSentence(requestId)), { status, fieldErrors: extractFieldErrors(data) });
+  return Object.assign(new Error(message + referenceSentence(requestId)), { status });
 }
 
 // Response interceptor for error handling

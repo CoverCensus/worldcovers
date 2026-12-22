@@ -1,10 +1,4 @@
-import {
-  isCoverSubmittedData,
-  readSubmittedData,
-  SubmissionFormData,
-  type SubmittedData,
-  type SubmissionRequest,
-} from "@/lib/submission";
+import { readSubmittedData, SubmissionFormData, type SubmittedData, type SubmissionRequest } from "@/lib/submission";
 /**
  * Submissions (v2 Submission moderation tickets): list, read, submit, and
  * editor decisions (approve / reject / request-revision).
@@ -24,7 +18,6 @@ import apiClient, { ensureCsrfToken } from "@/lib/api";
 import { getApiErrorMessage } from "@/lib/apiHelpers";
 import { DEFAULT_DASHBOARD_SORT, editorOrderingParam } from "@/lib/dashboardParams";
 import { requestMessage } from "@/lib/requestMessage";
-import { isUncertainWrite } from "@/lib/uncertainWrite";
 import type { AuthUser } from "@/lib/auth";
 import { countyIntentFromApi, type CountyIntent } from "@/lib/submissionDisplay";
 import {
@@ -479,53 +472,6 @@ export async function listMySubmissions(options?: {
   }
 }
 
-/** Statuses in which a person's own submission still awaits an editor, or awaits them. */
-const OWN_WAITING_STATUSES = ["pending", "needs_revision"] as const;
-/** The API's largest page: the check below reads one page per status and no more. */
-const OWN_WAITING_CHECK_PAGE_SIZE = 100;
-
-export interface OwnWaitingChange {
-  /** The person's own waiting Marking submission for that Marking, newest first; null when none was seen. */
-  submission: Submission | null;
-  /**
-   * False when a status held more rows than the one page read, so "none was
-   * seen" does not mean "there is none".
-   */
-  complete: boolean;
-}
-
-/**
- * Whether the signed-in person already has a change waiting for a Marking
- * (Trello T145). It matters because a second non-draft send for the same
- * Marking deletes the first on the server (submission_consolidation.py).
- *
- * GET /submissions/ has no filter for the target Marking, so this reads the
- * person's own rows (the default "My Submissions" lens) in each waiting
- * status, one page of 100, newest first, and looks for the Marking there.
- * `marking_id` on a list row is the server's own idea of the row's target;
- * for a Cover row it is the parent Marking, so Cover rows are left out.
- * Drafts are not looked at: the edit form already sends a person to their
- * open draft, and a draft is never deleted by a later send.
- */
-export async function findOwnWaitingMarkingChange(
-  markingId: number,
-  options?: { signal?: AbortSignal },
-): Promise<OwnWaitingChange> {
-  const pages = await Promise.all(
-    OWN_WAITING_STATUSES.map((status) =>
-      listSubmissions({ status, pageSize: OWN_WAITING_CHECK_PAGE_SIZE, ordering: "-created_at" }, options),
-    ),
-  );
-  const match = pages
-    .flatMap((page) => page.items)
-    .find(
-      (row) =>
-        !isCoverSubmittedData(row.submittedData) &&
-        (row.markingId === markingId || Number(row.submittedData.edit_marking_id) === markingId),
-    );
-  return { submission: match ?? null, complete: pages.every((page) => !page.next) };
-}
-
 /** GET /submissions/{id}/ -- normalized single submission. Errors propagate. */
 export async function getSubmission(id: number): Promise<Submission> {
   const res = await apiClient.get(`/submissions/${id}/`);
@@ -552,17 +498,6 @@ function mapWriteResult(raw: unknown): SubmissionWriteResult {
   };
 }
 
-export interface SubmissionSendOptions {
-  /**
-   * Called as the request body goes up, with a whole percentage from 0 to
-   * 100. Only a form-data send reports, and the caller passes this only when
-   * a picture file is in the request: the pictures travel in the same request
-   * as the form, so this is the progress of the whole send, not of one
-   * picture.
-   */
-  onUploadProgress?: (percent: number) => void;
-}
-
 /**
  * POST /submissions/ -- submit a submission (new, draft, edit, or abandon).
  *
@@ -574,28 +509,13 @@ export interface SubmissionSendOptions {
  */
 export async function createSubmission(
   body: SubmissionFormData | SubmissionRequest,
-  options?: SubmissionSendOptions,
 ): Promise<SubmissionWriteResult> {
   await ensureCsrfToken();
   const isMultipart = typeof FormData !== "undefined" && body instanceof FormData;
-  const report = options?.onUploadProgress;
   const res = await apiClient.post(
     "/submissions/",
     body,
-    isMultipart
-      ? {
-          timeout: SUBMISSION_UPLOAD_TIMEOUT_MS,
-          ...(report
-            ? {
-                onUploadProgress: (event: { loaded: number; total?: number }) => {
-                  // No total: the browser cannot say how far along it is.
-                  if (!event.total) return;
-                  report(Math.min(100, Math.max(0, Math.round((event.loaded / event.total) * 100))));
-                },
-              }
-            : {}),
-        }
-      : undefined,
+    isMultipart ? { timeout: SUBMISSION_UPLOAD_TIMEOUT_MS } : undefined,
   );
   return mapWriteResult(res.data);
 }
@@ -837,7 +757,7 @@ export async function decideSubmission(
  */
 export type SubmitAndApproveOutcome =
   | { status: "approved"; result: DecideResult }
-  | { status: "not_approved"; error: string; uncertain?: boolean };
+  | { status: "not_approved"; error: string };
 
 /**
  * Second half of "Submit & Approve": approve a submission the editor just
@@ -859,15 +779,14 @@ export type SubmitAndApproveOutcome =
  * so an editor submitting outside their assigned states gets a 403 here,
  * reported as status "not_approved".
  *
- * Never throws. A failed approval leaves the submission pending. `uncertain`
- * marks an approval the server never answered: it may have gone through.
+ * Never throws. A failed approval leaves the submission pending.
  */
 export async function approveSubmittedEntry(submissionId: number): Promise<SubmitAndApproveOutcome> {
   try {
     return { status: "approved", result: await decideSubmission(submissionId, "approve") };
   } catch (err) {
     const error = err instanceof Error && err.message ? err.message : "Approval failed.";
-    return { status: "not_approved", error, ...(isUncertainWrite(err) ? { uncertain: true } : {}) };
+    return { status: "not_approved", error };
   }
 }
 

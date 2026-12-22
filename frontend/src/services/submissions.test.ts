@@ -11,7 +11,7 @@
  * to appear in the query params, or the queue is page-local again the moment
  * someone adds a caller.
  */
-import { findOwnWaitingMarkingChange, listSubmissions, listMySubmissions } from "./submissions";
+import { listSubmissions, listMySubmissions } from "./submissions";
 import apiClient from "@/lib/api";
 
 jest.mock("@/lib/api", () => ({
@@ -177,44 +177,5 @@ describe("listSubmissions query params", () => {
       page: 3,
       page_size: 100,
     });
-  });
-});
-
-// Trello T145: a second send for the same Marking deletes the person's first
-// one on the server, so the picture-only form asks before it shows itself.
-describe("findOwnWaitingMarkingChange", () => {
-  beforeEach(() => mockedGet.mockReset());
-
-  const edit = (id: number, markingId: number) => ({
-    id, status: "pending", marking_id: markingId,
-    submitted_data: { type: "TOWNMARK", town: "Benton", edit_marking_id: markingId },
-  });
-  // A Cover row's marking_id is its parent Marking: not a change to the Marking.
-  const cover = (id: number, markingId: number) => ({
-    id, status: "pending", marking_id: markingId,
-    submitted_data: { submission_kind: "cover", parent_marking_id: markingId },
-  });
-
-  it("reads one bounded page of the person's own rows per waiting status and finds the Marking's edit", async () => {
-    mockedGet
-      .mockResolvedValueOnce(page([cover(1, 7), edit(2, 9)]))
-      .mockResolvedValueOnce(page([edit(3, 7)]));
-
-    const found = await findOwnWaitingMarkingChange(7);
-
-    expect(found.submission?.id).toBe(3);
-    expect(found.complete).toBe(true);
-    expect(mockedGet.mock.calls.map((call) => call[1].params)).toEqual([
-      { status: "pending", page_size: 100, ordering: "-created_at" },
-      { status: "needs_revision", page_size: 100, ordering: "-created_at" },
-    ]);
-  });
-
-  it("says the check is incomplete, not clear, when a status has more rows than the page", async () => {
-    mockedGet
-      .mockResolvedValueOnce({ data: { count: 250, next: "?page=2", results: [edit(2, 9)] } })
-      .mockResolvedValueOnce(page());
-
-    expect(await findOwnWaitingMarkingChange(7)).toEqual({ submission: null, complete: false });
   });
 });

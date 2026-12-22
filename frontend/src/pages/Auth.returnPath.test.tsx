@@ -14,7 +14,7 @@ import "@testing-library/jest-dom";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Route, Routes, useLocation, useNavigate, type Location } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, type Location } from "react-router-dom";
 import apiClient from "@/lib/api";
 jest.mock("@/lib/api", () => ({
   ...jest.requireActual("@/lib/api"),
@@ -22,7 +22,6 @@ jest.mock("@/lib/api", () => ({
   default: { get: jest.fn(), post: jest.fn() },
   ensureCsrfToken: jest.fn().mockResolvedValue("csrf-token"),
 }));
-import { TestRouter } from "@/test/TestRouter";
 import { Navigation } from "@/components/Navigation";
 import { RequireAuth } from "@/components/RequireAuth";
 import { clearStoredUser, setStoredUser, type AuthUser } from "@/lib/auth";
@@ -82,7 +81,7 @@ function openSite(start: string | Partial<Location>) {
   const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
   return render(
     <QueryClientProvider client={client}>
-      <TestRouter initialEntries={[start]}>
+      <MemoryRouter initialEntries={[start]}>
         <Where />
         <Routes>
           <Route path="/" element={<Index />} />
@@ -93,7 +92,7 @@ function openSite(start: string | Partial<Location>) {
           <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="*" element={<><Navigation /><p>Not found page</p></>} />
         </Routes>
-      </TestRouter>
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }

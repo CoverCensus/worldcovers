@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, CheckCircle2, Copy, Crop, ImagePlus, Info, Loader2, MessageSquare, Pencil, Plus, Recycle, Star, Trash2, Undo2, ZoomIn } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Copy, Crop, Info, Loader2, MessageSquare, Pencil, Plus, Recycle, Star, Trash2, Undo2, ZoomIn } from "lucide-react";
 import { Navigation } from "@/components/Navigation";
 import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { PageTitle } from "@/components/PageTitle";
@@ -53,7 +53,6 @@ import { CoverFromImagePrompt } from "@/components/entry-detail/CoverFromImagePr
 import { ImageFigcaption } from "@/components/entry-detail/ImageFigcaption";
 import { ImageZoomDialog } from "@/components/entry-detail/ImageZoomDialog";
 import { PictureMat } from "@/components/entry-detail/PictureMat";
-import { ADD_PICTURE_COPY, addPictureHref } from "@/lib/addPicture";
 import { usePictureZoom } from "@/components/entry-detail/usePictureZoom";
 import {
   coverLikeMarkingImages,
@@ -754,8 +753,6 @@ const RecordDetail = () => {
       },
     });
   const goEdit = () => openEditForm(`/edit/${record.id}?mode=suggestion`);
-  // Trello T145: the same edit form, showing only the picture step.
-  const goAddPicture = () => openEditForm(addPictureHref(record.id));
 
   // Create Similar (Trello T44): a NEW submission prefilled from this marking.
   const goCreateSimilar = () =>
@@ -1227,18 +1224,6 @@ const RecordDetail = () => {
                     </CarouselContent>
                     {galleryImages.length > 1 && (<><CarouselPrevious className="left-2" /><CarouselNext className="right-2" /></>)}
                   </Carousel>
-                  {/* Trello T145: a listing with no picture offers the short way to send one.
-                      Shown to everyone, like the edit button; the form is behind sign-in.
-                      A removed marking is read-only. */}
-                  {galleryImages.length === 0 && !record.isRemoved && (
-                    <div className="mt-4 flex flex-wrap items-center justify-center gap-3" data-testid="add-picture-offer">
-                      <p className="text-base text-muted-foreground">{ADD_PICTURE_COPY.noPictureYet}</p>
-                      <Button type="button" className="h-11" onClick={goAddPicture}>
-                        <ImagePlus className="mr-2 h-4 w-4" aria-hidden="true" />
-                        {ADD_PICTURE_COPY.action}
-                      </Button>
-                    </div>
-                  )}
                   {galleryImages.length > 1 && (
                     <div className="flex flex-wrap justify-center gap-1 mt-2">
                       {galleryImages.map((_, index) => (

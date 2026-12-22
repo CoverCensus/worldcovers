@@ -11,7 +11,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { TestRouter } from "@/test/TestRouter";
+import { MemoryRouter } from "react-router-dom";
 import { listSubmissions } from "@/services/submissions";
 import Index from "./Index";
 
@@ -40,9 +40,9 @@ function openHome() {
   const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
   render(
     <QueryClientProvider client={client}>
-      <TestRouter initialEntries={["/"]}>
+      <MemoryRouter initialEntries={["/"]}>
         <Index />
-      </TestRouter>
+      </MemoryRouter>
     </QueryClientProvider>,
   );
   return client;

@@ -11,7 +11,6 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Menu, X, LogOut, KeyRound, ChevronDown, LayoutDashboard, Settings } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { runWhenSafeToLeave } from "@/lib/leaveGuard";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { signOut } from "@/lib/auth";
@@ -62,11 +61,7 @@ export const Navigation = () => {
   const dashboardLabel = hasEditorAccess ? "Dashboard" : "My Submissions";
   const dashboardTabState = hasEditorAccess ? { tab: "editor" as const } : { tab: "submissions" as const };
 
-  // Signing out discards whatever page is open, so a form with unsaved input
-  // gets to ask first (lib/leaveGuard).
-  const handleLogout = () => runWhenSafeToLeave(() => void signOutAndGoHome());
-
-  const signOutAndGoHome = async () => {
+  const handleLogout = async () => {
     try {
       await signOut();
 

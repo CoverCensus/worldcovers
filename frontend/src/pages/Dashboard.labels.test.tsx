@@ -5,7 +5,7 @@
  * Run from frontend/: npx jest src/pages/Dashboard.labels.test.tsx
  */
 import { render, screen } from "@testing-library/react";
-import { TestRouter } from "@/test/TestRouter";
+import { MemoryRouter } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import Dashboard from "./Dashboard";
 
@@ -37,9 +37,9 @@ beforeAll(() => {
 it("labels the date filters and names the Status select", async () => {
   render(
     <TooltipProvider>
-      <TestRouter initialEntries={["/dashboard"]}>
+      <MemoryRouter initialEntries={["/dashboard"]}>
         <Dashboard />
-      </TestRouter>
+      </MemoryRouter>
     </TooltipProvider>,
   );
 
