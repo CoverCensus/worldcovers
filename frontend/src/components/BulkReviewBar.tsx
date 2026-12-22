@@ -65,6 +65,11 @@ const SELECT_ALL_FAILED = "Could not load the full match set. Nothing was change
 export const REJECT_NOTE_MAX_LENGTH = 2000;
 const REJECT_NOTE_REQUIRED = "A comment is required to reject.";
 
+// An approval is green beside a red Reject, and a darker green while it is pressed: the same
+// three classes as the single Approve on the review screen (pages/SubmissionDetail.tsx). Both
+// approve buttons here take it, the one in the bar and the one that confirms.
+const APPROVE_BUTTON_CLASS = "bg-green-700 hover:bg-green-800 active:bg-green-900";
+
 type BulkAction = "approve" | "reject";
 
 const plural = (count: number, one: string, many: string) => (count === 1 ? one : many);
@@ -437,7 +442,12 @@ export function BulkReviewBar({
         <div className="ml-auto flex items-center gap-2">
           {/* Off until the id list settles, so the count cannot change under
               an open confirm dialog. */}
-          <Button size="sm" disabled={selectingAll} onClick={(e) => begin("approve", e.currentTarget)}>
+          <Button
+            size="sm"
+            className={APPROVE_BUTTON_CLASS}
+            disabled={selectingAll}
+            onClick={(e) => begin("approve", e.currentTarget)}
+          >
             Approve
           </Button>
           <Button
@@ -626,6 +636,7 @@ function ConfirmBody({ action, count, offPageCount, onConfirm }: ConfirmBodyProp
         <AlertDialogCancel>Cancel</AlertDialogCancel>
         <Button
           variant={action === "reject" ? "destructive" : "default"}
+          className={action === "approve" ? APPROVE_BUTTON_CLASS : undefined}
           disabled={needsTypedCount && confirmText.trim() !== expected}
           onClick={confirm}
         >

@@ -2454,7 +2454,10 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                           <span className="font-semibold text-foreground">
                             {editorHistoryTotalCount.toLocaleString()}
                           </span>{" "}
-                          result{editorHistoryTotalCount !== 1 ? "s" : ""} in history
+                          {/* Names what is counted. Not "in history": with the Pending filter this
+                              is the queue still to be reviewed. Removed counts the removed markings. */}
+                          {editorHistoryStatusFilter === "removed" ? "removed marking" : "submission"}
+                          {editorHistoryTotalCount !== 1 ? "s" : ""}
                           {editorHistoryRefreshing && (
                             // Filtering now costs a round trip, so say so --
                             // without this the rows just sit there looking stale.
@@ -2506,7 +2509,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                     <p>Loading history...</p>
                   </div>
                 ) : editorHistoryError ? (
-                  // Never "No submissions in history" after a failed load: that
+                  // Never "No submissions" after a failed load: that
                   // reads as an empty queue (Trello T136).
                   <LoadFailed
                     what={editorHistoryStatusFilter === "removed" ? "the removed items" : "the submission history"}
@@ -2642,7 +2645,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                       <p className="text-muted-foreground mb-1">
                         {isArchivedView
                           ? "Nothing archived yet."
-                          : "No submissions in history for the selected status."}
+                          : "No submissions for the selected status."}
                       </p>
                       <p className="text-sm text-muted-foreground">
                         {isArchivedView

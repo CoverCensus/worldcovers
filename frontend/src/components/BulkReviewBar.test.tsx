@@ -217,6 +217,24 @@ it("runs a small batch once it is confirmed", async () => {
   expect(mockBulk).toHaveBeenCalledWith("approve", [1, 2, 3], expect.anything());
 });
 
+// jsdom draws no colour, so this reads the class list. The shade itself, and that it is the
+// single Approve's, is held by src/themeGuards.test.ts.
+it("draws both Approve buttons green and leaves the Reject confirm red", async () => {
+  setup();
+  const classes = (name: string) => screen.getByRole("button", { name }).className.split(/\s+/);
+
+  expect(classes("Approve")).toContain("bg-green-700");
+  expect(classes("Approve")).not.toContain("bg-primary");
+  await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+  expect(classes("Approve 3")).toEqual(expect.arrayContaining(["bg-green-700", "hover:bg-green-800", "active:bg-green-900"]));
+  expect(classes("Approve 3")).not.toContain("bg-primary");
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+  await userEvent.click(screen.getByRole("button", { name: "Reject" }));
+  expect(classes("Reject 3")).toContain("bg-destructive");
+  expect(classes("Reject 3").some((name) => name.includes("green"))).toBe(false);
+});
+
 it("requires a typed confirmation above the threshold", async () => {
   const big = Array.from({ length: CONFIRM_THRESHOLD }, (_, i) => i + 1);
   setup({ selectedIds: big, matchCount: CONFIRM_THRESHOLD });

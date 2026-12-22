@@ -206,6 +206,7 @@ describe("burgundy is the one main-action colour", () => {
       "pages/SubmissionDetail.tsx": 1, // Approve
       "pages/CoverSubmissionDetail.tsx": 1, // Approve
       "pages/CoverDetail.tsx": 1, // Approve
+      "components/BulkReviewBar.tsx": 1, // one class list for the bar's Approve and the confirm box's "Approve N"
       // The reverse workflow (PR #242), listed as it stands and not restyled from here. It has
       // its own Approved badges, and "New" is green there too, so "nothing else" stops at these
       // three files.
@@ -218,12 +219,21 @@ describe("burgundy is the one main-action colour", () => {
   it("a green button stays green while it is pressed", () => {
     // A `bg-green-*` class replaces the default variant's fill but not its `active:bg-primary/80`.
     const greenButtons = screenSources
-      .filter((file) => file.startsWith("pages/"))
+      .filter((file) => file.startsWith("pages/") || file === "components/BulkReviewBar.tsx")
       .flatMap((file) => read(file).split("\n"))
       .filter((line) => /(?<![:\w-])bg-green-\d+/.test(line));
-    // The three Approve buttons. The two entry forms that held the other two are gone.
-    expect(greenButtons).toHaveLength(3);
+    // The three single Approve buttons, and the class list the bulk bar's two Approve buttons
+    // share. The two entry forms that held another two are gone.
+    expect(greenButtons).toHaveLength(4);
     for (const line of greenButtons) expect(line).toMatch(/hover:bg-green-\d+ active:bg-green-\d+"/);
+  });
+
+  it("every Approve button is the same green, single or bulk", () => {
+    const approveFills = ["pages/SubmissionDetail.tsx", "pages/CoverSubmissionDetail.tsx", "pages/CoverDetail.tsx", "components/BulkReviewBar.tsx"]
+      .map((file) => read(file).match(/"((?<![:\w-])bg-green-\d+ hover:bg-green-\d+ active:bg-green-\d+)"/)?.[1]);
+    expect(approveFills).toEqual(Array(4).fill("bg-green-700 hover:bg-green-800 active:bg-green-900"));
+    // Both bulk buttons take the one list: the bar's Approve and the confirm box's "Approve N".
+    expect(read("components/BulkReviewBar.tsx").match(/APPROVE_BUTTON_CLASS/g)).toHaveLength(3);
   });
 });
 
