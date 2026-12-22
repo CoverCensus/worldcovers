@@ -18,6 +18,9 @@ import { normalizeAngle, rotatedSize } from "@/lib/imageRotation";
 /** Smallest crop worth saving, in source pixels. Below this it is a misclick. */
 export const MIN_CROP_PX = 8;
 
+/** The least height the image stage keeps when a short window squeezes the dialog. */
+const MIN_STAGE_PX = 192;
+
 /** The box the dialog opens with, as a share of each side of the picture. */
 const STARTING_CROP_SHARE = 0.6;
 
@@ -165,9 +168,13 @@ export function CropSelectionDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      {/* One column that can shrink: on a narrow screen no row may push the
-          image wider than the dialog, where it cannot be reached. */}
-      <DialogContent className="max-w-3xl grid-cols-[minmax(0,1fr)]">
+      {/* A column, not the dialog's usual grid, for two reasons. On a narrow
+          screen no row may push the image wider than the dialog, where it
+          cannot be reached. And on a short screen (1366 x 768) the dialog is
+          taller than the window: as a column, the image stage gives up the
+          height and scrolls, so Cancel and Save stay on screen instead of
+          sliding below the fold of a dialog that itself has to be scrolled. */}
+      <DialogContent className="flex max-w-3xl flex-col">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
@@ -181,8 +188,13 @@ export function CropSelectionDialog({
             <div
               ref={setStageElement}
               className="max-h-[60vh] overflow-auto overscroll-contain [scrollbar-gutter:stable]"
+              // Never squeezed to nothing on a short screen, and never taller than the image.
+              style={{ minHeight: boxHeight ? Math.min(boxHeight, MIN_STAGE_PX) : undefined }}
             >
               <ReactCrop
+                // Top-aligned: as an inline block on the text baseline it leaves a few
+                // pixels under the image, which the stage would then scroll.
+                className="align-top"
                 crop={crop}
                 onChange={(next) => {
                   adjustedRef.current = true;
