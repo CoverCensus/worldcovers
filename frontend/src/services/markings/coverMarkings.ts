@@ -2,7 +2,9 @@ import apiClient, { ensureCsrfToken } from "@/lib/api";
 import { fetchAllPages, getApiErrorMessage } from "@/lib/apiHelpers";
 import { sortCoversEarliestFirst } from "@/lib/associatedCoverSort";
 import { partialDateInputFromSubmittedData, validatePartialDate } from "@/lib/partialDate";
+import { requestMessage } from "@/lib/requestMessage";
 import { type SubmittedData } from "@/lib/submission";
+import { isUncertainWrite } from "@/lib/uncertainWrite";
 import {
   coverSubmissionDisplayLabel,
   isCoverSubmissionData,
@@ -243,7 +245,7 @@ export async function postCoverMarkingReview(
   coverMarkingId: number,
   action: CoverMarkingReviewActionApi,
   reviewNotes?: string,
-): Promise<{ ok: true } | { ok: false; message: string }> {
+): Promise<{ ok: true } | { ok: false; message: string; uncertain: boolean }> {
   await ensureCsrfToken();
   try {
     await apiClient.post(`/cover-markings/${coverMarkingId}/${action}/`, {
@@ -251,7 +253,13 @@ export async function postCoverMarkingReview(
     });
     return { ok: true };
   } catch (err: unknown) {
-    return { ok: false, message: getApiErrorMessage(err, "Request failed.") };
+    // No answer is not a refusal: the decision may have been saved, and the
+    // caller must not word it as "try again".
+    return {
+      ok: false,
+      message: getApiErrorMessage(err, requestMessage()),
+      uncertain: isUncertainWrite(err),
+    };
   }
 }
 

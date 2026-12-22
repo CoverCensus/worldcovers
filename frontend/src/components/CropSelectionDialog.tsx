@@ -1,5 +1,5 @@
-import { useCallback, useRef, useState } from "react";
-import ReactCrop, { type Crop, type PixelCrop } from "react-image-crop";
+import { useCallback, useEffect, useRef, useState } from "react";
+import ReactCrop, { centerCrop, type Crop, type PixelCrop } from "react-image-crop";
 import "react-image-crop/dist/ReactCrop.css";
 
 import { RotateControls } from "@/components/RotateControls";
@@ -17,6 +17,9 @@ import { normalizeAngle, rotatedSize } from "@/lib/imageRotation";
 
 /** Smallest crop worth saving, in source pixels. Below this it is a misclick. */
 export const MIN_CROP_PX = 8;
+
+/** The box the dialog opens with, as a share of each side of the picture. */
+const STARTING_CROP_SHARE = 0.6;
 
 /** A crop rectangle in the image's natural (source) pixels, after any turn. */
 export interface CropRect {
@@ -43,8 +46,12 @@ interface CropSelectionDialogProps {
 }
 
 /**
- * The selection half of every crop: drag a box over the image, then hand the
+ * The selection half of every crop: adjust a box over the image, then hand the
  * box to `onSave` in natural pixels.
+ *
+ * The dialog opens with a centred box already drawn (the library's own
+ * centerCrop helper), so nobody has to drag to begin: the box and its corners
+ * take keyboard focus and move with the arrow keys (WCAG 2.5.7, 2.1.1).
  *
  * react-image-crop reports the selection in *displayed* pixels. The image is
  * scaled down to fit the dialog, so the selection is converted back to natural
@@ -55,7 +62,7 @@ interface CropSelectionDialogProps {
  * straightened before it is cut out. The selection is drawn over a box the
  * size of the whole turned image (Pillow's expand size, `rotatedSize`) holding
  * the CSS-rotated source, so the box and the server's turned image share
- * pixels. Turning clears the selection. The source is never changed.
+ * pixels. Turning puts the starting box back. The source is never changed.
  */
 export function CropSelectionDialog({
   open,
@@ -79,8 +86,12 @@ export function CropSelectionDialog({
   // `open`, and the size must be read when the stage actually appears.
   const [stageElement, setStageElement] = useState<HTMLDivElement | null>(null);
   const stage = useElementSize(stageElement);
+  // True once the person has moved or resized the box. Until then the
+  // starting box follows the picture's size on screen.
+  const adjustedRef = useRef(false);
 
   const reset = useCallback(() => {
+    adjustedRef.current = false;
     setCrop(undefined);
     setPixelCrop(null);
     setAngle(0);
@@ -90,6 +101,7 @@ export function CropSelectionDialog({
 
   const turn = (degrees: number) => {
     // A box drawn on the old angle covers different pixels now.
+    adjustedRef.current = false;
     setCrop(undefined);
     setPixelCrop(null);
     setError(null);
@@ -99,6 +111,22 @@ export function CropSelectionDialog({
   // The whole turned image, scaled to the stage width (never enlarged).
   const turned = natural ? rotatedSize(natural.width, natural.height, angle) : null;
   const scale = turned && stage.width ? Math.min(1, stage.width / turned.width) : 1;
+  const boxWidth = turned ? turned.width * scale : 0;
+  const boxHeight = turned ? turned.height * scale : 0;
+
+  // Start with a centred box, so Save works without a drag and the arrow keys
+  // have something to move. Redrawn after a turn, and while the picture is
+  // still settling to its size on screen, until the person adjusts it.
+  useEffect(() => {
+    if (!boxWidth || !boxHeight || adjustedRef.current) return;
+    const starting = centerCrop(
+      { unit: "px", width: boxWidth * STARTING_CROP_SHARE, height: boxHeight * STARTING_CROP_SHARE },
+      boxWidth,
+      boxHeight,
+    );
+    setCrop(starting);
+    setPixelCrop(starting);
+  }, [boxWidth, boxHeight, angle]);
 
   const handleOpenChange = (next: boolean) => {
     if (busy) return;
@@ -117,7 +145,7 @@ export function CropSelectionDialog({
       height: pixelCrop.height / scale,
     };
     if (rect.width < MIN_CROP_PX || rect.height < MIN_CROP_PX) {
-      setError("Drag a larger area to crop.");
+      setError("Make the box larger to crop.");
       return;
     }
     setBusy(true);
@@ -156,7 +184,10 @@ export function CropSelectionDialog({
             >
               <ReactCrop
                 crop={crop}
-                onChange={(next) => setCrop(next)}
+                onChange={(next) => {
+                  adjustedRef.current = true;
+                  setCrop(next);
+                }}
                 onComplete={(next) => setPixelCrop(next)}
                 minWidth={MIN_CROP_PX}
                 minHeight={MIN_CROP_PX}
@@ -164,7 +195,7 @@ export function CropSelectionDialog({
                 <div
                   ref={boxRef}
                   className="relative overflow-hidden bg-white"
-                  style={turned ? { width: turned.width * scale, height: turned.height * scale } : undefined}
+                  style={turned ? { width: boxWidth, height: boxHeight } : undefined}
                 >
                   {/* crossOrigin is unset: media is served same-origin, and a local
                       file is a blob: URL, so the canvas is never tainted. */}
@@ -195,7 +226,9 @@ export function CropSelectionDialog({
               </ReactCrop>
             </div>
             <p className="text-center text-xs text-muted-foreground">
-              Drag the round handle to straighten the image first if the marking is tilted, then drag a box around it.
+              Drag the round handle to straighten the image first if the marking is tilted. Then fit the box
+              around the marking: drag the box or its corners, or press Tab to reach the box or a corner and
+              use the arrow keys (hold Shift for bigger steps).
             </p>
           </>
         ) : (

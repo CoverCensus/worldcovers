@@ -41,7 +41,7 @@ function renderNavigation(user: AuthUser | null) {
 }
 
 function openMobileMenu(container: HTMLElement) {
-  const toggle = container.querySelector("button.md\\:hidden");
+  const toggle = container.querySelector("button.lg\\:hidden");
   expect(toggle).not.toBeNull();
   fireEvent.click(toggle!);
 }

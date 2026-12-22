@@ -26,6 +26,7 @@ export {
   updateImageDisplayOrder,
 } from "./markings/images";
 export {
+  fetchMarkingById,
   getMarkingById,
   getMarkingByIdRaw,
   getMarkingCount,

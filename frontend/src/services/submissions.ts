@@ -1,4 +1,10 @@
-import { readSubmittedData, SubmissionFormData, type SubmittedData, type SubmissionRequest } from "@/lib/submission";
+import {
+  isCoverSubmittedData,
+  readSubmittedData,
+  SubmissionFormData,
+  type SubmittedData,
+  type SubmissionRequest,
+} from "@/lib/submission";
 /**
  * Submissions (v2 Submission moderation tickets): list, read, submit, and
  * editor decisions (approve / reject / request-revision).
@@ -16,6 +22,9 @@ import { readSubmittedData, SubmissionFormData, type SubmittedData, type Submiss
  */
 import apiClient, { ensureCsrfToken } from "@/lib/api";
 import { getApiErrorMessage } from "@/lib/apiHelpers";
+import { DEFAULT_DASHBOARD_SORT, editorOrderingParam } from "@/lib/dashboardParams";
+import { requestMessage } from "@/lib/requestMessage";
+import { isUncertainWrite } from "@/lib/uncertainWrite";
 import type { AuthUser } from "@/lib/auth";
 import { countyIntentFromApi, type CountyIntent } from "@/lib/submissionDisplay";
 import {
@@ -417,13 +426,14 @@ function buildSubmissionQuery(
 
 export async function listSubmissions(
   params?: SubmissionListParams,
+  options?: { signal?: AbortSignal },
 ): Promise<SubmissionListResult> {
   const query = buildSubmissionQuery(params);
   if (params?.page != null) query.page = params.page;
   if (params?.pageSize != null) query.page_size = params.pageSize;
   if (params?.ordering) query.ordering = params.ordering;
 
-  const res = await apiClient.get("/submissions/", { params: query });
+  const res = await apiClient.get("/submissions/", { params: query, signal: options?.signal });
   const data = res.data;
   const rawItems: SubmissionApiItem[] = Array.isArray(data)
     ? (data as SubmissionApiItem[])
@@ -469,6 +479,53 @@ export async function listMySubmissions(options?: {
   }
 }
 
+/** Statuses in which a person's own submission still awaits an editor, or awaits them. */
+const OWN_WAITING_STATUSES = ["pending", "needs_revision"] as const;
+/** The API's largest page: the check below reads one page per status and no more. */
+const OWN_WAITING_CHECK_PAGE_SIZE = 100;
+
+export interface OwnWaitingChange {
+  /** The person's own waiting Marking submission for that Marking, newest first; null when none was seen. */
+  submission: Submission | null;
+  /**
+   * False when a status held more rows than the one page read, so "none was
+   * seen" does not mean "there is none".
+   */
+  complete: boolean;
+}
+
+/**
+ * Whether the signed-in person already has a change waiting for a Marking
+ * (Trello T145). It matters because a second non-draft send for the same
+ * Marking deletes the first on the server (submission_consolidation.py).
+ *
+ * GET /submissions/ has no filter for the target Marking, so this reads the
+ * person's own rows (the default "My Submissions" lens) in each waiting
+ * status, one page of 100, newest first, and looks for the Marking there.
+ * `marking_id` on a list row is the server's own idea of the row's target;
+ * for a Cover row it is the parent Marking, so Cover rows are left out.
+ * Drafts are not looked at: the edit form already sends a person to their
+ * open draft, and a draft is never deleted by a later send.
+ */
+export async function findOwnWaitingMarkingChange(
+  markingId: number,
+  options?: { signal?: AbortSignal },
+): Promise<OwnWaitingChange> {
+  const pages = await Promise.all(
+    OWN_WAITING_STATUSES.map((status) =>
+      listSubmissions({ status, pageSize: OWN_WAITING_CHECK_PAGE_SIZE, ordering: "-created_at" }, options),
+    ),
+  );
+  const match = pages
+    .flatMap((page) => page.items)
+    .find(
+      (row) =>
+        !isCoverSubmittedData(row.submittedData) &&
+        (row.markingId === markingId || Number(row.submittedData.edit_marking_id) === markingId),
+    );
+  return { submission: match ?? null, complete: pages.every((page) => !page.next) };
+}
+
 /** GET /submissions/{id}/ -- normalized single submission. Errors propagate. */
 export async function getSubmission(id: number): Promise<Submission> {
   const res = await apiClient.get(`/submissions/${id}/`);
@@ -495,6 +552,17 @@ function mapWriteResult(raw: unknown): SubmissionWriteResult {
   };
 }
 
+export interface SubmissionSendOptions {
+  /**
+   * Called as the request body goes up, with a whole percentage from 0 to
+   * 100. Only a form-data send reports, and the caller passes this only when
+   * a picture file is in the request: the pictures travel in the same request
+   * as the form, so this is the progress of the whole send, not of one
+   * picture.
+   */
+  onUploadProgress?: (percent: number) => void;
+}
+
 /**
  * POST /submissions/ -- submit a submission (new, draft, edit, or abandon).
  *
@@ -506,13 +574,28 @@ function mapWriteResult(raw: unknown): SubmissionWriteResult {
  */
 export async function createSubmission(
   body: SubmissionFormData | SubmissionRequest,
+  options?: SubmissionSendOptions,
 ): Promise<SubmissionWriteResult> {
   await ensureCsrfToken();
   const isMultipart = typeof FormData !== "undefined" && body instanceof FormData;
+  const report = options?.onUploadProgress;
   const res = await apiClient.post(
     "/submissions/",
     body,
-    isMultipart ? { timeout: SUBMISSION_UPLOAD_TIMEOUT_MS } : undefined,
+    isMultipart
+      ? {
+          timeout: SUBMISSION_UPLOAD_TIMEOUT_MS,
+          ...(report
+            ? {
+                onUploadProgress: (event: { loaded: number; total?: number }) => {
+                  // No total: the browser cannot say how far along it is.
+                  if (!event.total) return;
+                  report(Math.min(100, Math.max(0, Math.round((event.loaded / event.total) * 100))));
+                },
+              }
+            : {}),
+        }
+      : undefined,
   );
   return mapWriteResult(res.data);
 }
@@ -552,15 +635,59 @@ export interface DecideResult {
  */
 export async function listSubmissionIds(
   params?: SubmissionListParams,
+  options?: { signal?: AbortSignal },
 ): Promise<{ ids: number[]; count: number }> {
   const res = await apiClient.get("/submissions/ids/", {
     params: buildSubmissionQuery(params),
+    signal: options?.signal,
   });
   const data = res.data as { ids?: unknown; count?: unknown };
   const ids = Array.isArray(data.ids)
     ? data.ids.filter((v): v is number => typeof v === "number")
     : [];
   return { ids, count: typeof data.count === "number" ? data.count : ids.length };
+}
+
+/** The list endpoint's largest page. */
+export const MATCH_SET_PAGE_SIZE = 100;
+/** 20,000 rows. A match set beyond this is refused rather than paged for ever. */
+export const MATCH_SET_MAX_PAGES = 200;
+
+/**
+ * Every id the LIST endpoint returns for `params`, collected page by page.
+ *
+ * The slow, certain way to learn the match set, for when /submissions/ids/
+ * disagrees with the list on screen. It does today: the backend applies the
+ * review-queue rules (the State filter, no drafts, no archived rows) only when
+ * the action is "list", so /ids/ can return rows the queue never shows, and
+ * approving those would publish rows the editor did not see. The list is the
+ * set the editor is looking at, so the list is what this reads.
+ *
+ * Sequential and in the queue's default order with `id` as the tie-break, so
+ * pages do not overlap. Throws if the request fails, is aborted, or the set is
+ * larger than MATCH_SET_MAX_PAGES pages.
+ */
+export async function listAllMatchingSubmissionIds(
+  params?: SubmissionListParams,
+  options?: { signal?: AbortSignal },
+): Promise<{ ids: number[] }> {
+  const ordering = editorOrderingParam(DEFAULT_DASHBOARD_SORT);
+  const maxRows = MATCH_SET_MAX_PAGES * MATCH_SET_PAGE_SIZE;
+  const tooMany = () => new Error(`More than ${maxRows} matching rows. Narrow the filters first.`);
+  // A Set: the queue can shift between pages, and a row seen twice is one row.
+  const seen = new Set<number>();
+  for (let page = 1; page <= MATCH_SET_MAX_PAGES; page += 1) {
+    const { items, count, next } = await listSubmissions(
+      { ...params, page, pageSize: MATCH_SET_PAGE_SIZE, ordering },
+      options,
+    );
+    // Known from the first page: refuse now, not 200 requests later.
+    if (count !== null && count > maxRows) throw tooMany();
+    for (const item of items) seen.add(item.id);
+    const complete = count !== null && seen.size >= count;
+    if (items.length === 0 || next === null || complete) return { ids: [...seen] };
+  }
+  throw tooMany();
 }
 
 export interface BulkReviewFailure {
@@ -571,6 +698,14 @@ export interface BulkReviewFailure {
 export interface BulkReviewResult {
   succeeded: number[];
   failed: BulkReviewFailure[];
+  /**
+   * Ids in the request that was in flight when the caller stopped the run.
+   * The server may or may not have saved them, so they are neither succeeded
+   * nor failed, and must not be offered for an unasked retry.
+   */
+  interrupted: number[];
+  /** Ids never sent because the caller stopped the run. Unchanged on the server. */
+  notSent: number[];
 }
 
 /**
@@ -594,6 +729,9 @@ export const BULK_REVIEW_BATCH_SIZE = 25;
  * Failures never abort the run. Each row commits independently server-side, so
  * a bad row is reported and the rest still land (#101 AC-4); the caller gets
  * every failure at the end and can retry just those ids.
+ *
+ * Only the caller's `signal` ends a run early. Every id still comes back in
+ * exactly one of the four lists, so a stopped run can be described truthfully.
  */
 export async function bulkReviewSubmissions(
   action: "approve" | "reject",
@@ -609,10 +747,13 @@ export async function bulkReviewSubmissions(
   const key = action === "approve" ? "approved" : "rejected";
   const succeeded: number[] = [];
   const failed: BulkReviewFailure[] = [];
+  const interrupted: number[] = [];
+  let attempted = 0;
 
   for (let i = 0; i < ids.length; i += BULK_REVIEW_BATCH_SIZE) {
     if (options?.signal?.aborted) break;
     const slice = ids.slice(i, i + BULK_REVIEW_BATCH_SIZE);
+    attempted = i + slice.length;
     try {
       const res = await apiClient.post(
         `/submissions/${path}/`,
@@ -625,14 +766,22 @@ export async function bulkReviewSubmissions(
       const bad = Array.isArray(data.failed) ? (data.failed as BulkReviewFailure[]) : [];
       failed.push(...bad);
     } catch (err) {
-      if (options?.signal?.aborted) break;
-      const detail = getApiErrorMessage(err, "Request failed.");
+      if (options?.signal?.aborted) {
+        // Stopped mid-request. This is not a failure with a reason: nobody
+        // knows whether the server finished the slice.
+        interrupted.push(...slice);
+        break;
+      }
+      // A transport-level failure loses the whole slice, not the run. Report
+      // every id in it so the editor can retry them rather than being told
+      // "1,150 of 2,443" with no account of the missing ones.
+      const detail = getApiErrorMessage(err, requestMessage());
       for (const id of slice) failed.push({ id, reason: detail });
     }
-    options?.onProgress?.(Math.min(i + slice.length, ids.length), ids.length);
+    options?.onProgress?.(attempted, ids.length);
   }
 
-  return { succeeded, failed };
+  return { succeeded, failed, interrupted, notSent: ids.slice(attempted) };
 }
 
 /**
@@ -688,7 +837,7 @@ export async function decideSubmission(
  */
 export type SubmitAndApproveOutcome =
   | { status: "approved"; result: DecideResult }
-  | { status: "not_approved"; error: string };
+  | { status: "not_approved"; error: string; uncertain?: boolean };
 
 /**
  * Second half of "Submit & Approve": approve a submission the editor just
@@ -710,14 +859,15 @@ export type SubmitAndApproveOutcome =
  * so an editor submitting outside their assigned states gets a 403 here,
  * reported as status "not_approved".
  *
- * Never throws. A failed approval leaves the submission pending.
+ * Never throws. A failed approval leaves the submission pending. `uncertain`
+ * marks an approval the server never answered: it may have gone through.
  */
 export async function approveSubmittedEntry(submissionId: number): Promise<SubmitAndApproveOutcome> {
   try {
     return { status: "approved", result: await decideSubmission(submissionId, "approve") };
   } catch (err) {
     const error = err instanceof Error && err.message ? err.message : "Approval failed.";
-    return { status: "not_approved", error };
+    return { status: "not_approved", error, ...(isUncertainWrite(err) ? { uncertain: true } : {}) };
   }
 }
 

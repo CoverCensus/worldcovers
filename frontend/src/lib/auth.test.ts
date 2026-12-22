@@ -127,3 +127,94 @@ describe("login session identity", () => {
     await expect(auth.fetchCurrentUser(true, "member")).rejects.toThrow("another account");
   });
 });
+
+// T142: the page remembered for after sign-in (lib/returnPath) must not pass
+// from one person to the next at a shared computer.
+describe("remembered return page", () => {
+  const alice = { id: 1, username: "alice", email: "alice@example.com", is_staff: false };
+  const bob = { id: 2, username: "bob", email: "bob@example.com", is_staff: false };
+  const session = (user: typeof alice) => ({ status: 200, data: { user } });
+
+  async function load() {
+    const auth = await import("./auth");
+    const { default: api } = await import("./api");
+    const returnPath = await import("./returnPath");
+    return { auth, get: api.get as jest.Mock, post: api.post as jest.Mock, returnPath };
+  }
+
+  beforeEach(() => { jest.resetModules(); localStorage.clear(); });
+
+  it("is kept by the sign-in it was remembered for", async () => {
+    const { auth, returnPath } = await load();
+    returnPath.rememberReturnPath("/contribute");
+    auth.setStoredUser(alice);
+    expect(returnPath.takeReturnPath()).toBe("/contribute");
+  });
+
+  it("is forgotten on sign-out", async () => {
+    const { auth, post, returnPath } = await load();
+    auth.setStoredUser(alice);
+    returnPath.rememberReturnPath("/contribute");
+    post.mockResolvedValue({ status: 200 });
+    await auth.signOut();
+    expect(returnPath.hasReturnPath()).toBe(false);
+  });
+
+  it("is forgotten on sign-out even when nobody was shown as signed in", async () => {
+    const { auth, returnPath } = await load();
+    returnPath.rememberReturnPath("/contribute");
+    auth.clearStoredUser();
+    expect(returnPath.hasReturnPath()).toBe(false);
+  });
+
+  it("is kept when a sign-out fails and the person is still signed in", async () => {
+    const { auth, get, post, returnPath } = await load();
+    auth.setStoredUser(alice);
+    returnPath.rememberReturnPath("/contribute");
+    post.mockRejectedValue(new Error("Sign out failed"));
+    get.mockResolvedValue(session(alice));
+    await expect(auth.signOut()).rejects.toThrow("Sign out failed");
+    expect(returnPath.hasReturnPath()).toBe(true);
+  });
+
+  it("is forgotten when another person signs in over the first", async () => {
+    const { auth, returnPath } = await load();
+    auth.setStoredUser(alice);
+    returnPath.rememberReturnPath("/contribute");
+    auth.setStoredUser(bob);
+    expect(returnPath.hasReturnPath()).toBe(false);
+  });
+
+  it("is kept when the same person signs in again", async () => {
+    const { auth, returnPath } = await load();
+    auth.setStoredUser(alice);
+    returnPath.rememberReturnPath("/contribute");
+    auth.setStoredUser(alice);
+    expect(returnPath.hasReturnPath()).toBe(true);
+  });
+
+  it("is forgotten when a session check finds another person, or nobody", async () => {
+    const { auth, get, returnPath } = await load();
+    auth.setStoredUser(alice);
+    returnPath.rememberReturnPath("/contribute");
+    get.mockResolvedValue(session(bob));
+    await auth.syncCurrentUser();
+    expect(returnPath.hasReturnPath()).toBe(false);
+
+    returnPath.rememberReturnPath("/contribute");
+    get.mockResolvedValue({ status: 401 });
+    await auth.syncCurrentUser();
+    expect(returnPath.hasReturnPath()).toBe(false);
+  });
+
+  it("is kept when a session check finds the same person, a first sign-in, or no answer", async () => {
+    const { auth, get, returnPath } = await load();
+    returnPath.rememberReturnPath("/contribute");
+    get.mockResolvedValue(session(alice));
+    await auth.syncCurrentUser();
+    await auth.syncCurrentUser();
+    get.mockRejectedValue(new Error("Network Error"));
+    await expect(auth.syncCurrentUser()).rejects.toThrow("Network Error");
+    expect(returnPath.hasReturnPath()).toBe(true);
+  });
+});

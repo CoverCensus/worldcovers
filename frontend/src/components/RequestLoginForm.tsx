@@ -8,11 +8,13 @@ import { accountPost, needsEmailVerification } from "@/services/account";
 interface RequestLoginFormProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Called once the account is created and the confirmation email is on its way. */
+  onSent?: () => void;
 }
 
 export const RequestLoginForm = (props: RequestLoginFormProps) => props.open ? <SignupDialog {...props} /> : null;
 
-const SignupDialog = ({ open, onOpenChange }: RequestLoginFormProps) => {
+const SignupDialog = ({ open, onOpenChange, onSent }: RequestLoginFormProps) => {
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -38,6 +40,7 @@ const SignupDialog = ({ open, onOpenChange }: RequestLoginFormProps) => {
       if (!needsEmailVerification(response)) throw new Error("Unable to complete signup. Please try signing in.");
       form.reset();
       setSent(true);
+      onSent?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to create the account.");
     } finally {

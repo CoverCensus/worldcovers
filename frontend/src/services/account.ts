@@ -1,5 +1,8 @@
 import apiClient, { accountError, ensureCsrfToken } from "@/lib/api";
 import { beginAuthChange, isCurrentAuthChange, fetchCurrentUser, setStoredUser, syncCurrentUser, type AuthUser } from "@/lib/auth";
+import { requestMessage } from "@/lib/requestMessage";
+
+const ACCOUNT_FORM_REFUSED = "The server refused this. Refresh the page, then try again.";
 
 interface AccountResponse {
   status: number;
@@ -15,14 +18,15 @@ export async function accountPost(path: string, values: Record<string, string>):
     validateStatus: (code) => code < 500,
   });
   if (status !== 200 && status !== 401) {
-    let message = `The request could not be completed (HTTP ${status}).`;
+    // Used only when the answer carries no sentence of its own (Trello T139).
+    let message = requestMessage({ status });
     if (status === 409 && path === "signup") {
       await syncCurrentUser().catch(() => {});
       message = "You are already signed in. Sign out to create a new account.";
     } else if (status === 403) {
-      message = "The server refused this request (HTTP 403). Refresh the page and try again.";
-    } else if (status === 429) {
-      message = "Please wait before trying again (HTTP 429).";
+      // On the account forms a refusal is nearly always a page left open too
+      // long, not an account without permission, so the advice differs.
+      message = ACCOUNT_FORM_REFUSED;
     }
     throw accountError({ detail: data?.detail || data?.errors?.map((error) => error.message).join(" ") || message }, status, headers?.["x-request-id"]);
   }
@@ -36,7 +40,7 @@ export function needsEmailVerification(response: AccountResponse): boolean {
 export async function signIn(identifier: string, password: string): Promise<boolean> {
   const version = beginAuthChange();
   function accept(user: AuthUser): boolean {
-    if (!isCurrentAuthChange(version)) throw new Error("Your session changed. Please try again.");
+    if (!isCurrentAuthChange(version)) throw new Error("Your sign-in changed while this was being sent. Try again.");
     setStoredUser(user);
     return true;
   }
@@ -45,7 +49,7 @@ export async function signIn(identifier: string, password: string): Promise<bool
     const response = await accountPost("login", { username: identifier, password });
     if (needsEmailVerification(response)) return false;
     authenticated = response.meta?.is_authenticated === true;
-    if (!authenticated) throw new Error("Unable to sign in. Please check your account details.");
+    if (!authenticated) throw new Error("Could not sign in. Check your account details, then try again.");
     const user = await fetchCurrentUser(true, identifier);
     if (!user) throw new Error("The browser did not retain your session. Allow site cookies and try again.");
     return accept(user);

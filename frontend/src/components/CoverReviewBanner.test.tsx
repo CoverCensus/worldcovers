@@ -33,6 +33,13 @@ describe("CoverReviewBanner", () => {
     expect(screen.getByText(/pending editor review/i)).toBeTruthy();
   });
 
+  it("speaks of the Marking on the Marking form, and shows a rejected submission's note", () => {
+    render(<CoverReviewBanner subject="marking" status="needs_revision" notes="" />);
+    expect(screen.getByText(/update the marking below/i)).toBeTruthy();
+    render(<CoverReviewBanner subject="marking" status="rejected" notes="Duplicate of APMC-AL-M0012." />);
+    expect(screen.getByText(/duplicate of apmc-al-m0012/i)).toBeTruthy();
+  });
+
   it("accepts the status casing the API actually returns", () => {
     render(<CoverReviewBanner status="NEEDS_REVISION" notes="Add a date." />);
     expect(screen.getByText(/editor requested changes/i)).toBeTruthy();

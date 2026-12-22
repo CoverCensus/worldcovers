@@ -96,6 +96,41 @@ export function takeCatalogRow(search: string): number | null {
   return typeof row.id === "number" && Number.isFinite(row.id) ? row.id : null;
 }
 
+// Set when a Marking page is left; read once by the catalog. In memory on purpose: a full page
+// load (a reload, a bookmark, a typed address) starts without it, so only a viewer who really
+// is coming back from a Marking is taken to the page of the row they ended on.
+let leftAMarking = false;
+
+/** Called by the Marking page as it leaves the screen. */
+export function noteLeavingMarking(): void {
+  leftAMarking = true;
+}
+
+/** True once after a Marking page was left; clears the note. */
+export function takeLeftMarking(): boolean {
+  const was = leftAMarking;
+  leftAMarking = false;
+  return was;
+}
+
+/**
+ * The page the remembered row sits on, when that row belongs to this same view (any page of
+ * it); otherwise null. Does not clear the row.
+ *
+ * Trello T135: Previous/Next on a Marking can walk onto another page of the list. The step
+ * replaces the history entry, so Back lands on the address of the page the viewer left; the
+ * catalog asks here which page the Marking they ended on is on, and opens that one.
+ */
+export function rememberedRowPage(search: string): number | null {
+  const value = read(ROW_KEY);
+  if (!value || typeof value !== "object") return null;
+  const row = value as { search?: unknown };
+  if (typeof row.search !== "string") return null;
+  if (searchWithPage(row.search, 1) !== searchWithPage(search, 1)) return null;
+  const page = Number(new URLSearchParams(row.search).get("page") ?? "1");
+  return Number.isInteger(page) && page >= 1 ? page : null;
+}
+
 /** The same search string with its `page` param set (page 1 is omitted, as the catalog writes it). */
 export function searchWithPage(search: string, page: number): string {
   const params = new URLSearchParams(stripQuestionMark(search));

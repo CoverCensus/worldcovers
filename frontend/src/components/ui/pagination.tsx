@@ -31,13 +31,18 @@ const PaginationItem = React.forwardRef<HTMLLIElement, React.ComponentProps<"li"
 ));
 PaginationItem.displayName = "PaginationItem";
 
+// Every page change in the app is handled in code (onClick), not by a URL, so these are real
+// <button>s. The shadcn original is an <a> without href, which the keyboard cannot reach
+// (WCAG 2.1.1), and its "disabled" look was only opacity, which failed contrast (1.4.3).
+// `disabled` (Previous on the first page) now makes a disabled button.
 type PaginationLinkProps = {
   isActive?: boolean;
 } & Pick<ButtonProps, "size"> &
-  React.ComponentProps<"a">;
+  React.ComponentProps<"button">;
 
-const PaginationLink = ({ className, isActive, size = "icon", ...props }: PaginationLinkProps) => (
-  <a
+const PaginationLink = ({ className, isActive, size = "icon", type = "button", ...props }: PaginationLinkProps) => (
+  <button
+    type={type}
     aria-current={isActive ? "page" : undefined}
     className={cn(
       buttonVariants({

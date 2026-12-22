@@ -1,9 +1,13 @@
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createQueryClient } from "@/lib/queryClient";
+import { AccountCacheGuard } from "@/components/AccountCacheGuard";
 import { BrowserRouter, Navigate, Routes, Route, useLocation, useParams } from "react-router-dom";
 import { lazy, Suspense } from "react";
 import { ScrollToTop } from "@/components/ScrollToTop";
+import { SkipLink } from "@/components/SkipLink";
+import { RouteTitle } from "@/components/PageTitle";
 import { RequireAuth } from "@/components/RequireAuth";
 import { Spinner } from "@/components/ui/spinner";
 import Index from "./pages/Index";
@@ -29,7 +33,7 @@ const Dashboard = lazy(() => import("./pages/Dashboard"));
 const PostOfficeDetail = lazy(() => import("./pages/PostOfficeDetail"));
 const ReferenceWorks = lazy(() => import("./pages/ReferenceWorks"));
 
-const queryClient = new QueryClient();
+const queryClient = createQueryClient();
 // Redirects the pre-rename Submission URL to the current one.
 // Example: /contribution/42?tab=review -> /submission/42?tab=review
 // Decision: keep this route until no stored link (email, Trello card,
@@ -42,9 +46,14 @@ function LegacySubmissionRedirect() {
 
 const App = () => (
   <QueryClientProvider client={queryClient}>
+    <AccountCacheGuard />
     <TooltipProvider>
       <Toaster />
       <BrowserRouter>
+        {/* The skip link comes first so it is the first Tab stop on every page (WCAG 2.4.1). */}
+        <SkipLink />
+        {/* T133: one browser tab title per page (WCAG 2.4.2); the table is lib/pageTitle.ts. */}
+        <RouteTitle />
         <ScrollToTop>
           <Suspense fallback={<Spinner fullScreen />}>
           <Routes>

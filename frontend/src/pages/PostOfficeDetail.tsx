@@ -8,6 +8,7 @@
  * users the SPA already treats as editors.
  */
 import { useEffect, useMemo, useState } from "react";
+import { LoadFailed } from "@/components/LoadFailed";
 import { Link, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Navigation } from "@/components/Navigation";
@@ -19,6 +20,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/hooks/useAuth";
 import apiClient from "@/lib/api";
 import { isEditorUser } from "@/lib/editorRole";
+import { PageTitle } from "@/components/PageTitle";
+import { postOfficeLabelFrom, postOfficeLabelKey } from "@/services/postOffices";
 import {
   PostmasterTenure,
   getTenuresForPostOffice,
@@ -75,6 +78,9 @@ const PostOfficeDetail = () => {
         };
         if (cancelled) return;
         setOffice(detail);
+        // The catalog labels its post office filter from this same record; hand it over
+        // so "Markings from this town" opens with the name already on the chip.
+        queryClient.setQueryData(postOfficeLabelKey(postOfficeId), postOfficeLabelFrom(raw));
       } catch {
         if (!cancelled) setError("That post office could not be loaded.");
       } finally {
@@ -86,7 +92,7 @@ const PostOfficeDetail = () => {
     return () => {
       cancelled = true;
     };
-  }, [postOfficeId, validId]);
+  }, [postOfficeId, validId, queryClient]);
 
   const tenuresQuery = useQuery({
     queryKey: tenuresKey(postOfficeId),
@@ -127,6 +133,7 @@ const PostOfficeDetail = () => {
 
         {!loading && !error && office && (
           <>
+            <PageTitle title={`${title} - Post office`} />
             <h1 className="text-3xl font-semibold mb-6">{title}</h1>
 
             <div className="grid gap-6 md:grid-cols-2">
@@ -163,7 +170,7 @@ const PostOfficeDetail = () => {
                   <p>
                     <Link
                       className="underline"
-                      to={`/search?town=${encodeURIComponent(office.name)}`}
+                      to={`/search?post_office=${office.id}`}
                     >
                       Markings from this town
                     </Link>
@@ -190,9 +197,12 @@ const PostOfficeDetail = () => {
                     />
                   )}
                   {tenuresQuery.isError && (
-                    <p role="alert" className="text-sm text-destructive">
-                      The postmaster records could not be loaded.
-                    </p>
+                    <LoadFailed
+                      compact
+                      message="The postmaster records could not be loaded."
+                      onRetry={() => void tenuresQuery.refetch()}
+                      retrying={tenuresQuery.isFetching}
+                    />
                   )}
                   {!tenuresQuery.isError && !tenuresQuery.isLoading && ordered.length === 0 && (
                     <p className="text-sm text-muted-foreground">

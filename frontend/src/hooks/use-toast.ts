@@ -2,8 +2,13 @@ import * as React from "react";
 
 import type { ToastActionElement, ToastProps } from "@/components/ui/toast";
 
-const TOAST_LIMIT = 1;
-const TOAST_REMOVE_DELAY = 1000000;
+// Up to three at once (Trello T136). With one, a second message replaced the
+// first before it could be read; an error and the notice after it now both show.
+// See admitToast for which one leaves when a fourth arrives.
+export const TOAST_LIMIT = 3;
+// How long a closed toast stays in the list: long enough for its exit
+// animation, short enough that closed ones do not use up the three places.
+const TOAST_REMOVE_DELAY = 1000;
 
 type ToasterToast = ToastProps & {
   id: string;
@@ -68,12 +73,31 @@ const addToRemoveQueue = (toastId: string) => {
   toastTimeouts.set(toastId, timeout);
 };
 
+/** An error that is still on screen: it stays until it is dismissed. */
+const isOpenError = (t: ToasterToast) => t.variant === "destructive" && t.open !== false;
+
+/**
+ * Makes room for a new toast without losing an unread error (Trello T136).
+ * The newest three errors are kept: an error leaves when it is dismissed, or
+ * when a fourth error arrives and it is the oldest. Ordinary messages take
+ * whatever room is left, oldest out first. A new ordinary message is always
+ * shown, even beside three errors, since it goes by itself in a few seconds;
+ * that is the one case where four show at once.
+ */
+function admitToast(current: ToasterToast[], incoming: ToasterToast): ToasterToast[] {
+  const all = [incoming, ...current];
+  const errors = all.filter(isOpenError).slice(0, TOAST_LIMIT);
+  const room = Math.max(TOAST_LIMIT - errors.length, isOpenError(incoming) ? 0 : 1);
+  const others = all.filter((t) => !isOpenError(t)).slice(0, room);
+  return all.filter((t) => errors.includes(t) || others.includes(t));
+}
+
 export const reducer = (state: State, action: Action): State => {
   switch (action.type) {
     case "ADD_TOAST":
       return {
         ...state,
-        toasts: [action.toast, ...state.toasts].slice(0, TOAST_LIMIT),
+        toasts: admitToast(state.toasts, action.toast),
       };
 
     case "UPDATE_TOAST":
@@ -183,4 +207,9 @@ function useToast() {
   };
 }
 
-export { useToast, toast };
+/** Closes every toast on screen. */
+function dismissAllToasts() {
+  dispatch({ type: "DISMISS_TOAST" });
+}
+
+export { useToast, toast, dismissAllToasts };

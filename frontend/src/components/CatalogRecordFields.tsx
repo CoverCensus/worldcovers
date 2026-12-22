@@ -129,32 +129,33 @@ export function CatalogRecordFields({
     ? fields.filter((field) => field.label !== "Shape" && field.label !== "Dimensions")
     : fields;
 
+  // Each label/value pair is a <dt>/<dd> inside its own <div>, the only grouping <dl> allows
+  // (WCAG 1.3.1). They sit on one line, so both are inline.
   return (
     <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
       {visibleFields.map((field) => (
         <div key={field.label} className="min-w-0">
-          <span className="text-muted-foreground">{field.label}:</span>{" "}
-          <span className="text-foreground break-words">
+          <dt className="inline text-muted-foreground">{field.label}:</dt>{" "}
+          <dd className="inline text-foreground break-words">
             {field.label === "Color" ? (
               <ColorText name={field.value} hex={row.colorHex} />
             ) : field.value}
-          </span>
+          </dd>
         </div>
       ))}
-      <div className="min-w-0 sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2">
-        <div className="min-w-0">
-          <span className="text-muted-foreground">Earliest Seen:</span>{" "}
-          <span className="text-foreground break-words">{row.earliestSeen}</span>
-        </div>
-        <div className="min-w-0">
-          <span className="text-muted-foreground">Latest Seen:</span>{" "}
-          <span className="text-foreground break-words">{row.latestSeen}</span>
-        </div>
+      {/* The dates start their own row (sm:col-start-1) so Earliest and Latest stay side by side. */}
+      <div className="min-w-0 sm:col-start-1">
+        <dt className="inline text-muted-foreground">Earliest Seen:</dt>{" "}
+        <dd className="inline text-foreground break-words">{row.earliestSeen}</dd>
+      </div>
+      <div className="min-w-0">
+        <dt className="inline text-muted-foreground">Latest Seen:</dt>{" "}
+        <dd className="inline text-foreground break-words">{row.latestSeen}</dd>
       </div>
       {reviewDescription && (
         <div className="min-w-0 sm:col-span-2">
-          <span className="text-muted-foreground">Description:</span>{" "}
-          <span className="text-foreground break-words whitespace-pre-line">{reviewDescription}</span>
+          <dt className="inline text-muted-foreground">Description:</dt>{" "}
+          <dd className="inline text-foreground break-words whitespace-pre-line">{reviewDescription}</dd>
         </div>
       )}
     </dl>

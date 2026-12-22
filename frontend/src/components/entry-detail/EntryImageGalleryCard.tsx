@@ -1,8 +1,8 @@
-import { Star } from "lucide-react";
+import { prefersReducedMotion } from "@/lib/motion";
+import { Star, ZoomIn } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   Carousel,
   CarouselContent,
@@ -11,8 +11,11 @@ import {
   CarouselPrevious,
   type CarouselApi,
 } from "@/components/ui/carousel";
-import imageNotAvailable from "@/assets/image-not-available.jpg";
+import imageNotAvailable from "@/assets/image-not-available.svg";
 import { ImageFigcaption } from "./ImageFigcaption";
+import { ImageZoomDialog } from "./ImageZoomDialog";
+import { PictureMat } from "./PictureMat";
+import { usePictureZoom } from "./usePictureZoom";
 import type { EntryGalleryImage } from "./types";
 
 export function EntryImageGalleryCard({
@@ -26,6 +29,8 @@ export function EntryImageGalleryCard({
   settingDefaultImage,
   onSetDefaultImage,
   title,
+  pictureOf = "Cover",
+  picturePlace,
 }: {
   images: EntryGalleryImage[];
   /**
@@ -34,6 +39,10 @@ export function EntryImageGalleryCard({
    * it did before #138.
    */
   title?: string;
+  /** What these pictures show, for their text alternative (Trello T135). */
+  pictureOf?: string;
+  /** The place the record belongs to, when the caller knows it. */
+  picturePlace?: string | null;
   /** When true, show subject label badge (marking detail). Cover detail omits this. */
   showSubjectBadge: boolean;
   placeholderSubjectLabel?: string;
@@ -44,42 +53,58 @@ export function EntryImageGalleryCard({
   settingDefaultImage?: boolean;
   onSetDefaultImage?: (index: number) => void;
 }) {
-  const slides: EntryGalleryImage[] =
-    images.length > 0
-      ? images
-      : [
-          {
-            imageUrl: imageNotAvailable,
-            subjectLabel: placeholderSubjectLabel,
-            isDefault: false,
-            isTracing: false,
-            imageId: null,
-          },
-        ];
+  // PoC: the picture shown large inside the page. Trello T135: pictures are described by what
+  // the record knows, never by a file name, and the zoom view steps through the same list.
+  const zoom = usePictureZoom(
+    images,
+    () => ({ what: pictureOf, place: picturePlace }),
+    (slide) => carouselApi?.scrollTo(slide, true),
+  );
+
+  // PoC: with no picture at all, a slim quiet panel instead of a large empty frame.
+  if (images.length === 0) {
+    return (
+      <div className="flex min-h-[7.5rem] items-center justify-center rounded border border-dashed border-input bg-muted/40 px-4 py-6 text-sm text-muted-foreground">
+        No image yet
+      </div>
+    );
+  }
+
+  const slides: EntryGalleryImage[] = images;
 
   return (
-    <Card className="shadow-archival-lg">
+    // PoC: the picture sits on one mat; the card outline is kept only when the card has a title.
+    <Card className={title ? "" : "border-0 bg-transparent"}>
       {title && (
         <CardHeader>
           <CardTitle className="font-heading text-lg">{title}</CardTitle>
         </CardHeader>
       )}
-      <CardContent className={title ? "p-6 pt-0" : "p-6"}>
+      <CardContent className={title ? "p-6 pt-0" : "p-0"}>
         <Carousel setApi={setCarouselApi} className="w-full">
           <CarouselContent>
             {slides.map((img, index) => {
               const src = img.imageUrl || imageNotAvailable;
-              const alt = img.originalFilename || `Image ${index + 1}`;
+              // A placeholder is never a picture to enlarge, whichever way it arrives.
               const isPlaceholder =
                 images.length === 0 || !img.imageUrl || img.imageUrl === imageNotAvailable;
+              const alt = zoom.altFor(index) ?? "No picture available";
               const showDefaultAction =
                 canSetDefaultImage === true &&
                 onSetDefaultImage != null &&
                 img.imageId != null &&
                 !isPlaceholder;
               const imageFrame = (
-                <div className="relative flex w-full aspect-[4/3] items-center justify-center rounded border border-border bg-muted overflow-hidden">
-                  <img src={src} alt={alt} className="w-full h-full object-contain" />
+                <PictureMat
+                  src={src}
+                  alt={alt}
+                  width={img.width}
+                  height={img.height}
+                  placeholder={isPlaceholder}
+                  // Trello T135: a click on the picture opens the zoom view, inside the page.
+                  // The Enlarge button below is the keyboard's way in.
+                  onEnlarge={isPlaceholder ? undefined : () => zoom.open(index)}
+                >
                   <div className="absolute top-2 left-2 flex flex-wrap items-center gap-1">
                     {showSubjectBadge && img.subjectLabel && (
                       <Badge variant="secondary">{img.subjectLabel}</Badge>
@@ -88,52 +113,50 @@ export function EntryImageGalleryCard({
                       <Badge variant="secondary">Tracing</Badge>
                     )}
                   </div>
-                </div>
+                </PictureMat>
               );
               return (
                 <CarouselItem key={index}>
                   <figure>
                     <div className="relative">
-                      {!isPlaceholder && img.imageUrl ? (
-                        <a
-                          href={img.imageUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label={`Open ${alt} in new tab`}
-                          className="block"
-                        >
-                          {imageFrame}
-                        </a>
-                      ) : (
-                        imageFrame
-                      )}
-                      {showDefaultAction && (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
+                      {imageFrame}
+                      {((!isPlaceholder && img.imageUrl) || showDefaultAction) && (
+                        // Under the mat, not over it, so they never cover the picture.
+                        // Card C17: named in text, 44 px tall.
+                        <div className="mt-2 flex flex-wrap justify-end gap-2">
+                          {showDefaultAction && (
                             <Button
                               type="button"
                               variant="outline"
-                              size="icon"
                               className={
                                 img.isDefault
-                                  ? "absolute right-2 top-2 h-8 w-8 border-amber-400 bg-amber-100 text-amber-700 hover:bg-amber-100 hover:text-amber-700 disabled:opacity-100"
-                                  : "absolute right-2 top-2 h-8 w-8 bg-background/90"
-                              }
-                              aria-label={
-                                img.isDefault
-                                  ? "Default catalog image"
-                                  : "Set as default catalog image"
+                                  ? "h-auto min-h-11 whitespace-normal border-amber-400 bg-amber-100 text-amber-900 disabled:opacity-100"
+                                  : "h-auto min-h-11 whitespace-normal"
                               }
                               disabled={settingDefaultImage || img.isDefault}
                               onClick={() => onSetDefaultImage(index)}
                             >
-                              <Star className={`h-4 w-4 ${img.isDefault ? "fill-amber-500 text-amber-500" : ""}`} />
+                              <Star
+                                aria-hidden="true"
+                                className={`mr-2 h-4 w-4 ${img.isDefault ? "fill-[hsl(var(--brand-gold-ink))] text-[hsl(var(--brand-gold-ink))]" : ""}`}
+                              />
+                              {img.isDefault ? "Main picture" : "Use as main picture"}
                             </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>
-                            {img.isDefault ? "Default catalog image" : "Set as default catalog image"}
-                          </TooltipContent>
-                        </Tooltip>
+                          )}
+                          {!isPlaceholder && img.imageUrl && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              className="h-11"
+                              ref={zoom.enlargeButtonRef(index)}
+                              onClick={() => zoom.open(index)}
+                            >
+                              <ZoomIn className="mr-2 h-4 w-4" aria-hidden="true" />
+                              Enlarge
+                              {zoom.countFor(index) && <span className="sr-only">, {zoom.countFor(index)}</span>}
+                            </Button>
+                          )}
+                        </div>
                       )}
                     </div>
                     <ImageFigcaption text={img.description} />
@@ -150,19 +173,27 @@ export function EntryImageGalleryCard({
           )}
         </Carousel>
         {images.length > 1 && (
-          <div className="flex justify-center gap-2 mt-4">
+          <div className="flex flex-wrap justify-center gap-1 mt-2">
             {images.map((_, index) => (
+              // The dot stays small; the button around it is the target: h-11 is 44 px at a 16 px root, 48.4 px at ours.
               <button
                 key={index}
                 type="button"
-                onClick={() => carouselApi?.scrollTo(index)}
-                className={`h-2 rounded-full transition-all ${index === currentIndex ? "w-6 bg-primary" : "w-2 bg-muted-foreground/30"}`}
+                onClick={() => carouselApi?.scrollTo(index, prefersReducedMotion())}
+                className="flex h-11 min-w-11 items-center justify-center rounded-full"
                 aria-label={`Go to image ${index + 1}`}
-              />
+                aria-current={index === currentIndex ? "true" : undefined}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`h-2 rounded-full transition-all ${index === currentIndex ? "w-6 bg-primary" : "w-2 bg-muted-foreground"}`}
+                />
+              </button>
             ))}
           </div>
         )}
       </CardContent>
+      <ImageZoomDialog {...zoom.dialogProps} />
     </Card>
   );
 }

@@ -2,6 +2,7 @@ import type { Submission } from "@/services/submissions";
 import { submissionImageMetasFromSubmittedData, submissionMetaImageUrl } from "@/lib/submissionImages";
 
 import { Navigation } from "@/components/Navigation";
+import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { EditorNavigation } from "@/components/EditorNavigation";
 import { Footer } from "@/components/Footer";
 import { Card, CardContent } from "@/components/ui/card";
@@ -42,7 +43,7 @@ import {
 import { useAuth } from "@/hooks/useAuth";
 import { useSiteInfo } from "@/hooks/useSiteInfo";
 import { pluralizeLabel, resolveSiteBrand } from "@/services/site";
-import imageNotAvailable from "@/assets/image-not-available.jpg";
+import imageNotAvailable from "@/assets/image-not-available.svg";
 import { cn } from "@/lib/utils";
 import { coverTypeLabel } from "@/lib/coverTypes";
 import {
@@ -66,6 +67,7 @@ import {
 import { BulkReviewBar } from "@/components/BulkReviewBar";
 import { PendingLoginRequestsCard } from "@/components/PendingLoginRequestsCard";
 import { SubmissionCountsBar, type SubmissionCountTarget } from "@/components/SubmissionCountsBar";
+import { LoadFailed } from "@/components/LoadFailed";
 import { getStatusBadge, statusColorClass } from "@/lib/statusBadge";
 import { dashboardItemTarget, type DashboardOpenable } from "@/lib/dashboardItemTarget";
 import { catalogHref } from "@/lib/catalogParams";
@@ -437,6 +439,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
   const handleArchiveConfirm = async () => {
     if (!archiveTarget || archiving) return;
     setArchiving(true);
+    setArchiveError(null);
     try {
       const res = await archiveSubmission(archiveTarget.id, archiveReason.trim() || undefined);
       if (res.ok) {
@@ -448,11 +451,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
         setArchiveReason("");
         setSubmissionsRefetchKey((k) => k + 1);
       } else {
-        toast({
-          title: "Could not archive",
-          description: "message" in res ? res.message : "Could not archive this entry.",
-          variant: "destructive",
-        });
+        setArchiveError(`Could not archive. ${"message" in res ? res.message : "Try again."}`);
       }
     } finally {
       setArchiving(false);
@@ -563,6 +562,12 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
   const [removeBatchTarget, setRemoveBatchTarget] = useState<SubmissionBatchSummary | null>(null);
   const [removingBatch, setRemovingBatch] = useState(false);
   const [loading, setLoading] = useState(true);
+  // A load that failed is not an empty list (Trello T136): the page says the
+  // submissions could not be loaded and offers to try again.
+  const [submissionsLoadFailed, setSubmissionsLoadFailed] = useState(false);
+  // The server gave some pages and then failed: what is listed is real but
+  // not everything, and the page says so next to the list.
+  const [submissionsIncomplete, setSubmissionsIncomplete] = useState(false);
   const [submissionsRefetchKey, setSubmissionsRefetchKey] = useState(0);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [currentPage, setCurrentPage] = useState(initialParams.submissions.page);
@@ -584,6 +589,8 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
   // as the dialog's open flag; `archivingId` disables the row being acted on.
   const [archiveTarget, setArchiveTarget] = useState<EditorHistoryItem | null>(null);
   const [archiveReason, setArchiveReason] = useState("");
+  // A failed archive is said in the dialog that asked, which stays open (Trello T136).
+  const [archiveError, setArchiveError] = useState<string | null>(null);
   const [archiving, setArchiving] = useState(false);
   const [restoringId, setRestoringId] = useState<number | null>(null);
   const [restoringMarkingId, setRestoringMarkingId] = useState<number | null>(null);
@@ -706,11 +713,25 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
 
   // Prevent duplicate fetches during rapid re-renders / user rehydration.
   const submissionsInFlightKey = useRef<string | null>(null);
+  // Where focus goes when "Try again" works and its message leaves the page.
+  const submissionsCountRef = useRef<HTMLParagraphElement>(null);
+  const retrySubmissions = () => setSubmissionsRefetchKey((k) => k + 1);
+  // A count tile shows a number only when the whole list is in (Trello T136):
+  // a partly loaded list would count low, down to a false 0, and after a
+  // failed refresh the old numbers may no longer be true.
+  const ownCountsState: "ready" | "loading" | "unavailable" = loading
+    ? "loading"
+    : submissionsLoadFailed || submissionsIncomplete
+      ? "unavailable"
+      : "ready";
+  const editorHistoryCountRef = useRef<HTMLParagraphElement>(null);
   // Fetch current user's submissions for "My Submissions".
   useEffect(() => {
     if (!user) {
       setSubmissions([]);
       setDraftBatches([]);
+      setSubmissionsLoadFailed(false);
+      setSubmissionsIncomplete(false);
       setLoading(false);
       return;
     }
@@ -732,13 +753,8 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
         ]);
         setDraftBatches(Array.isArray(batches) ? batches : []);
         const list = result.items;
-        if (result.incomplete) {
-          toast({
-            title: "Some submissions could not be loaded",
-            description: "The server could not load every page. Please try again.",
-            variant: "destructive",
-          });
-        }
+        setSubmissionsLoadFailed(false);
+        setSubmissionsIncomplete(result.incomplete === true);
         if (!list.length) {
           setSubmissions([]);
           return;
@@ -800,12 +816,10 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
           } as DashboardItem;
         });
         setSubmissions(mapped);
-      } catch (error: unknown) {
-        toast({
-          title: "Error loading submissions",
-          description: error instanceof Error ? error.message : "Could not load submissions",
-          variant: "destructive",
-        });
+      } catch {
+        // Shown in the page, where the list would be, with Try again. What was
+        // listed before (if anything) stays: a failed refresh is not a wipe.
+        setSubmissionsLoadFailed(true);
       } finally {
         setLoading(false);
         if (submissionsInFlightKey.current === fetchKey) {
@@ -815,7 +829,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
     };
 
     fetchSubmissions();
-  }, [user, toast, submissionsRefetchKey]);
+  }, [user, submissionsRefetchKey]);
 
   // Refetch My Submissions when user returns to the tab so status updates are visible
   useEffect(() => {
@@ -937,26 +951,35 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
     // submission list. The endpoint is region-scoped server side, so the
     // state filter is not sent here.
     if (editorHistoryStatusFilter === "removed") {
-      // Removed covers are loaded separately (first 50, no pagination); they
-      // navigate to /covers/:id where the Restore button lives. A failure here
-      // surfaces via the shared editor history error banner.
-      getRecycleBinCovers(1, 50)
-        .then((result) => setRemovedCovers(result.results))
-        .catch((err) => {
-          setEditorHistoryError(err instanceof Error ? err.message : "Could not load recycle bin.");
-          setRemovedCovers([]);
-        });
-      getRecycleBinMarkings(editorHistoryPage, editorHistoryPageSize)
-        .then((result) => {
-          setRemovedMarkings(result.results);
-          setEditorHistoryTotal(result.count);
+      // Removed covers are loaded alongside (first 50, no pagination); they
+      // navigate to /covers/:id where the Restore button lives. The two lists
+      // are shown together, once both are in: until then the view says it is
+      // loading, never "No removed markings found." (Trello T136). The rows of
+      // the view that was left are dropped so the loading state shows, and the
+      // sequence number keeps a late answer for an earlier view from landing here.
+      const seq = ++editorFetchSeq.current;
+      setEditorHistoryItems([]);
+      setEditorHistoryTotal(null);
+      Promise.all([
+        getRecycleBinCovers(1, 50),
+        getRecycleBinMarkings(editorHistoryPage, editorHistoryPageSize),
+      ])
+        .then(([covers, markings]) => {
+          if (seq !== editorFetchSeq.current) return;
+          setRemovedCovers(covers.results);
+          setRemovedMarkings(markings.results);
+          setEditorHistoryTotal(markings.count);
         })
         .catch((err) => {
+          if (seq !== editorFetchSeq.current) return;
           setEditorHistoryError(err instanceof Error ? err.message : "Could not load recycle bin.");
+          setRemovedCovers([]);
           setRemovedMarkings([]);
           setEditorHistoryTotal(null);
         })
-        .finally(() => setEditorHistoryFetching(false));
+        .finally(() => {
+          if (seq === editorFetchSeq.current) setEditorHistoryFetching(false);
+        });
       return;
     }
     setRemovedCovers([]);
@@ -1394,7 +1417,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
       <Navigation />
 
       <div className="flex-1 bg-background">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <main id={MAIN_CONTENT_ID} tabIndex={-1} className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 focus:outline-none">
           {/* Todd Hause, 2026-09-23: "a 'Back' button near the top to take the
               editor back to the ... listing where they were before editing".
               catalogHref() rebuilds the last search view (filters, page size). */}
@@ -1452,10 +1475,27 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
           {user && (
             <SubmissionCountsBar
               counts={ownCounts}
+              ownState={ownCountsState}
               isEditor={isEditor}
               editorPending={editorPendingCount}
               editorLoading={editorPendingLoading}
               onSelect={selectCountTarget}
+            />
+          )}
+
+          {/* The tiles show on every tab, so the reason they have no numbers does too. On the My
+              Submissions tab the list below says it itself. */}
+          {user && ownCountsState === "unavailable" && activeTab !== "submissions" && (
+            <LoadFailed
+              compact
+              className="mb-6"
+              message={
+                submissionsLoadFailed
+                  ? "Your own submissions could not be loaded, so their counts are not shown."
+                  : "Only some of your own submissions could be loaded, so their counts are not shown."
+              }
+              onRetry={retrySubmissions}
+              retrying={loading}
             />
           )}
 
@@ -1480,10 +1520,11 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                   </div>
 
                   <div className="space-y-2">
-                    <Label>Search</Label>
+                    <Label htmlFor="submissions-search">Search</Label>
                     <div className="relative">
                       <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                       <Input
+                        id="submissions-search"
                         type="search"
                         placeholder="Search across fields..."
                         value={searchQuery}
@@ -1497,13 +1538,14 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
 
                   <div className="space-y-2">
                     <SortableLabel
+                      htmlFor="submissions-status"
                       label="Status"
                       field="status"
                       currentSort={mySubmissionsSort}
                       onToggle={toggleMySubmissionsSort}
                     />
                     <Select value={statusFilter} onValueChange={setStatusFilter} disabled={filtersDisabled}>
-                      <SelectTrigger className="bg-background">
+                      <SelectTrigger id="submissions-status" className="bg-background">
                         <SelectValue placeholder="All Statuses" />
                       </SelectTrigger>
                       <SelectContent>
@@ -1613,6 +1655,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                   <div className="grid grid-cols-1 gap-4">
                     <div className="space-y-2">
                       <SortableLabel
+                        htmlFor="submissions-date-from"
                         label="Submission Date From"
                         field="submitted"
                         currentSort={mySubmissionsSort}
@@ -1620,6 +1663,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                       />
                       <div className="relative">
                         <Input
+                          id="submissions-date-from"
                           ref={dateFromInputRef}
                           type={dateFrom ? "date" : "text"}
                           value={dateFrom}
@@ -1648,7 +1692,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                             el.showPicker?.();
                           }}
                           disabled={filtersDisabled}
-                          aria-label="Open date picker"
+                          aria-label="Pick Submission Date From"
                         >
                           <Calendar className="h-4 w-4" />
                         </Button>
@@ -1656,6 +1700,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                     </div>
                     <div className="space-y-2">
                       <SortableLabel
+                        htmlFor="submissions-date-to"
                         label="Submission Date To"
                         field="submitted"
                         currentSort={mySubmissionsSort}
@@ -1663,6 +1708,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                       />
                       <div className="relative">
                         <Input
+                          id="submissions-date-to"
                           ref={dateToInputRef}
                           type={dateTo ? "date" : "text"}
                           value={dateTo}
@@ -1691,7 +1737,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                             el.showPicker?.();
                           }}
                           disabled={filtersDisabled}
-                          aria-label="Open date picker"
+                          aria-label="Pick Submission Date To"
                         >
                           <Calendar className="h-4 w-4" />
                         </Button>
@@ -1711,7 +1757,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
               </Card>
               </aside>
 
-              <main className="flex-1 space-y-4">
+              <section aria-label="My submissions" className="flex-1 space-y-4">
               {/* Results Header */}
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card p-4 rounded-lg border border-border shadow-archival-sm">
                 <div className="flex items-center gap-3">
@@ -1724,8 +1770,16 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                     <SlidersHorizontal className="h-4 w-4 mr-2" />
                     Filters
                   </Button>
-                  <p className="text-sm text-muted-foreground">
-                    {effectiveTotalCount === 0 ? (
+                  <p
+                    ref={submissionsCountRef}
+                    tabIndex={-1}
+                    className="text-sm text-muted-foreground rounded-sm"
+                  >
+                    {loading && submissions.length === 0 ? (
+                      "Loading submissions..."
+                    ) : submissionsLoadFailed && submissions.length === 0 ? (
+                      "Submissions could not be loaded"
+                    ) : effectiveTotalCount === 0 ? (
                       showDraftBatches ? (
                         `${draftBatches.length} draft ${draftBatches.length === 1 ? "batch" : "batches"}`
                       ) : (
@@ -1750,7 +1804,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                   <Button
                     size="sm"
                     onClick={() => navigate("/contribute", { state: { from: dashboardFrom() } })}
-                    className="shrink-0 bg-green-800 hover:bg-green-900 text-white"
+                    className="shrink-0"
                   >
                     <Plus className="mr-2 h-4 w-4" />
                     Submit New Marking
@@ -1829,12 +1883,28 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
               )}
 
               {/* Submissions List (backed by submissions; can manage linked catalog entry when present) */}
+              {!loading && submissionsLoadFailed && (
+                <LoadFailed
+                  what={submissions.length === 0 ? "your submissions" : "the latest version of your submissions"}
+                  onRetry={retrySubmissions}
+                  restoreFocusTo={submissionsCountRef}
+                />
+              )}
+              {!loading && !submissionsLoadFailed && submissionsIncomplete && (
+                <LoadFailed
+                  compact
+                  className="rounded-md border border-destructive/40 bg-destructive/5 px-4 py-3"
+                  message="Some of your submissions could not be loaded, so this list is not complete."
+                  onRetry={retrySubmissions}
+                  restoreFocusTo={submissionsCountRef}
+                />
+              )}
               {loading ? (
                  <div className="flex flex-col justify-center items-center gap-3 py-12 text-muted-foreground">
                  <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
                  <p className="text-muted-foreground">Loading submissions...</p>
                </div>
-              ) : filteredAndSortedSubmissions.length === 0 ? (
+              ) : submissionsLoadFailed && submissions.length === 0 ? null : filteredAndSortedSubmissions.length === 0 ? (
                 showDraftBatches ? null : (
                   <Card className="flex-1 flex items-center justify-center min-h-[200px]">
                     <CardContent className="text-center">
@@ -1953,7 +2023,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                               setCurrentPage((p) => Math.max(1, p - 1));
                               window.scrollTo({ top: 0, left: 0, behavior: "auto" });
                             }}
-                            className={currentPage === 1 ? "pointer-events-none opacity-50" : "cursor-pointer"}
+                            disabled={currentPage === 1}
                           />
                         </PaginationItem>
 
@@ -1984,9 +2054,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                               setCurrentPage((p) => Math.min(totalPages, p + 1));
                               window.scrollTo({ top: 0, left: 0, behavior: "auto" });
                             }}
-                            className={
-                              currentPage === totalPages ? "pointer-events-none opacity-50" : "cursor-pointer"
-                            }
+                            disabled={currentPage === totalPages}
                           />
                         </PaginationItem>
                       </PaginationContent>
@@ -2069,7 +2137,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                   </div>
                 </div>
               )}
-              </main>
+              </section>
             </div>
           )}
 
@@ -2092,10 +2160,11 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                     </div>
 
                     <div className="space-y-2">
-                      <Label>Search</Label>
+                      <Label htmlFor="editor-history-search">Search</Label>
                       <div className="relative">
                         <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                         <Input
+                          id="editor-history-search"
                           type="search"
                           placeholder="Search across fields..."
                           value={editorSearchQuery}
@@ -2257,6 +2326,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                     <div className="grid grid-cols-1 gap-4">
                       <div className="space-y-2">
                         <SortableLabel
+                          htmlFor="editor-history-date-from"
                           label="Submission Date From"
                           field="submitted"
                           currentSort={submissionQueueSort}
@@ -2264,6 +2334,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                         />
                         <div className="relative">
                           <Input
+                            id="editor-history-date-from"
                             ref={editorDateFromInputRef}
                             type={editorDateFrom ? "date" : "text"}
                             value={editorDateFrom}
@@ -2292,7 +2363,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                               el.showPicker?.();
                             }}
                             disabled={editorHistoryLoading}
-                            aria-label="Open date picker"
+                            aria-label="Pick Submission Date From"
                           >
                             <Calendar className="h-4 w-4" />
                           </Button>
@@ -2300,6 +2371,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                       </div>
                       <div className="space-y-2">
                         <SortableLabel
+                          htmlFor="editor-history-date-to"
                           label="Submission Date To"
                           field="submitted"
                           currentSort={submissionQueueSort}
@@ -2307,6 +2379,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                         />
                         <div className="relative">
                           <Input
+                            id="editor-history-date-to"
                             ref={editorDateToInputRef}
                             type={editorDateTo ? "date" : "text"}
                             value={editorDateTo}
@@ -2335,7 +2408,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                               el.showPicker?.();
                             }}
                             disabled={editorHistoryLoading}
-                            aria-label="Open date picker"
+                            aria-label="Pick Submission Date To"
                           >
                             <Calendar className="h-4 w-4" />
                           </Button>
@@ -2356,13 +2429,19 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
               </aside>
 
               <div className="flex-1 flex flex-col gap-6">
-              <main className="flex-1 space-y-4">
+              <section aria-label="Submission history" className="flex-1 space-y-4">
                 {/* Submission history in assigned states. */}
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card p-4 rounded-lg border border-border shadow-archival-sm">
                   <div>
-                    <p className="text-sm text-muted-foreground">
+                    <p
+                      ref={editorHistoryCountRef}
+                      tabIndex={-1}
+                      className="text-sm text-muted-foreground rounded-sm"
+                    >
                       {editorHistoryLoading ? (
                         "Loading history..."
+                      ) : editorHistoryError ? (
+                        "History could not be loaded"
                       ) : (
                         <>
                           Showing{" "}
@@ -2387,9 +2466,6 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                         </>
                       )}
                     </p>
-                    {editorHistoryError && (
-                      <p className="text-xs text-destructive mt-1">{editorHistoryError}</p>
-                    )}
                   </div>
                   <Button
                     variant="ghost"
@@ -2429,6 +2505,14 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                     <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
                     <p>Loading history...</p>
                   </div>
+                ) : editorHistoryError ? (
+                  // Never "No submissions in history" after a failed load: that
+                  // reads as an empty queue (Trello T136).
+                  <LoadFailed
+                    what={editorHistoryStatusFilter === "removed" ? "the removed items" : "the submission history"}
+                    onRetry={retrySubmissions}
+                    restoreFocusTo={editorHistoryCountRef}
+                  />
                 ) : editorHistoryStatusFilter === "removed" ? (
                   <div className="space-y-8">
                     <div className="space-y-3">
@@ -2560,7 +2644,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                           ? "Nothing archived yet."
                           : "No submissions in history for the selected status."}
                       </p>
-                      <p className="text-xs text-muted-foreground">
+                      <p className="text-sm text-muted-foreground">
                         {isArchivedView
                           ? "Archiving a reviewed entry clears it off this queue without deleting it."
                           : "User submissions in your assigned states will appear here."}
@@ -2593,6 +2677,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                           }}
                           selectedIds={selectedSubmissionIds}
                           onSelectionChange={setSelectedSubmissionIds}
+                          visibleIds={editorHistoryItems.map((i) => i.id)}
                           matchCount={editorHistoryTotalCount}
                           onCompleted={() => setSubmissionsRefetchKey((k) => k + 1)}
                         />
@@ -2623,7 +2708,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                   <ul className="space-y-3">
                     {editorHistoryItems.map((item) => {
                       const displayLabel = item.presentation.title;
-                      const statusClassName = statusColorClass(item.status);
+                      const statusClassName = statusColorClass(item.status, { clickable: true });
                       const target = openTarget(item);
                       return (
                         <li
@@ -2761,7 +2846,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                                 setEditorHistoryPage((p) => Math.max(1, p - 1));
                                 window.scrollTo({ top: 0, left: 0, behavior: "auto" });
                               }}
-                              className={editorHistoryPage === 1 ? "pointer-events-none opacity-50" : "cursor-pointer"}
+                              disabled={editorHistoryPage === 1}
                             />
                           </PaginationItem>
 
@@ -2792,9 +2877,7 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                                 setEditorHistoryPage((p) => Math.min(editorHistoryTotalPages, p + 1));
                                 window.scrollTo({ top: 0, left: 0, behavior: "auto" });
                               }}
-                              className={
-                                editorHistoryPage === editorHistoryTotalPages ? "pointer-events-none opacity-50" : "cursor-pointer"
-                              }
+                              disabled={editorHistoryPage === editorHistoryTotalPages}
                             />
                           </PaginationItem>
                         </PaginationContent>
@@ -2878,11 +2961,11 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
                     </div>
                   </div>
                 )}
-              </main>
+              </section>
               </div>
             </div>
           )}
-      </div>
+      </main>
       <Footer />
     </div>
 
@@ -2890,7 +2973,10 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
       open={archiveTarget != null}
       onOpenChange={(open) => {
         if (archiving) return;
-        if (!open) setArchiveTarget(null);
+        if (!open) {
+          setArchiveTarget(null);
+          setArchiveError(null);
+        }
       }}
     >
       <DialogContent>
@@ -2909,8 +2995,18 @@ const Dashboard = ({ initialTab = "submissions" }: DashboardProps) => {
           onChange={(e) => setArchiveReason(e.target.value)}
           disabled={archiving}
         />
+        {archiveError && (
+          <p role="alert" className="text-sm text-destructive">{archiveError}</p>
+        )}
         <DialogFooter>
-          <Button variant="outline" onClick={() => setArchiveTarget(null)} disabled={archiving}>
+          <Button
+            variant="outline"
+            onClick={() => {
+              setArchiveTarget(null);
+              setArchiveError(null);
+            }}
+            disabled={archiving}
+          >
             Cancel
           </Button>
           <Button onClick={() => void handleArchiveConfirm()} disabled={archiving}>

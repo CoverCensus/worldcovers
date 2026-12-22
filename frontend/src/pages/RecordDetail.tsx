@@ -1,7 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, CheckCircle2, Copy, Crop, Info, Loader2, MessageSquare, Pencil, Plus, Recycle, Star, Trash2, Undo2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { ArrowLeft, CheckCircle2, Copy, Crop, ImagePlus, Info, Loader2, MessageSquare, Pencil, Plus, Recycle, Star, Trash2, Undo2, ZoomIn } from "lucide-react";
 import { Navigation } from "@/components/Navigation";
+import { MAIN_CONTENT_ID } from "@/components/SkipLink";
+import { PageTitle } from "@/components/PageTitle";
+import { LoadFailed } from "@/components/LoadFailed";
+import { useConfirmDialog } from "@/hooks/useConfirmDialog";
+import { prefersReducedMotion } from "@/lib/motion";
 import { AdminEditLink } from "@/components/AdminEditLink";
 import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
@@ -15,7 +20,7 @@ import {
   CarouselPrevious,
   type CarouselApi,
 } from "@/components/ui/carousel";
-import imageNotAvailable from "@/assets/image-not-available.jpg";
+import imageNotAvailable from "@/assets/image-not-available.svg";
 import { ImageOrPlaceholder } from "@/components/ImageOrPlaceholder";
 import { CropImageDialog } from "@/components/CropImageDialog";
 import { RotateImageDialog } from "@/components/RotateImageDialog";
@@ -32,7 +37,10 @@ import {
 import { dashboardHrefForTab } from "@/lib/dashboardParams";
 import { coverTypeLabel as sharedCoverTypeLabel } from "@/lib/coverTypes";
 import { catalogHref } from "@/lib/catalogParams";
+import { noteLeavingMarking } from "@/lib/catalogCursor";
 import { useCatalogNeighbours, type CatalogNeighbour } from "@/hooks/useCatalogNeighbours";
+import { useMarkingRecord, useWarmMarking } from "@/hooks/useMarkingRecord";
+import { useDelayedFlag } from "@/hooks/useDelayedFlag";
 import { CatalogNeighbourNav } from "@/components/entry-detail/CatalogNeighbourNav";
 import { buildMarkingFields } from "@/lib/markingFields";
 import { useSiteInfo } from "@/hooks/useSiteInfo";
@@ -43,6 +51,10 @@ import { MarkingFieldsDisplay } from "@/components/MarkingFieldsDisplay";
 import { ThumbnailImageActions } from "@/components/entry-detail/ThumbnailImageActions";
 import { CoverFromImagePrompt } from "@/components/entry-detail/CoverFromImagePrompt";
 import { ImageFigcaption } from "@/components/entry-detail/ImageFigcaption";
+import { ImageZoomDialog } from "@/components/entry-detail/ImageZoomDialog";
+import { PictureMat } from "@/components/entry-detail/PictureMat";
+import { ADD_PICTURE_COPY, addPictureHref } from "@/lib/addPicture";
+import { usePictureZoom } from "@/components/entry-detail/usePictureZoom";
 import {
   coverLikeMarkingImages,
   isLastMarkingImage,
@@ -124,9 +136,26 @@ type GalleryImage = {
   imageId: number | null;
   /** Caption (Image.image_description); empty shows none. */
   description?: string;
+  /** Stored pixel size; 0 when unknown. Reserves the picture's space before it loads (T129). */
+  width?: number;
+  height?: number;
 };
 
 const EMPTY = "-";
+/** Shown by the covers card when its load threw; the card adds "Try again". */
+const COVERS_LOAD_FAILED = "Could not load covers.";
+/** The history load failed (as opposed to "no history kept for this record"). */
+const HISTORY_LOAD_FAILED = "Unable to load record history.";
+
+/**
+ * False only when the router says this is the first entry of the session, where going back
+ * would leave the site. React Router numbers its entries in history.state; without that
+ * number (a memory router in tests) the answer is yes.
+ */
+function hasEntryBehind(): boolean {
+  const idx = (window.history.state as { idx?: unknown } | null)?.idx;
+  return typeof idx !== "number" || idx > 0;
+}
 
 function dimensionsDisplay(record: MarkingRecord): string {
   const w = record.width?.trim() ?? "";
@@ -201,24 +230,24 @@ function AssociatedCoverPreviewFields({ cover }: { cover: AssociatedCover }) {
     <>
     <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
       <div className="min-w-0">
-        <span className="text-muted-foreground">Type:</span>{" "}
-        <span className="text-foreground break-words">{typeText}</span>
+        <dt className="inline text-muted-foreground">Type:</dt>{" "}
+        <dd className="inline text-foreground break-words">{typeText}</dd>
       </div>
       {cover.isBackstamp && (
         <div className="min-w-0">
-          <span className="text-muted-foreground">Backstamp:</span>{" "}
-          <span className="text-foreground break-words">Yes</span>
+          <dt className="inline text-muted-foreground">Backstamp:</dt>{" "}
+          <dd className="inline text-foreground break-words">Yes</dd>
         </div>
       )}
       {c?.isInstitutional === true && (
         <div className="min-w-0">
-          <span className="text-muted-foreground">Institutional Ownership:</span>{" "}
-          <span className="text-foreground break-words">Yes</span>
+          <dt className="inline text-muted-foreground">Institutional Ownership:</dt>{" "}
+          <dd className="inline text-foreground break-words">Yes</dd>
         </div>
       )}
     </dl>
     {hasDate && (
-      <p className="mt-3 pt-2 border-t border-border/60 text-xs text-muted-foreground break-words">
+      <p className="mt-3 pt-2 border-t border-border/60 text-sm text-muted-foreground break-words">
         Dates seen: {dateText}
       </p>
     )}
@@ -239,7 +268,18 @@ function buildGalleryImages(record: MarkingRecord): GalleryImage[] {
     isTracing: img.subjectType === "MARKING" && img.isTracing,
     imageId: img.imageId > 0 ? img.imageId : null,
     description: img.imageDescription,
+    width: img.imageWidth,
+    height: img.imageHeight,
   }));
+}
+
+/** "TOWN, Region" as the page heading shows it, or "" when the record names neither. */
+function markingPlaceName(record: MarkingRecord, subregionTiers: Parameters<typeof primaryRegions>[1]): string {
+  const region =
+    primaryRegions(record, subregionTiers)
+      .map((r) => r.name)
+      .join(" / ") || record.state;
+  return [record.town, region].filter((part) => part && part.trim()).join(", ");
 }
 
 function coverLinkReviewBadgeLabel(cover: AssociatedCover): string {
@@ -276,9 +316,6 @@ const RecordDetail = () => {
   const { id } = useParams();
   const [api, setApi] = useState<CarouselApi>();
   const [current, setCurrent] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [record, setRecord] = useState<MarkingRecord | null>(null);
   const [associatedCovers, setAssociatedCovers] = useState<AssociatedCover[]>([]);
   // Trello T92: the signed-in user's own unsubmitted cover drafts for this
   // marking (a cover-like upload moved off a Marking edit, or a draft saved
@@ -286,9 +323,18 @@ const RecordDetail = () => {
   // find and finish them; never counted, never fetched for anonymous visitors,
   // and the API only ever returns the caller's own rows.
   const [ownCoverDrafts, setOwnCoverDrafts] = useState<AssociatedCover[]>([]);
+  const { confirm: askFirst, dialog: confirmDialog } = useConfirmDialog();
   const [coversLoadError, setCoversLoadError] = useState<string | null>(null);
+  // A picture action that failed, shown with the pictures until dismissed.
+  const [pictureActionError, setPictureActionError] = useState<string | null>(null);
+  // "Associated Covers (0) - No covers linked" must not show before the answer
+  // is in (Trello T136), so the card starts in a loading state.
+  const [coversLoading, setCoversLoading] = useState(true);
+  const [coversReloadKey, setCoversReloadKey] = useState(0);
+  const coversHeadingRef = useRef<HTMLHeadingElement>(null);
   const [historyEvents, setHistoryEvents] = useState<MarkingChangelogEvent[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
+  // Starts true for the same reason: no "No audit events" before the first answer.
+  const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const [postmasterTenures, setPostmasterTenures] = useState<PostmasterTenure[]>([]);
@@ -323,15 +369,61 @@ const RecordDetail = () => {
   const locationState = location.state as {
     fromDashboard?: boolean;
     dashboardTab?: "submissions" | "editor";
+    /** Set by the catalog's own links: the list is the history entry before this one. */
+    fromSearch?: boolean;
     /** Which Previous/Next control the viewer used to get here (Trello T95). */
     focus?: "previous" | "next";
   } | null;
   const fromDashboard = locationState?.fromDashboard === true;
+  const fromCatalogList = locationState?.fromSearch === true;
   const dashboardTab = locationState?.dashboardTab;
   // Trello T95: Previous/Next through the catalog list this record was
   // opened from; null when there is no list context (new tab, deep link) and
   // never for a record opened from the Dashboard, whose Back goes there.
   const neighbours = useCatalogNeighbours(fromDashboard ? null : markingId);
+
+  // Trello T135: the Marking is read through the query cache, and the Markings on either side
+  // are fetched ahead, so Previous and Next usually open at once. `setRecord` writes the cache,
+  // which keeps every in-place update below (reorder, confirm, restore) as it was.
+  const validMarkingId = markingId != null && Number.isInteger(markingId) && markingId > 0;
+  const { record, loading, loadFailed, refreshFailed, refreshing, refresh, setRecord } = useMarkingRecord(
+    validMarkingId ? markingId : null,
+  );
+  useWarmMarking(neighbours?.previous?.id ?? null);
+  useWarmMarking(neighbours?.next?.id ?? null);
+  // No spinner for a wait under 300 ms; the page frame stays up either way.
+  const showLoader = useDelayedFlag(loading);
+  const error = !validMarkingId ? "Invalid record ID" : loadFailed ? "Failed to load record" : null;
+
+  // The gallery and the words for its pictures (Trello T135): described by what the record
+  // knows, never by a file name. The zoom view steps through the same list.
+  const galleryImages = useMemo(() => (record ? buildGalleryImages(record) : []), [record]);
+  const typeLabel = record ? markingTypeLabel(record.type) || "Townmark" : "";
+  const placeName = record ? markingPlaceName(record, brand.subregionTiers) : "";
+  const zoom = usePictureZoom(
+    galleryImages,
+    (slide) => ({
+      what: slide.subjectLabel === "Cover" ? `Cover with the ${typeLabel.toLowerCase()}` : typeLabel,
+      place: placeName,
+    }),
+    (slide) => api?.scrollTo(slide, true),
+  );
+
+  // Tell the catalog, should it be the next page shown, that the viewer comes from a Marking.
+  useEffect(() => noteLeavingMarking, []);
+
+  // After Previous or Next the pressed control takes focus again, and its name has not
+  // changed, so a screen-reader user would not hear that the record did. Said once, in a
+  // region that is on the page before the words are; not on a first open.
+  const arrivedByStep = locationState?.focus != null;
+  const [stepAnnouncement, setStepAnnouncement] = useState("");
+  const loadedId = record?.id ?? null;
+  useEffect(() => {
+    if (!arrivedByStep || loadedId == null) return;
+    setStepAnnouncement(`Now showing ${placeName || typeLabel}`);
+    // Once per record: the words are fixed when the record arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [arrivedByStep, loadedId]);
 
   // Editors see the Record History panel; everyone else doesn't even fire the
   // changelog request. Mirrors the same role gate used for the destructive
@@ -348,35 +440,6 @@ const RecordDetail = () => {
   }, [user]);
 
 
-  useEffect(() => {
-    if (markingId == null || Number.isNaN(markingId)) {
-      setError("Invalid record ID");
-      setLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    getMarkingById(markingId)
-      .then((data) => {
-        if (cancelled) return;
-        if (!data) {
-          setError("Record not found");
-          return;
-        }
-        setRecord(data);
-        setError(null);
-      })
-      .catch(() => {
-        if (!cancelled) setError("Failed to load record");
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [markingId]);
-
   // Fetcher extracted so both the initial mount and post-edit navigation
   // returns can refresh the cover list without duplicating request logic.
   useEffect(() => {
@@ -384,6 +447,7 @@ const RecordDetail = () => {
       setAssociatedCovers([]);
       setOwnCoverDrafts([]);
       setCoversLoadError(null);
+      setCoversLoading(false);
       return;
     }
     let cancelled = false;
@@ -391,11 +455,19 @@ const RecordDetail = () => {
     // A new marking (or a sign-out) must not show the previous one's drafts
     // while the fetch below is in flight.
     setOwnCoverDrafts([]);
+    setCoversLoading(true);
     void (async () => {
-      const { covers: rows, error: coversErr } = await loadAssociatedCoversForMarking(markingId);
+      let rows: AssociatedCover[] = [];
+      let coversErr: string | null = null;
+      try {
+        ({ covers: rows, error: coversErr } = await loadAssociatedCoversForMarking(markingId));
+      } catch {
+        coversErr = COVERS_LOAD_FAILED;
+      }
       if (cancelled) return;
       setCoversLoadError(coversErr);
       setAssociatedCovers(rows);
+      setCoversLoading(false);
       // Own drafts ride behind the approved list so the public panel never
       // waits on them; `cancelled` keeps a stale answer off a newer page.
       const drafts = viewerId != null ? await getCoverSubmissionDraftsForMarking(markingId) : [];
@@ -405,7 +477,7 @@ const RecordDetail = () => {
     return () => {
       cancelled = true;
     };
-  }, [markingId, user?.id, location.pathname, location.search]);
+  }, [markingId, user?.id, location.pathname, location.search, coversReloadKey]);
 
   // Editor-class test, hoisted above the component's early returns so the
   // hooks below it never run conditionally. `isStaff` further down is an alias
@@ -458,11 +530,13 @@ const RecordDetail = () => {
     if (markingId == null || Number.isNaN(markingId)) {
       setHistoryEvents([]);
       setHistoryError(null);
+      setHistoryLoading(false);
       return;
     }
     if (!canViewHistory) {
       setHistoryEvents([]);
       setHistoryError(null);
+      setHistoryLoading(false);
       return;
     }
     let cancelled = false;
@@ -484,7 +558,7 @@ const RecordDetail = () => {
       .catch(() => {
         if (cancelled) return;
         setHistoryEvents([]);
-        setHistoryError("Unable to load record history.");
+        setHistoryError(HISTORY_LOAD_FAILED);
       })
       .finally(() => {
         if (!cancelled) setHistoryLoading(false);
@@ -571,25 +645,67 @@ const RecordDetail = () => {
   // arrived from the dashboard, go back to the dashboard view they left.
   const handleBack = () => {
     if (fromDashboard) navigate(dashboardHrefForTab(dashboardTab ?? "editor"));
-    // Not a plain "/search": this is a forward navigation, not a history pop, so
-    // a bare path would clear the filters, sort and page the browser had set.
+    // Trello T135: opened from the list, so the list is one step back in history. Going back,
+    // rather than forward to it, means the browser's own Back does not then re-enter this
+    // Marking, and the list comes back at its scroll position.
+    else if (fromCatalogList && hasEntryBehind()) navigate(-1);
+    // Opened directly (a new tab, a pasted address). Not a plain "/search": a bare path would
+    // clear the filters, sort and page the viewer last had.
     else navigate(catalogHref());
   };
   const backLabel = fromDashboard ? "Back to Dashboard" : "Back to catalog";
   const stepToNeighbour = (neighbour: CatalogNeighbour, direction: "previous" | "next") => {
     neighbours?.step(neighbour);
+    // Trello T135: a step replaces this history entry, so however many Markings the viewer
+    // walks through, one Back returns to the list (at the row `step` just remembered).
     // The page remounts per record (EntryDetail keys it by id), so the control
     // that was pressed is told to take focus again on the new page.
-    navigate(`/record/${neighbour.id}`, { state: { fromSearch: true, focus: direction } });
+    navigate(`/record/${neighbour.id}`, {
+      replace: true,
+      state: { fromSearch: fromCatalogList, focus: direction },
+    });
   };
 
+  // Back and Previous/Next: the same elements, in the same place, while a Marking loads and
+  // once it is shown, so React keeps them (and keyboard focus on them) across the wait.
+  const topBar = (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+      <Button variant="ghost" size="lg" onClick={handleBack} className="-ml-4 px-4 text-base [&_svg]:size-5">
+        <ArrowLeft aria-hidden="true" />
+        {backLabel}
+      </Button>
+      <CatalogNeighbourNav
+        neighbours={neighbours}
+        onStep={stepToNeighbour}
+        focus={locationState?.focus ?? null}
+      />
+      <span role="status" className="sr-only">{stepAnnouncement}</span>
+    </div>
+  );
+
   if (loading) {
+    // Trello T135: the page frame stays on screen while the Marking loads. The wrappers mirror
+    // the loaded page below one for one, which is what lets React keep `topBar` mounted.
     return (
       <div className="min-h-screen flex flex-col">
         <Navigation />
-        <div className="flex-1 flex items-center justify-center">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
+        <main id={MAIN_CONTENT_ID} tabIndex={-1} className="focus:outline-none flex-1 bg-background">
+          <div className="max-w-7xl mx-auto px-4 pb-8 pt-3 sm:px-6 lg:px-8">
+            <div className="mb-6 flex items-start justify-between gap-4">
+              <div className="flex flex-col items-start gap-1">
+                {topBar}
+                <p role="status" className="mt-6 flex min-h-10 items-center gap-2 text-base text-muted-foreground">
+                  {showLoader && (
+                    <>
+                      <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                      Loading marking...
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
+          </div>
+        </main>
         <Footer />
       </div>
     );
@@ -599,10 +715,10 @@ const RecordDetail = () => {
     return (
       <div className="min-h-screen flex flex-col">
         <Navigation />
-        <div className="flex-1 flex flex-col items-center justify-center gap-4">
+        <main id={MAIN_CONTENT_ID} tabIndex={-1} className="focus:outline-none flex-1 flex flex-col items-center justify-center gap-4">
           <p className="text-muted-foreground">{error || "Record not found"}</p>
           <Button variant="outline" size="lg" onClick={handleBack}>{backLabel}</Button>
-        </div>
+        </main>
         <Footer />
       </div>
     );
@@ -625,11 +741,9 @@ const RecordDetail = () => {
     ? readVphcProvenance({ vphc: record.vphcProvenance })
     : null;
   const submitterName = record.submitterName?.trim() ?? "";
-  const galleryImages = buildGalleryImages(record);
-  const typeLabel = markingTypeLabel(record.type) || "Townmark";
 
-  const goEdit = () =>
-    navigate(`/edit/${record.id}?mode=suggestion`, {
+  const openEditForm = (href: string) =>
+    navigate(href, {
       state: {
         from: location.pathname + location.search,
         fromSearch: location.state?.fromSearch,
@@ -639,6 +753,9 @@ const RecordDetail = () => {
         mode: "suggestion",
       },
     });
+  const goEdit = () => openEditForm(`/edit/${record.id}?mode=suggestion`);
+  // Trello T145: the same edit form, showing only the picture step.
+  const goAddPicture = () => openEditForm(addPictureHref(record.id));
 
   // Create Similar (Trello T44): a NEW submission prefilled from this marking.
   const goCreateSimilar = () =>
@@ -660,12 +777,19 @@ const RecordDetail = () => {
     if (!record) return;
     const image = record.images[index];
     if (!image || image.imageId <= 0) return;
-    const label = image.originalFilename || `image ${index + 1}`;
-    const confirmed = window.confirm(
-      `Delete ${label}? This removes the image from its catalog record.`,
-    );
+    // Worded buttons in the page's own dialog, as on a Cover (Trello T137);
+    // this was the last browser OK / Cancel box.
+    const confirmed = await askFirst({
+      title: `Delete picture ${index + 1} from this Marking?`,
+      description: image.originalFilename
+        ? `"${image.originalFilename}" is removed from this Marking. This cannot be undone.`
+        : "The picture is removed from this Marking. This cannot be undone.",
+      confirmLabel: "Delete picture",
+      cancelLabel: "Keep picture",
+    });
     if (!confirmed) return;
     setDeletingImageId(image.imageId);
+    setPictureActionError(null);
     try {
       const res = await deleteImage(image.imageId);
       if (res.ok) {
@@ -673,11 +797,11 @@ const RecordDetail = () => {
         await refetchRecord();
         setCurrent((prev) => Math.max(0, Math.min(prev, record.images.length - 2)));
       } else {
-        toast({
-          title: "Could not delete image",
-          description: "message" in res ? res.message : "Could not delete image.",
-          variant: "destructive",
-        });
+        // Said beside the pictures and kept there (Trello T136): the dialog
+        // that asked has closed by now, and a toast was the only place.
+        setPictureActionError(
+          `Picture ${index + 1} was not deleted. ${"message" in res ? res.message : "Try again."}`,
+        );
       }
     } finally {
       setDeletingImageId(null);
@@ -824,6 +948,26 @@ const RecordDetail = () => {
     { isStaff, regionLabel: regionFieldLabel(brand) },
   );
 
+  // PoC second pass: the page is titled with the marking itself (place, then the wording), with
+  // one line that sums it up. Every part is a value the facts list below already shows.
+  const headingPlace = placeName || typeLabel;
+  const headingWording = record.inscriptionTxt.trim();
+  const summaryFacts = [
+    // Shape names carry their catalog code first ("SL - Straight Line"); the summary drops it.
+    record.isManuscript ? "Manuscript" : record.shapeName.replace(/^[A-Z]+\s+-\s+/, ""),
+    dimensionsDisplay(record),
+    record.colorName ? record.colorName.toLowerCase() : "",
+  ].filter((part) => part && part.trim());
+  const summarySeen =
+    earliestValue && latestValue && earliestValue !== latestValue
+      ? `Seen ${earliestValue} to ${latestValue}.`
+      : earliestValue
+        ? `Seen ${earliestValue}.`
+        : "";
+  const summaryLine = [summaryFacts.length ? `${summaryFacts.join(", ")}.` : "", summarySeen]
+    .filter(Boolean)
+    .join(" ");
+
   const coverCount = associatedCovers.length;
   // Approved links first, then the viewer's own drafts (T92); the count above
   // stays the public number.
@@ -873,45 +1017,56 @@ const RecordDetail = () => {
 
 
 
-  const goCoverView = (cover: AssociatedCover) => {
-    if (markingId == null) return;
+  // Where an associated cover card leads: the cover page, or the draft's edit form.
+  const coverViewHref = (cover: AssociatedCover): string | null => {
+    if (markingId == null) return null;
     if (cover.submissionDraftId != null) {
-      navigate(`/record/${markingId}/cover/new?edit=${cover.submissionDraftId}`, {
-        state: { from: location.pathname + location.search },
-      });
-      return;
+      return `/record/${markingId}/cover/new?edit=${cover.submissionDraftId}`;
     }
     const coverId = cover.coverDetails?.id;
-    if (coverId == null || coverId < 0) return;
-    navigate(`/record/${markingId}/cover/${coverId}`, {
-      state: { from: location.pathname + location.search },
-    });
+    if (coverId == null || coverId < 0) return null;
+    return `/record/${markingId}/cover/${coverId}`;
   };
 
   return (
     <div className="min-h-screen flex flex-col">
       <Navigation />
-      <div className="flex-1 bg-background">
+      <main id={MAIN_CONTENT_ID} tabIndex={-1} className="focus:outline-none flex-1 bg-background">
         <div className="max-w-7xl mx-auto px-4 pb-8 pt-3 sm:px-6 lg:px-8">
           <div className="mb-6 flex items-start justify-between gap-4">
             <div className="flex flex-col items-start gap-1">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                <Button variant="ghost" size="lg" onClick={handleBack} className="-ml-4 px-4 text-base [&_svg]:size-5">
-                  <ArrowLeft aria-hidden="true" />
-                  {backLabel}
-                </Button>
-                <CatalogNeighbourNav
-                  neighbours={neighbours}
-                  onStep={stepToNeighbour}
-                  focus={locationState?.focus ?? null}
-                />
-              </div>
-              <h1 className="font-heading text-[2.35rem] font-semibold text-foreground">
-                Marking
+              {topBar}
+              <p className="mt-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Marking{typeLabel ? ` - ${typeLabel}` : ""}
+              </p>
+              <PageTitle title={`${headingPlace} - Marking`} />
+              <h1 className="font-heading text-3xl font-semibold leading-tight text-foreground sm:text-[2.35rem]">
+                {headingPlace}
               </h1>
+              {headingWording && (
+                <p className="whitespace-pre-line text-xl font-semibold text-foreground">
+                  &quot;{headingWording}&quot;
+                </p>
+              )}
+              {summaryLine && <p className="text-base text-muted-foreground">{summaryLine}</p>}
+              <span aria-hidden="true" className="mt-2 block h-[3px] w-12 bg-[hsl(var(--brand-gold))]" />
             </div>
             {!record.isRemoved && (
               <AdminEditLink user={user} kind="marking" recordId={record.id} />
+            )}
+          </div>
+
+          {/* Trello T135: the record on screen is a copy loaded earlier and the last attempt to
+              refresh it failed. Said in one line; the region is always here, so the words are
+              announced when they appear. A record the server says is gone never reaches here. */}
+          <div role="status">
+            {refreshFailed && (
+              <p className="mb-6 flex flex-wrap items-center gap-3 rounded-md border border-border bg-muted/40 px-4 py-3 text-sm text-foreground">
+                Could not refresh this record; showing the copy loaded earlier.
+                <Button type="button" variant="outline" size="sm" aria-disabled={refreshing} onClick={() => !refreshing && refresh()}>
+                  {refreshing ? "Retrying..." : "Retry"}
+                </Button>
+              </p>
             )}
           </div>
 
@@ -972,10 +1127,11 @@ const RecordDetail = () => {
             </div>
           )}
 
-          <div className="grid items-start lg:grid-cols-2 gap-8">
-            <div className="space-y-6">
-              <Card className="shadow-archival-lg">
-                <CardContent className="p-6">
+          <div className="grid items-start gap-8 md:grid-cols-12 lg:gap-10">
+            <div className="min-w-0 space-y-6 md:col-span-6 lg:col-span-7">
+              {/* PoC second pass: the picture sits on one mat, with no card around it. */}
+              <Card className="border-0 bg-transparent">
+                <CardContent className="p-0">
                   <Carousel setApi={setApi} className="w-full">
                     <CarouselContent>
                       {(galleryImages.length
@@ -991,7 +1147,10 @@ const RecordDetail = () => {
                           ]
                       ).map((img, index) => {
                         const src = img.imageUrl || imageNotAvailable;
-                        const alt = img.originalFilename || `Image ${index + 1}`;
+                        // With no picture at all, the one slide is the "no image" artwork.
+                        const pictureWords = galleryImages.length > 0 ? zoom.altFor(index) : null;
+                        const hasFile = pictureWords != null;
+                        const alt = pictureWords ?? "No picture available";
                         const isPlaceholder = !img.imageUrl;
                         const canSetDefaultImage =
                           isStaff &&
@@ -999,59 +1158,65 @@ const RecordDetail = () => {
                           img.imageId != null &&
                           !isPlaceholder;
                         const imageFrame = (
-                          <div className="relative flex w-full aspect-[4/3] items-center justify-center rounded border border-border bg-muted overflow-hidden">
-                            <img src={src} alt={alt} className="w-full h-full object-contain" />
+                          <PictureMat
+                            src={src}
+                            alt={alt}
+                            width={img.width}
+                            height={img.height}
+                            placeholder={isPlaceholder}
+                            // Trello T135: a click on the picture opens the zoom view, inside
+                            // the page. The Enlarge button below is the keyboard's way in.
+                            onEnlarge={hasFile ? () => zoom.open(index) : undefined}
+                          >
                             <div className="absolute top-2 left-2 flex flex-wrap items-center gap-1">
                               {!isPlaceholder && img.isTracing && (
                                 <Badge variant="secondary">Tracing</Badge>
                               )}
                             </div>
-                          </div>
+                          </PictureMat>
                         );
                         return (
                           <CarouselItem key={index}>
                             <figure>
                               <div className="relative">
-                                {img.imageUrl ? (
-                                  <a
-                                    href={img.imageUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    aria-label={`Open ${alt} in new tab`}
-                                    className="block"
-                                  >
-                                    {imageFrame}
-                                  </a>
-                                ) : (
-                                  imageFrame
-                                )}
-                                {canSetDefaultImage && (
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
+                                {imageFrame}
+                                {(hasFile || canSetDefaultImage) && (
+                                  // Under the mat, not over it, so they never cover the marking.
+                                  // Card C17: named in text, 44 px tall; same as EntryImageGalleryCard.
+                                  <div className="mt-2 flex flex-wrap justify-end gap-2">
+                                    {canSetDefaultImage && (
                                       <Button
                                         type="button"
                                         variant="outline"
-                                        size="icon"
                                         className={
                                           img.isDefault
-                                            ? "absolute right-2 top-2 h-8 w-8 border-amber-400 bg-amber-100 text-amber-700 hover:bg-amber-100 hover:text-amber-700 disabled:opacity-100"
-                                            : "absolute right-2 top-2 h-8 w-8 bg-background/90"
-                                        }
-                                        aria-label={
-                                          img.isDefault
-                                            ? "Default catalog image"
-                                            : "Set as default catalog image"
+                                            ? "h-auto min-h-11 whitespace-normal border-amber-400 bg-amber-100 text-amber-900 disabled:opacity-100"
+                                            : "h-auto min-h-11 whitespace-normal"
                                         }
                                         disabled={reorderingImages || img.isDefault}
                                         onClick={() => setImageAsDefault(index)}
                                       >
-                                        <Star className={`h-4 w-4 ${img.isDefault ? "fill-amber-500 text-amber-500" : ""}`} />
+                                        <Star
+                                          aria-hidden="true"
+                                          className={`mr-2 h-4 w-4 ${img.isDefault ? "fill-[hsl(var(--brand-gold-ink))] text-[hsl(var(--brand-gold-ink))]" : ""}`}
+                                        />
+                                        {img.isDefault ? "Main picture" : "Use as main picture"}
                                       </Button>
-                                    </TooltipTrigger>
-                                    <TooltipContent>
-                                      {img.isDefault ? "Default catalog image" : "Set as default catalog image"}
-                                    </TooltipContent>
-                                  </Tooltip>
+                                    )}
+                                    {hasFile && (
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        className="h-11"
+                                        ref={zoom.enlargeButtonRef(index)}
+                                        onClick={() => zoom.open(index)}
+                                      >
+                                        <ZoomIn className="mr-2 h-4 w-4" aria-hidden="true" />
+                                        Enlarge
+                                        {zoom.countFor(index) && <span className="sr-only">, {zoom.countFor(index)}</span>}
+                                      </Button>
+                                    )}
+                                  </div>
                                 )}
                               </div>
                               <ImageFigcaption text={img.description} />
@@ -1062,15 +1227,35 @@ const RecordDetail = () => {
                     </CarouselContent>
                     {galleryImages.length > 1 && (<><CarouselPrevious className="left-2" /><CarouselNext className="right-2" /></>)}
                   </Carousel>
+                  {/* Trello T145: a listing with no picture offers the short way to send one.
+                      Shown to everyone, like the edit button; the form is behind sign-in.
+                      A removed marking is read-only. */}
+                  {galleryImages.length === 0 && !record.isRemoved && (
+                    <div className="mt-4 flex flex-wrap items-center justify-center gap-3" data-testid="add-picture-offer">
+                      <p className="text-base text-muted-foreground">{ADD_PICTURE_COPY.noPictureYet}</p>
+                      <Button type="button" className="h-11" onClick={goAddPicture}>
+                        <ImagePlus className="mr-2 h-4 w-4" aria-hidden="true" />
+                        {ADD_PICTURE_COPY.action}
+                      </Button>
+                    </div>
+                  )}
                   {galleryImages.length > 1 && (
-                    <div className="flex justify-center gap-2 mt-4">
+                    <div className="flex flex-wrap justify-center gap-1 mt-2">
                       {galleryImages.map((_, index) => (
+                        // The dot stays small; the button around it is the target: h-11 is 44 px at a 16 px root, 48.4 px at ours.
                         <button
                           key={index}
-                          onClick={() => api?.scrollTo(index)}
-                          className={`h-2 rounded-full transition-all ${index === current ? "w-6 bg-primary" : "w-2 bg-muted-foreground/30"}`}
+                          type="button"
+                          onClick={() => api?.scrollTo(index, prefersReducedMotion())}
+                          className="flex h-11 min-w-11 items-center justify-center rounded-full"
                           aria-label={`Go to image ${index + 1}`}
-                        />
+                          aria-current={index === current ? "true" : undefined}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`h-2 rounded-full transition-all ${index === current ? "w-6 bg-primary" : "w-2 bg-muted-foreground"}`}
+                          />
+                        </button>
                       ))}
                     </div>
                   )}
@@ -1101,10 +1286,23 @@ const RecordDetail = () => {
                       }}
                     />
                   )}
+                  {pictureActionError && (
+                    <div
+                      role="alert"
+                      className="flex flex-wrap items-center gap-3 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+                    >
+                      <span>{pictureActionError}</span>
+                      <Button type="button" variant="outline" size="sm" onClick={() => setPictureActionError(null)}>
+                        Dismiss
+                      </Button>
+                    </div>
+                  )}
                   {galleryImages.length === 0 ? (
                     <p className="text-sm text-muted-foreground">No approved images linked to this marking.</p>
                   ) : (
-                    <div className="flex gap-3 overflow-x-auto pb-1">
+                    // Wraps onto more rows rather than scrolling sideways, so no
+                    // thumbnail's buttons are cut off at the card's edge.
+                    <div className="flex flex-wrap gap-3 pb-1">
                       {galleryImages.map((img, idx) => {
                         // issues.md 166: permission and image state are separate
                         // questions. A removed marking is read-only for everyone
@@ -1120,17 +1318,23 @@ const RecordDetail = () => {
                         return (
                           <div
                             key={`${img.imageId ?? img.originalFilename ?? "img"}-${idx}`}
-                            className="flex flex-col items-center gap-1 shrink-0"
+                            // With editor buttons under it, a thumbnail takes up to 18rem
+                            // but never more than the card has; without, just its own size.
+                            className={`flex flex-col items-center gap-1 ${
+                              actionState.showControls ? "w-full min-w-0 max-w-72" : "shrink-0"
+                            }`}
                           >
                             <button
                               type="button"
-                              onClick={() => api?.scrollTo(idx)}
+                              onClick={() => api?.scrollTo(idx, prefersReducedMotion())}
                               aria-label={`Show image ${idx + 1}`}
-                              className={`relative h-16 w-16 rounded border overflow-hidden transition-all ${idx === current ? "border-primary ring-2 ring-primary" : "border-border"}`}
+                              aria-current={idx === current ? "true" : undefined}
+                              className={`relative h-16 w-16 rounded overflow-hidden transition-all ${idx === current ? "border-[3px] border-primary" : "border border-border"}`}
                             >
+                              {/* The button is named "Show image N"; the picture adds nothing to that. */}
                               <img
                                 src={img.imageUrl || imageNotAvailable}
-                                alt={img.originalFilename || `Thumbnail ${idx + 1}`}
+                                alt=""
                                 className="h-full w-full object-contain bg-muted"
                               />
                             </button>
@@ -1164,6 +1368,7 @@ const RecordDetail = () => {
                                 if (rawImg) openCreateCoverFromImage(rawImg);
                               }}
                               onDelete={() => handleDeleteImage(idx)}
+                              suffix={`picture ${idx + 1}`}
                             />
                           </div>
                         );
@@ -1177,6 +1382,11 @@ const RecordDetail = () => {
                 <EntryRecordHistoryCard
                   loading={historyLoading}
                   error={historyError}
+                  onRetry={
+                    historyError === HISTORY_LOAD_FAILED
+                      ? () => setHistoryReloadKey((key) => key + 1)
+                      : undefined
+                  }
                   events={historyEvents}
                   expanded={historyExpanded}
                   onToggleExpanded={() => setHistoryExpanded((v) => !v)}
@@ -1185,7 +1395,7 @@ const RecordDetail = () => {
               )}
             </div>
 
-            <div className="space-y-6">
+            <div className="min-w-0 space-y-6 md:col-span-6 lg:col-span-5">
               {record.isRemoved && (
                 <div className="flex items-center gap-2 rounded-md border border-muted bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
                   <Info className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -1194,25 +1404,33 @@ const RecordDetail = () => {
               )}
               <Card className="shadow-archival-md">
                 <CardHeader>
-                  <div className="flex items-center justify-between gap-3">
-                    <CardTitle className="font-heading text-lg">Marking Details</CardTitle>
-                    {/* A removed marking is read-only: no edits until it is restored. */}
-                    {!record.isRemoved && (
-                      <div className="flex flex-wrap justify-end gap-2">
-                        <Button variant="outline" size="sm" onClick={goCreateSimilar}>
-                          <Copy className="mr-2 h-4 w-4" />
-                          {SUBMISSION_LABELS.action.createSimilarMarking}
-                        </Button>
-                        <Button variant="outline" size="sm" onClick={goEdit}>
-                          <Pencil className="mr-2 h-4 w-4" />
-                          {SUBMISSION_LABELS.action.submitEditToMarking}
-                        </Button>
-                      </div>
-                    )}
-                  </div>
+                  <CardTitle className="font-heading text-lg">Marking Details</CardTitle>
                 </CardHeader>
                 <CardContent>
                   <MarkingFieldsDisplay rows={detailRows} mode="record" />
+                  {/* A removed marking is read-only: no edits until it is restored.
+                      PoC second pass: the facts come first; these two secondary actions follow
+                      them and wrap, which also stops the page scrolling sideways on a phone. */}
+                  {!record.isRemoved && (
+                    <div className="mt-5 flex flex-wrap gap-2 border-t border-border pt-5">
+                      <Button
+                        variant="outline"
+                        className="h-auto min-h-11 whitespace-normal text-left"
+                        onClick={goCreateSimilar}
+                      >
+                        <Copy className="mr-2 h-4 w-4 shrink-0" />
+                        {SUBMISSION_LABELS.action.createSimilarMarking}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        className="h-auto min-h-11 whitespace-normal text-left"
+                        onClick={goEdit}
+                      >
+                        <Pencil className="mr-2 h-4 w-4 shrink-0" />
+                        {SUBMISSION_LABELS.action.submitEditToMarking}
+                      </Button>
+                    </div>
+                  )}
                 </CardContent>
               </Card>
 
@@ -1220,25 +1438,32 @@ const RecordDetail = () => {
                 <Card className="shadow-archival-md">
                   <CardHeader><CardTitle className="font-heading text-lg">Description</CardTitle></CardHeader>
                   <CardContent>
-                    <p className="text-sm text-muted-foreground leading-relaxed whitespace-pre-line">{record.desc}</p>
+                    <p className="text-base text-foreground leading-relaxed whitespace-pre-line">{record.desc}</p>
                   </CardContent>
                 </Card>
               )}
+            </div>
+          </div>
 
+          {/* PoC second pass: covers, postmasters, notes and citations run the full width under
+              the picture and the facts, so the left column no longer ends in empty space. */}
+          <div className="mt-10 space-y-6">
               <Card className="shadow-archival-md">
                 <CardHeader>
-                  <div className="flex items-center justify-between gap-3">
-                    <CardTitle className="font-heading text-lg">
-                      Associated Covers ({coverCount})
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <CardTitle
+                      ref={coversHeadingRef}
+                      tabIndex={-1}
+                      className="font-heading text-lg rounded-sm"
+                    >
+                      {/* No count until it is known: "(0)" while loading, or after a
+                          failed load, says there are none. */}
+                      Associated Covers{coversLoading || coversLoadError ? "" : ` (${coverCount})`}
                     </CardTitle>
                     {/* No new covers can be attached to a removed marking. */}
                     {!record.isRemoved && (
                       <div className="flex gap-2">
-                        <Button
-                          size="sm"
-                          onClick={openNewCoverDialog}
-                          className="bg-green-800 hover:bg-green-900 text-white"
-                        >
+                        <Button onClick={openNewCoverDialog} className="h-11">
                           <Plus className="mr-2 h-4 w-4" />
                           {SUBMISSION_LABELS.action.submitNewCover}
                         </Button>
@@ -1247,12 +1472,20 @@ const RecordDetail = () => {
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-4 pt-0">
-                  {coversLoadError && (
-                    <p className="text-sm text-destructive rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2">
-                      {coversLoadError}
+                  {coversLoading && coverRows.length === 0 && (
+                    <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      Loading covers...
                     </p>
                   )}
-                  {coverRows.length === 0 && !coversLoadError && (
+                  {!coversLoading && coversLoadError && (
+                    <LoadFailed
+                      what="the covers linked to this marking"
+                      onRetry={() => setCoversReloadKey((key) => key + 1)}
+                      restoreFocusTo={coversHeadingRef}
+                    />
+                  )}
+                  {!coversLoading && coverRows.length === 0 && !coversLoadError && (
                     <p className="text-sm text-muted-foreground">No covers linked to this marking yet.</p>
                   )}
                   {coverRows.length > 0 && (
@@ -1273,32 +1506,19 @@ const RecordDetail = () => {
                             markingId != null &&
                             (cover.submissionDraftId != null ||
                               (c?.id != null && c.id > 0));
+                          const coverHref = canOpenCover ? coverViewHref(cover) : null;
                           return (
                             <Card
                               // Draft ids (Submission) and link ids (CoverMarking) are
                               // independent sequences, so prefix them (T92).
                               key={cover.submissionDraftId != null ? `draft-${cover.submissionDraftId}` : `link-${cover.id}`}
+                              // The whole card opens the cover through the title link's stretched
+                              // ::after (below). The card was a role="button" whose name "Open cover
+                              // ..." did not match its visible text (WCAG 2.5.3) and that wrapped the
+                              // admin edit link (a control inside a control).
                               className={`relative shadow-archival-md hover:shadow-archival-lg transition-shadow ${
-                                canOpenCover ? "cursor-pointer" : ""
+                                coverHref ? "cursor-pointer" : ""
                               }`}
-                              onClick={
-                                canOpenCover
-                                  ? () => goCoverView(cover)
-                                  : undefined
-                              }
-                              onKeyDown={
-                                canOpenCover
-                                  ? (e) => {
-                                      if (e.key === "Enter" || e.key === " ") {
-                                        e.preventDefault();
-                                        goCoverView(cover);
-                                      }
-                                    }
-                                  : undefined
-                              }
-                              role={canOpenCover ? "button" : undefined}
-                              tabIndex={canOpenCover ? 0 : undefined}
-                              aria-label={canOpenCover ? `Open cover ${codeLabel}` : undefined}
                             >
                               {cover.submissionDraftId == null && (
                                 <AdminEditLink
@@ -1327,8 +1547,18 @@ const RecordDetail = () => {
                                   </div>
                                   <div className="flex-1 min-w-0">
                                     <div className="flex items-start justify-between gap-3 mb-2 flex-wrap">
-                                      <h3 className="font-heading text-xl font-semibold text-foreground">
-                                        {codeLabel}
+                                      <h3 className="font-heading text-xl font-semibold text-foreground min-w-0 break-words">
+                                        {coverHref ? (
+                                          <Link
+                                            to={coverHref}
+                                            state={{ from: location.pathname + location.search }}
+                                            className="hover:underline focus-visible:outline-none after:absolute after:inset-0 after:rounded-lg after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-offset-2"
+                                          >
+                                            {codeLabel}
+                                          </Link>
+                                        ) : (
+                                          codeLabel
+                                        )}
                                       </h3>
                                       {associatedCoverShowsStatusBadge(cover) && (
                                         <Badge
@@ -1407,7 +1637,6 @@ const RecordDetail = () => {
               {record.citations.length > 0 && (
                 <EntryCitationsCard citations={record.citations} emptyMessage="" />
               )}
-            </div>
           </div>
 
           {isStaff && record.canRemove && (
@@ -1426,8 +1655,18 @@ const RecordDetail = () => {
             </div>
           )}
 
+          {/* Trello T135: Previous / Next again at the foot, where a reader finishes the record. */}
+          {neighbours && (
+            <div className="mt-10 flex justify-center border-t border-border pt-6">
+              <CatalogNeighbourNav
+                neighbours={neighbours}
+                onStep={stepToNeighbour}
+                label="Catalog neighbours, foot of page"
+              />
+            </div>
+          )}
         </div>
-      </div>
+      </main>
 
       <Dialog open={removeOpen} onOpenChange={(open) => !removing && setRemoveOpen(open)}>
         <DialogContent>
@@ -1486,6 +1725,8 @@ const RecordDetail = () => {
         </AlertDialogContent>
       </AlertDialog>
 
+      <ImageZoomDialog {...zoom.dialogProps} />
+      {confirmDialog}
       <RestoreVersionDialog
         open={restoreVersionNo != null}
         onOpenChange={(open) => {

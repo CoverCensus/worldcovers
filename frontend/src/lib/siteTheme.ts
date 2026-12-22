@@ -15,6 +15,7 @@
  * A site_code with no matching CSS block simply falls back to the APMC tokens.
  */
 import { getBootstrappedSiteInfo, getSiteInfo, type SiteBrand } from "@/services/site";
+import { setSiteTitle } from "@/lib/pageTitle";
 
 export function applySiteTheme(siteCode: string): void {
   document.documentElement.dataset.site = siteCode;
@@ -22,7 +23,9 @@ export function applySiteTheme(siteCode: string): void {
 
 export function applySiteDocument(info: Pick<SiteBrand, "siteCode" | "appName" | "appLongName">): void {
   applySiteTheme(info.siteCode);
-  document.title = `${info.appName} - ${info.appLongName}`;
+  // T133: the title has a page part too; lib/pageTitle.ts writes both, so the site name
+  // arriving late (GET /site/ in dev) cannot wipe the page's own title.
+  setSiteTitle(info);
 }
 
 /** Call once from main.tsx before rendering. Never throws. */

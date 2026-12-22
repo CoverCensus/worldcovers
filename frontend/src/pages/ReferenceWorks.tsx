@@ -7,10 +7,12 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Navigation } from "@/components/Navigation";
+import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { EditorNavigation } from "@/components/EditorNavigation";
 import { Footer } from "@/components/Footer";
 import { FieldHelp } from "@/components/FieldHelp";
 import { Button } from "@/components/ui/button";
+import { LoadFailed } from "@/components/LoadFailed";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -147,7 +149,7 @@ const ReferenceWorks = () => {
     if (formError) errorRef.current?.focus();
   }, [formError]);
 
-  const { data: works = [], isLoading, error } = useQuery({
+  const { data: works = [], isLoading, error, refetch, isFetching } = useQuery({
     queryKey: REFERENCE_WORKS_QUERY_KEY,
     queryFn: getReferenceWorks,
   });
@@ -231,7 +233,7 @@ const ReferenceWorks = () => {
   return (
     <div className="min-h-screen flex flex-col">
       <Navigation />
-      <div className="flex-1 bg-background">
+      <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 bg-background focus:outline-none">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between mb-6">
             <div>
@@ -309,9 +311,7 @@ const ReferenceWorks = () => {
             {isLoading ? (
               <Spinner />
             ) : error ? (
-              <p role="alert" className="text-sm text-destructive">
-                Could not load Reference Works: {error instanceof Error ? error.message : String(error)}
-              </p>
+              <LoadFailed what="the Reference Works" onRetry={() => void refetch()} retrying={isFetching} />
             ) : filtered.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 {works.length === 0 ? "No Reference Works yet." : "No Reference Work matches the search."}
@@ -341,7 +341,7 @@ const ReferenceWorks = () => {
             )}
           </Card>
         </div>
-      </div>
+      </main>
       <Footer />
     </div>
   );

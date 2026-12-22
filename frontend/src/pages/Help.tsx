@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { marked } from "marked";
+import { marked, type Tokens } from "marked";
 import { Search } from "lucide-react";
 import { useNavigate, useParams } from "react-router-dom";
 import apiClient from "@/lib/api";
 import { Navigation } from "@/components/Navigation";
+import { MAIN_CONTENT_ID } from "@/components/SkipLink";
+import { PageTitle } from "@/components/PageTitle";
+import { LoadFailed } from "@/components/LoadFailed";
 import { Footer } from "@/components/Footer";
 
 const FORBIDDEN_HTML_TAGS = new Set([
@@ -89,6 +92,27 @@ const getDocCategory = (doc: HelpDoc): DocCategory => {
   return "other";
 };
 
+/**
+ * Turns a help document's markdown into HTML for the page. The page already shows the document's
+ * title as a heading at `titleLevel`, so the markdown's own leading "# Title" is dropped (it made
+ * a second <h1>, WCAG 2.4.6), and the remaining headings move down to nest under that title
+ * without skipping a level: with the title at <h2>, the document's "##" sections become <h3>.
+ */
+const renderDocBody = (markdown: string, titleLevel: 1 | 2): string => {
+  const tokens = marked.lexer(markdown);
+  const firstIndex = tokens.findIndex((token) => token.type !== "space");
+  const first = tokens[firstIndex];
+  if (first?.type === "heading" && (first as Tokens.Heading).depth === 1) {
+    tokens.splice(firstIndex, 1);
+  }
+  marked.walkTokens(tokens, (token) => {
+    if (token.type !== "heading") return;
+    const heading = token as Tokens.Heading;
+    heading.depth = Math.min(6, Math.max(titleLevel + 1, heading.depth + titleLevel - 1));
+  });
+  return marked.parser(tokens);
+};
+
 const categoryLabel: Record<DocCategory, string> = {
   guide: "Getting Started",
   glossary: "Glossary",
@@ -104,12 +128,16 @@ const Help = ({ singleDocSlug }: { singleDocSlug?: string }) => {
   const effectiveSlug = singleDocSlug ?? docSlug;
   const [docs, setDocs] = useState<HelpDoc[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  // A failed load is not "No help documents found." (Trello T136).
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
   useEffect(() => {
     let cancelled = false;
     const fetchDocs = async () => {
+      setIsLoading(true);
       try {
         const res = await apiClient.get<{ results?: unknown[] } | unknown[]>("/help-docs/");
         const data = res.data;
@@ -126,9 +154,15 @@ const Help = ({ singleDocSlug }: { singleDocSlug?: string }) => {
             return { slug, title, sourceFile, markdown };
           })
           .filter(Boolean) as HelpDoc[];
-        if (!cancelled) setDocs(items);
+        if (!cancelled) {
+          setDocs(items);
+          setLoadFailed(false);
+        }
       } catch {
-        if (!cancelled) setDocs([]);
+        if (!cancelled) {
+          setDocs([]);
+          setLoadFailed(true);
+        }
       } finally {
         if (!cancelled) setIsLoading(false);
       }
@@ -138,16 +172,18 @@ const Help = ({ singleDocSlug }: { singleDocSlug?: string }) => {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [loadAttempt]);
 
   const renderedDocs = useMemo(
     () =>
       docs.map((doc) => ({
         ...doc,
         category: getDocCategory(doc),
-        html: sanitizeHelpHtml(marked.parse(doc.markdown) as string),
+        // On /help the document title is an <h2> under the page's "Help" <h1>; on a
+        // single-document page (/acknowledgements) the title is the <h1> itself.
+        html: sanitizeHelpHtml(renderDocBody(doc.markdown, singleDocSlug ? 1 : 2)),
       })),
-    [docs],
+    [docs, singleDocSlug],
   );
 
   const filteredDocs = useMemo(() => {
@@ -195,9 +231,10 @@ const Help = ({ singleDocSlug }: { singleDocSlug?: string }) => {
     <div className="min-h-screen flex flex-col">
       <Navigation />
 
-      <main className="flex-1">
+      <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 focus:outline-none">
         <section className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 md:py-16">
           <header className="mb-10">
+            <PageTitle title={!singleDocSlug && selectedDoc ? `${selectedDoc.title} - Help` : null} />
             <h1 className="font-heading text-3xl md:text-4xl font-bold text-foreground mb-3">
               {singleDocSlug ? (selectedDoc?.title ?? "Acknowledgements") : "Help"}
             </h1>
@@ -212,6 +249,11 @@ const Help = ({ singleDocSlug }: { singleDocSlug?: string }) => {
             <div className="rounded-lg border border-border bg-card p-6 text-muted-foreground">
               Loading help documents...
             </div>
+          ) : loadFailed ? (
+            <LoadFailed
+              what="the help documents"
+              onRetry={() => setLoadAttempt((attempt) => attempt + 1)}
+            />
           ) : renderedDocs.length === 0 ? (
             <div className="rounded-lg border border-border bg-card p-6 text-muted-foreground">
               No help documents found.
@@ -227,6 +269,7 @@ const Help = ({ singleDocSlug }: { singleDocSlug?: string }) => {
                       value={query}
                       onChange={(event) => setQuery(event.target.value)}
                       placeholder="Search docs"
+                      aria-label="Search help documents"
                       className="w-full rounded-md border border-border bg-background pl-9 pr-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     />
                   </div>
@@ -275,7 +318,7 @@ const Help = ({ singleDocSlug }: { singleDocSlug?: string }) => {
                           }`}
                         >
                           <span className="block text-sm">{getDocNavLabel(doc)}</span>
-                          <span className="block text-[11px] uppercase tracking-wide opacity-70 mt-0.5">
+                          <span className="mt-0.5 block text-xs text-muted-foreground">
                             {categoryLabel[doc.category]}
                           </span>
                         </button>

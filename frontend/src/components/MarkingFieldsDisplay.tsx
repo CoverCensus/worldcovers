@@ -22,15 +22,17 @@ export function MarkingFieldsDisplay({ rows, mode }: Props) {
       ? rows.filter((r) => r.alwaysShow || hasDisplayValue(r.value))
       : rows;
   return (
-    <dl className="space-y-0 text-sm">
+    <dl className="@container text-sm">
       {visible.map((row, idx) => (
         <div
           key={row.label}
-          className={`flex justify-between py-2 ${idx === visible.length - 1 ? "" : "border-b border-border"}`}
+          // PoC second pass: the value sits beside its label (it was pushed to the far edge),
+          // and stacks under it when the list itself is narrow (a phone, or a tablet column).
+          className={`grid grid-cols-1 gap-x-6 gap-y-0.5 py-2.5 @[24rem]:grid-cols-[10.5rem_minmax(0,1fr)] ${idx === visible.length - 1 ? "" : "border-b border-border"}`}
         >
-          <dt className="text-muted-foreground font-medium">{row.label}</dt>
+          <dt className="text-muted-foreground">{row.label}</dt>
           {row.tags && row.tags.length > 0 ? (
-            <dd className="flex flex-wrap gap-1.5 justify-end">
+            <dd className="flex flex-wrap gap-1.5">
               {row.tags.map((tag, tagIdx) =>
                 tag.to ? (
                   <Link key={`${tag.label}-${tagIdx}`} to={tag.to}>
@@ -49,16 +51,16 @@ export function MarkingFieldsDisplay({ rows, mode }: Props) {
               )}
             </dd>
           ) : row.to && hasDisplayValue(row.value) ? (
-            <dd className="text-right">
+            <dd className="text-base font-medium">
               <Link
                 to={row.to}
-                className="text-primary underline-offset-4 hover:underline"
+                className="text-primary underline underline-offset-4 hover:decoration-2"
               >
                 {row.value}
               </Link>
             </dd>
           ) : (
-            <dd className="text-foreground whitespace-pre-line text-right">
+            <dd className="min-w-0 break-words whitespace-pre-line text-base font-medium text-foreground">
               {row.label === "Color" ? (
                 <ColorText name={row.value.trim() || EMPTY} hex={row.colorHex} />
               ) : row.value && row.value.trim() !== "" ? row.value : EMPTY}

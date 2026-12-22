@@ -9,11 +9,15 @@ jest.mock("@/services/account", () => ({
   ...jest.requireActual("@/services/account"), accountPost: jest.fn(),
 }));
 const mockPost = accountPost as jest.Mock;
+const onSent = jest.fn();
 
-beforeEach(() => mockPost.mockReset());
+beforeEach(() => {
+  mockPost.mockReset();
+  onSent.mockReset();
+});
 
 async function fill(confirmation = "StrongPass1!") {
-  render(<RequestLoginForm open onOpenChange={jest.fn()} />);
+  render(<RequestLoginForm open onOpenChange={jest.fn()} onSent={onSent} />);
   const user = userEvent.setup();
   await user.type(screen.getByLabelText("First name"), "New");
   await user.type(screen.getByLabelText("Last name"), "Collector");
@@ -32,6 +36,8 @@ it("keeps pending verification visible and clears the password form", async () =
   });
   expect(screen.queryByLabelText("Password")).toBeNull();
   expect(window.localStorage.getItem("password")).toBeNull();
+  // T142: the sign-in page remembers the destination at this moment, not before.
+  expect(onSent).toHaveBeenCalledTimes(1);
 });
 
 it("refuses mismatched passwords before signup", async () => {
@@ -45,6 +51,7 @@ it("shows delivery failure without claiming an email was sent", async () => {
   await fill();
   expect((await screen.findByRole("alert")).textContent).toContain("could not send");
   expect(screen.queryByText("Check your email")).toBeNull();
+  expect(onSent).not.toHaveBeenCalled();
 });
 
 
