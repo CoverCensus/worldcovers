@@ -200,6 +200,10 @@ export function subscribeAuth(listener: () => void): () => void {
     window.addEventListener("storage", storageChanged);
     window.addEventListener("pageshow", recheck);
     window.addEventListener("focus", recheck);
+    // The connection coming back changes neither focus nor visibility, so a page that said it
+    // could not reach the server would wait for Retry. One check per report; a check already
+    // out is shared, not repeated (see fetchCurrentUser).
+    window.addEventListener("online", recheck);
     window.addEventListener("auth-check-required", recheck);
     document.addEventListener("visibilitychange", visibilityChanged);
     if (typeof BroadcastChannel !== "undefined") {
@@ -216,6 +220,7 @@ export function subscribeAuth(listener: () => void): () => void {
     window.removeEventListener("storage", storageChanged);
     window.removeEventListener("pageshow", recheck);
     window.removeEventListener("focus", recheck);
+    window.removeEventListener("online", recheck);
     window.removeEventListener("auth-check-required", recheck);
     document.removeEventListener("visibilitychange", visibilityChanged);
     channel?.close();

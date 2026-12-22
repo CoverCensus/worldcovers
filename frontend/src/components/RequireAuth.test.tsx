@@ -115,6 +115,39 @@ it("shows nothing gated when a page is opened while the session cannot be checke
   expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
 });
 
+// The connection coming back is not a focus change, so without this the message stayed up
+// until Retry was pressed. One attempt per report, and none while one is still out.
+it("checks again by itself when the browser reports the connection is back", async () => {
+  const get = jest.fn().mockImplementation(unreachable);
+  apiClient.get = get;
+  renderGate(editor, "/");
+  await act(async () => {});
+  await act(async () => { fireEvent.click(screen.getByRole("link", { name: "Editors link" })); });
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  const checksSoFar = get.mock.calls.length;
+
+  // Back online too early (the server still cannot be reached): one attempt, and Retry stays.
+  await act(async () => { window.dispatchEvent(new Event("online")); });
+  expect(get).toHaveBeenCalledTimes(checksSoFar + 1);
+  expect(screen.queryByText("Editor roster")).toBeNull();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+
+  // Reported again, twice, with a focus change on top: still one request while it is out.
+  let answer: (value: unknown) => void = () => {};
+  get.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+    window.dispatchEvent(new Event("online"));
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(get).toHaveBeenCalledTimes(checksSoFar + 2);
+
+  await act(async () => { answer(signedIn(editor)); });
+  expect(screen.getByText("Editor roster")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(get).toHaveBeenCalledTimes(checksSoFar + 2);
+});
+
 // A pass belongs to one page: not to a stricter gate, and not to another page
 // behind the very same gate either.
 it.each([
