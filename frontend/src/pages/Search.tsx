@@ -11,7 +11,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious, PaginationEllipsis } from "@/components/ui/pagination";
 import { Grid3x3, List, Search as SearchIcon, SlidersHorizontal, Loader2, Plus, ChevronDown } from "lucide-react";
 import { useState, useEffect, useRef, useMemo, useCallback, type FormEvent, type ReactNode } from "react";
-import { Link, useNavigate, useNavigationType, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import imageNotAvailable from "@/assets/image-not-available.svg";
 import {
@@ -37,7 +37,7 @@ import { cn } from "@/lib/utils";
 import { isTrueCircleShapeName } from "@/lib/shapeDisplay";
 import { catalogHref, rememberCatalogLocation } from "@/lib/catalogParams";
 import { isDefaultSort, orderingParamForSort, parseSortParam, serializeSort, type SortEntry } from "@/lib/catalogSort";
-import { rememberCatalogQuery, rememberCatalogRow, rememberedRowPage, takeCatalogRow, takeLeftMarking } from "@/lib/catalogCursor";
+import { rememberCatalogQuery, rememberCatalogRow, rememberedRowPage, searchWithPage, takeCatalogRow, takeLeftMarking } from "@/lib/catalogCursor";
 
 // How long typing may pause before the catalog searches on its own. Enter skips the wait.
 const DEBOUNCE_MS = 800;
@@ -185,8 +185,20 @@ function getPaginationPages(currentPage: number, totalPages: number): (number | 
   return pages;
 }
 
-const Search = () => {
+/** The page an address names; page 1 when it names none or the value is not a page number. */
+function pageFromAddress(searchParams: URLSearchParams): number {
+  const p = searchParams.get("page");
+  const n = p ? parseInt(p, 10) : 1;
+  return Number.isNaN(n) || n < 1 ? 1 : n;
+}
+
+/**
+ * `onAddressRestored` is called when Back or Forward lands on an address that names a different
+ * search from the one on screen; the wrapper below then starts the catalog again from the address.
+ */
+const CatalogSearch = ({ onAddressRestored }: { onAddressRestored: () => void }) => {
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   // In the URL so Back and a reload bring the same view back (Trello T134).
   const [viewMode, setViewMode] = useState<ViewMode>(() =>
     getSearchParam(searchParams, "view", "") === "gallery" ? "gallery" : "list",
@@ -297,9 +309,7 @@ const Search = () => {
     const cameBack = takeLeftMarking() && navigationType === "POP";
     const steppedTo = cameBack ? rememberedRowPage(searchParams.toString()) : null;
     if (steppedTo != null) return steppedTo;
-    const p = searchParams.get("page");
-    const n = p ? parseInt(p, 10) : 1;
-    return Number.isNaN(n) || n < 1 ? 1 : n;
+    return pageFromAddress(searchParams);
   });
   const [goToPageInput, setGoToPageInput] = useState("");
   const [itemsPerPage, setItemsPerPage] = useState(() => {
@@ -638,18 +648,38 @@ const Search = () => {
     return params.toString();
   }, [viewMode, currentPage, debouncedKeywordSearch, stateFilter, debouncedTownFilter, postOfficeId, referenceWorkFilter, normalizedBeginYear, normalizedEndYear, normalizedHeight, normalizedWidth, shapeFilter, typeFilter, colorFilter, manuscriptFilter, imagesOnly, coversOnly, institutionalOnly, reviewedFilter, submissionQueueSort, catalogSort, catalogSortKey, itemsPerPage]);
 
-  // Persist filters to URL so they survive navigation (Back from detail page)
+  // Persist filters to URL so they survive navigation (Back from detail page).
+  //
+  // A page the viewer asks for (see goToPage) is a new history entry, so the browser's Back
+  // returns to the page before it. Every other change (a filter, the order, the search text, the
+  // view, the page size, a page corrected by the code) replaces the entry, so a search still
+  // costs one Back step however much it was refined.
+  const pushNextAddressRef = useRef(false);
+  const seenLocationKeyRef = useRef(location.key);
   useEffect(() => {
     const next = catalogSearchString;
     const current = searchParams.toString();
+    const arrivedByHistory = navigationType === "POP" && seenLocationKeyRef.current !== location.key;
+    seenLocationKeyRef.current = location.key;
+    if (arrivedByHistory && next !== current) {
+      // Back or Forward between two entries of this catalog: the address is the newer of the
+      // two, so the view follows it and nothing is written. Another page of the same search is
+      // shown in place; a different search starts again from the address, as on arrival.
+      pushNextAddressRef.current = false;
+      if (searchWithPage(next, 1) === searchWithPage(current, 1)) setCurrentPage(pageFromAddress(searchParams));
+      else onAddressRestored();
+      return;
+    }
     // Mirror before the equality check: a deep link arrives with the URL already
     // correct, and that view still has to be remembered for the trip back.
     rememberCatalogLocation(next);
     rememberCatalogQuery({ search: next, page: currentPage, pageSize: itemsPerPage, options: listOptions });
+    const pushEntry = pushNextAddressRef.current;
+    pushNextAddressRef.current = false;
     if (next !== current) {
-      setSearchParams(next ? new URLSearchParams(next) : {}, { replace: true });
+      setSearchParams(next ? new URLSearchParams(next) : {}, { replace: !pushEntry });
     }
-  }, [catalogSearchString, currentPage, itemsPerPage, listOptions, searchParams, setSearchParams]);
+  }, [catalogSearchString, currentPage, itemsPerPage, listOptions, searchParams, setSearchParams, navigationType, location.key, onAddressRestored]);
 
   // Trello T95: coming back from a marking, put the row that was opened back
   // in view. Deferred a frame so it runs after the route-level scroll-to-top
@@ -703,6 +733,7 @@ const Search = () => {
   const goToPage = (page: number) => {
     if (page === currentPage) return;
     focusResultsWhenSettledRef.current = true;
+    pushNextAddressRef.current = true;
     setCurrentPage(page);
   };
   useEffect(() => {
@@ -1631,6 +1662,16 @@ const Search = () => {
       <Footer />
     </div>
   );
+};
+
+/**
+ * The catalog page. The key restarts the catalog from the address when Back or Forward lands on
+ * a different search (see `onAddressRestored`), so every filter is read the way it is on arrival.
+ */
+const Search = () => {
+  const [restoredCount, setRestoredCount] = useState(0);
+  const restoreFromAddress = useCallback(() => setRestoredCount((count) => count + 1), []);
+  return <CatalogSearch key={restoredCount} onAddressRestored={restoreFromAddress} />;
 };
 
 export default Search;
