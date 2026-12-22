@@ -25,8 +25,8 @@ const contributor: AuthUser = {
 };
 const CONTRIBUTE = "Contribute";
 const CONTRIBUTE_PATH = "/contribute";
-const SIGNED_IN_LINKS = ["Home", "Catalog", CONTRIBUTE, "About", "Help"];
-const SIGNED_OUT_LINKS = ["Home", "Catalog", "About", "Help", "Login"];
+const SIGNED_IN_LINKS = ["Home", "Catalog", CONTRIBUTE, "Help", "About"];
+const SIGNED_OUT_LINKS = ["Home", "Catalog", "Help", "About", "Login"];
 const PAGE_LINKS = new Set([...SIGNED_IN_LINKS, ...SIGNED_OUT_LINKS]);
 
 function renderNavigation(user: AuthUser | null, path = "/") {

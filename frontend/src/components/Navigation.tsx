@@ -168,15 +168,6 @@ export const Navigation = () => {
           {/* The wide menu needs about 860 px once a signed-in user has Contribute (T140), so it
               starts at lg (1024 px); below that the menu button takes over. */}
           <div className="hidden lg:flex items-center space-x-1">
-            {brand.donateUrl && (
-              <Button
-                asChild
-                size="sm"
-                className="bg-[#ffc439] text-[#003087] hover:bg-[#f2ba36]"
-              >
-                <ExternalLink href={brand.donateUrl}>Donate</ExternalLink>
-              </Button>
-            )}
             <NavLink
               to="/"
               end
@@ -202,13 +193,8 @@ export const Navigation = () => {
                 Contribute
               </NavLink>
             )}
-            <NavLink
-              to="/about"
-              className="px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground transition-colors"
-              activeClassName="text-nav-active font-semibold"
-            >
-              About
-            </NavLink>
+            {/* The client's order (2026-12-20): Help before About, and Donate last before the
+                user name or Login. The narrow-window menu below keeps the same order. */}
             <NavLink
               to="/help"
               className="px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground transition-colors"
@@ -216,6 +202,22 @@ export const Navigation = () => {
             >
               Help
             </NavLink>
+            <NavLink
+              to="/about"
+              className="px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground transition-colors"
+              activeClassName="text-nav-active font-semibold"
+            >
+              About
+            </NavLink>
+            {brand.donateUrl && (
+              <Button
+                asChild
+                size="sm"
+                className="bg-[#ffc439] text-[#003087] hover:bg-[#f2ba36]"
+              >
+                <ExternalLink href={brand.donateUrl}>Donate</ExternalLink>
+              </Button>
+            )}
             {!user && (
               <NavLink
                 to="/auth"
@@ -317,14 +319,6 @@ export const Navigation = () => {
               </NavLink>
             )}
             <NavLink
-              to="/about"
-              className="block px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted rounded-md"
-              activeClassName="text-primary bg-secondary font-semibold"
-              onClick={() => setMobileMenuOpen(false)}
-            >
-              About
-            </NavLink>
-            <NavLink
               to="/help"
               className="block px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted rounded-md"
               activeClassName="text-primary bg-secondary font-semibold"
@@ -332,6 +326,23 @@ export const Navigation = () => {
             >
               Help
             </NavLink>
+            <NavLink
+              to="/about"
+              className="block px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted rounded-md"
+              activeClassName="text-primary bg-secondary font-semibold"
+              onClick={() => setMobileMenuOpen(false)}
+            >
+              About
+            </NavLink>
+            {brand.donateUrl && (
+              <div className="py-2">
+                <Button asChild className="w-full">
+                  <ExternalLink href={brand.donateUrl} onClick={() => setMobileMenuOpen(false)}>
+                    Donate
+                  </ExternalLink>
+                </Button>
+              </div>
+            )}
             {!user && (
               <NavLink
                 to="/auth"
@@ -394,15 +405,6 @@ export const Navigation = () => {
                   Logout
                 </button>
               </>
-            )}
-            {brand.donateUrl && (
-              <div className="pt-2">
-                <Button asChild className="w-full">
-                  <ExternalLink href={brand.donateUrl} onClick={() => setMobileMenuOpen(false)}>
-                    Donate
-                  </ExternalLink>
-                </Button>
-              </div>
             )}
           </div>
         </div>
