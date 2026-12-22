@@ -4,7 +4,7 @@
 // frontend/: `npx jest src/components/Navigation.contribute.test.tsx --maxWorkers=2`.
 import "@testing-library/jest-dom";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { Navigation } from "./Navigation";
 import { useAuth } from "@/hooks/useAuth";
 import type { AuthUser } from "@/lib/auth";
@@ -29,11 +29,18 @@ const SIGNED_IN_LINKS = ["Home", "Catalog", CONTRIBUTE, "Help", "About"];
 const SIGNED_OUT_LINKS = ["Home", "Catalog", "Help", "About", "Login"];
 const PAGE_LINKS = new Set([...SIGNED_IN_LINKS, ...SIGNED_OUT_LINKS]);
 
-function renderNavigation(user: AuthUser | null, path = "/") {
+/** Shows where the router is, and the state the entry was opened with. */
+function WhereAmI() {
+  const location = useLocation();
+  return <output data-testid="where">{`${location.pathname}${location.search} ${JSON.stringify(location.state)}`}</output>;
+}
+
+function renderNavigation(user: AuthUser | null, path: string | { pathname: string; search?: string; state?: unknown } = "/") {
   mockedUseAuth.mockReturnValue(user);
   render(
     <MemoryRouter initialEntries={[path]}>
       <Navigation />
+      <WhereAmI />
     </MemoryRouter>,
   );
 }
@@ -88,6 +95,31 @@ describe("Navigation Contribute link (T140)", () => {
     // The wide-menu link stays and now marks the form as the current page.
     expect(contributeLinks()).toHaveLength(1);
     expect(contributeLinks()[0]).toHaveAttribute("aria-current", "page");
+  });
+
+  // The entry page starts again from blank when it is navigated to with a different
+  // `location.state`. Opened from the Dashboard it carries `{ from }`; a plain link to the
+  // same address carries none, so one click on Contribute would wipe a half-filled page.
+  it("does nothing when Contribute is clicked on the entry page itself", () => {
+    const opened = { pathname: CONTRIBUTE_PATH, search: "?batch=5", state: { from: "/dashboard" } };
+    renderNavigation(contributor, opened);
+    const before = screen.getByTestId("where").textContent;
+    expect(before).toBe('/contribute?batch=5 {"from":"/dashboard"}');
+
+    fireEvent.click(contributeLinks()[0]);
+    expect(screen.getByTestId("where").textContent).toBe(before);
+
+    openNarrowMenu();
+    fireEvent.click(contributeLinks()[1]);
+    expect(screen.getByTestId("where").textContent).toBe(before);
+    // The narrow menu still closes, as it does for every other choice.
+    expect(contributeLinks()).toHaveLength(1);
+  });
+
+  it("still goes to the entry page when Contribute is clicked anywhere else", () => {
+    renderNavigation(contributor, "/search");
+    fireEvent.click(contributeLinks()[0]);
+    expect(screen.getByTestId("where").textContent).toBe("/contribute null");
   });
 
   it("leaves the signed-out menu unchanged: no Contribute in either menu", () => {

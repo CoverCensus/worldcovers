@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Menu, X, LogOut, KeyRound, ChevronDown, LayoutDashboard, Settings } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
@@ -44,6 +44,12 @@ export const Navigation = () => {
   // T108: on the home page the seal is large and hangs below the bar over the hero;
   // on inner pages it stays inside the bar so it never covers page content.
   const location = useLocation();
+  // Contribute, clicked on the entry page itself, must do nothing. That page starts again
+  // from blank when it is navigated to with a different `location.state` (the Dashboard opens
+  // it with one, a plain link carries none), so the click would wipe a half-filled page.
+  const stayOnEntryPage = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (location.pathname === "/contribute") event.preventDefault();
+  };
   const isHome = location.pathname === "/";
   // T142: Login returns the person to the page they pressed it on. A sign-in
   // page is never that page. From a page an emailed link opened, Login says
@@ -189,6 +195,8 @@ export const Navigation = () => {
                 to="/contribute"
                 className="px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground transition-colors"
                 activeClassName="text-nav-active font-semibold"
+              
+                onClick={stayOnEntryPage}
               >
                 Contribute
               </NavLink>
@@ -313,7 +321,10 @@ export const Navigation = () => {
                 to="/contribute"
                 className="block px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted rounded-md"
                 activeClassName="text-primary bg-secondary font-semibold"
-                onClick={() => setMobileMenuOpen(false)}
+                onClick={(event) => {
+                  stayOnEntryPage(event);
+                  setMobileMenuOpen(false);
+                }}
               >
                 Contribute
               </NavLink>
