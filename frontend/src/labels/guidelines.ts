@@ -203,12 +203,6 @@ export const DRAFT_COVER_FROM_EDIT = {
   finish: "Finish the Cover draft",
   failedTitle: "Could not save the Cover draft",
   failedBody: "The image stays on this edit.",
-  // The server never answered: the draft may exist, so do not call it a failure.
-  uncertainTitle: "Check before trying again",
-  uncertainBody:
-    "The server did not answer, so the Cover draft may or may not have been saved. " +
-    "Look under Associated Covers on the record page, or in your Dashboard, before trying again. " +
-    "If the draft is there, remove the image from this edit instead.",
 } as const;
 
 /**

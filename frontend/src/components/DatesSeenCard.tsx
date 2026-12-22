@@ -159,7 +159,7 @@ export function DatesSeenCard({
             {rows.map((row) =>
               editor.mode === "edit" && editor.id === row.id ? (
                 <li key={row.id} className="py-3 space-y-2">
-                  <PartialDateFields idPrefix={`date-${row.id}`} groupLabel="Date seen" value={editor.value} onChange={(v) => setEditor({ mode: "edit", id: row.id, value: v })} disabled={busy} error={error ?? undefined} />
+                  <PartialDateFields idPrefix={`date-${row.id}`} value={editor.value} onChange={(v) => setEditor({ mode: "edit", id: row.id, value: v })} disabled={busy} error={error ?? undefined} />
                   <div className="flex gap-2">
                     <Button size="sm" onClick={submit} disabled={busy}>Save</Button>
                     <Button size="sm" variant="ghost" onClick={() => { setEditor({ mode: "idle" }); setError(null); }} disabled={busy}>Cancel</Button>
@@ -186,7 +186,7 @@ export function DatesSeenCard({
         )}
         {editor.mode === "add" && (
           <div className="pt-2 space-y-2">
-            <PartialDateFields idPrefix="date-new" groupLabel="New date seen" value={editor.value} onChange={(v) => setEditor({ mode: "add", value: v })} disabled={busy} error={error ?? undefined} />
+            <PartialDateFields idPrefix="date-new" value={editor.value} onChange={(v) => setEditor({ mode: "add", value: v })} disabled={busy} error={error ?? undefined} />
             <div className="flex gap-2">
               <Button size="sm" onClick={submit} disabled={busy}>Save</Button>
               <Button size="sm" variant="ghost" onClick={() => { setEditor({ mode: "idle" }); setError(null); }} disabled={busy}>Cancel</Button>
@@ -206,7 +206,7 @@ export function DatesSeenCard({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>Keep date</AlertDialogCancel>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={confirmDelete} disabled={busy}>Remove date</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
