@@ -8,8 +8,23 @@ interface AccountResponse {
   status: number;
   data?: { flows?: { id: string; is_pending?: boolean }[] };
   meta?: { is_authenticated?: boolean };
-  errors?: { message: string }[];
+  errors?: { message: string; code?: string }[];
   detail?: string;
+}
+
+/**
+ * The server's code for a sign-in refused because what was typed matches no account:
+ * `username_password_mismatch`, `email_password_mismatch` (django-allauth, headless login).
+ */
+const DETAILS_DO_NOT_MATCH = /_password_mismatch$/;
+
+/**
+ * True when every error in the answer says the sign-in details do not match. Nothing is wrong
+ * with the site then, so the message carries no reference to report.
+ */
+function isWrongSignInDetails(status: number, data: AccountResponse | undefined): boolean {
+  const errors = Array.isArray(data?.errors) ? data.errors : [];
+  return status === 400 && errors.length > 0 && errors.every((error) => DETAILS_DO_NOT_MATCH.test(error?.code ?? ""));
 }
 
 export async function accountPost(path: string, values: Record<string, string>): Promise<AccountResponse> {
@@ -28,7 +43,9 @@ export async function accountPost(path: string, values: Record<string, string>):
       // long, not an account without permission, so the advice differs.
       message = ACCOUNT_FORM_REFUSED;
     }
-    throw accountError({ detail: data?.detail || data?.errors?.map((error) => error.message).join(" ") || message }, status, headers?.["x-request-id"]);
+    // The reference helps the site's owner find a fault in the server log; a mistyped password is not one.
+    const requestId = isWrongSignInDetails(status, data) ? undefined : headers?.["x-request-id"];
+    throw accountError({ detail: data?.detail || data?.errors?.map((error) => error.message).join(" ") || message }, status, requestId);
   }
   return data;
 }

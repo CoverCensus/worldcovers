@@ -99,6 +99,23 @@ it("adds a server request ID to a useful account error", async () => {
   await expect(accountPost("login", {})).rejects.toThrow(`If you report this, quote reference ${requestId}.`);
 });
 
+it("leaves the support reference off a plain wrong password, and keeps it on other refusals", async () => {
+  const requestId = "b".repeat(32);
+  const refusal = (message: string, code: string) => ({
+    status: 400, headers: { "x-request-id": requestId }, data: { status: 400, errors: [{ message, code, param: "password" }] },
+  });
+  const wrongPassword = "The username and/or password you specified are not correct.";
+  (apiClient.post as jest.Mock).mockResolvedValue(refusal(wrongPassword, "username_password_mismatch"));
+  const refused = await signIn("member", "not-the-password").catch((error: Error) => error);
+  expect((refused as Error).message).toBe(wrongPassword);
+
+  // Not a mistyped password: something the site's owner may be asked about.
+  (apiClient.post as jest.Mock).mockResolvedValue(refusal("Too many failed login attempts. Try again later.", "too_many_login_attempts"));
+  await expect(signIn("member", "not-the-password")).rejects.toThrow(
+    `Too many failed login attempts. Try again later. If you report this, quote reference ${requestId}.`,
+  );
+});
+
 it("rechecks after a lost password-change response without repeating the write", async () => {
   const { passwordPost } = await import("./account");
   (apiClient.post as jest.Mock).mockRejectedValue(new Error("Response lost"));
