@@ -12,6 +12,8 @@ import {
   type CarouselApi,
 } from "@/components/ui/carousel";
 import imageNotAvailable from "@/assets/image-not-available.svg";
+import { cn } from "@/lib/utils";
+import { CLEAR_OF_GALLERY_ARROWS, GALLERY_NEXT_ARROW, GALLERY_PREVIOUS_ARROW } from "./galleryArrows";
 import { ImageFigcaption } from "./ImageFigcaption";
 import { ImageZoomDialog } from "./ImageZoomDialog";
 import { PictureMat } from "./PictureMat";
@@ -71,6 +73,7 @@ export function EntryImageGalleryCard({
   }
 
   const slides: EntryGalleryImage[] = images;
+  const hasArrows = images.length > 1;
 
   return (
     // PoC: the picture sits on one mat; the card outline is kept only when the card has a title.
@@ -122,8 +125,9 @@ export function EntryImageGalleryCard({
                       {imageFrame}
                       {((!isPlaceholder && img.imageUrl) || showDefaultAction) && (
                         // Under the mat, not over it, so they never cover the picture.
-                        // Card C17: named in text, 44 px tall.
-                        <div className="mt-2 flex flex-wrap justify-end gap-2">
+                        // Card C17: named in text, 44 px tall. With arrows on show the row keeps
+                        // out of their two strips, so an arrow can never lie on a button.
+                        <div className={cn("mt-2 flex flex-wrap justify-end gap-2", hasArrows && CLEAR_OF_GALLERY_ARROWS)}>
                           {showDefaultAction && (
                             <Button
                               type="button"
@@ -165,10 +169,10 @@ export function EntryImageGalleryCard({
               );
             })}
           </CarouselContent>
-          {images.length > 1 && (
+          {hasArrows && (
             <>
-              <CarouselPrevious className="left-2" />
-              <CarouselNext className="right-2" />
+              <CarouselPrevious className={GALLERY_PREVIOUS_ARROW} />
+              <CarouselNext className={GALLERY_NEXT_ARROW} />
             </>
           )}
         </Carousel>

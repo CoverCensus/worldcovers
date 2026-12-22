@@ -50,7 +50,9 @@ import { isTrueCircleShapeName } from "@/lib/shapeDisplay";
 import { MarkingFieldsDisplay } from "@/components/MarkingFieldsDisplay";
 import { ThumbnailImageActions } from "@/components/entry-detail/ThumbnailImageActions";
 import { CoverFromImagePrompt } from "@/components/entry-detail/CoverFromImagePrompt";
+import { CLEAR_OF_GALLERY_ARROWS, GALLERY_NEXT_ARROW, GALLERY_PREVIOUS_ARROW } from "@/components/entry-detail/galleryArrows";
 import { ImageFigcaption } from "@/components/entry-detail/ImageFigcaption";
+import { cn } from "@/lib/utils";
 import { ImageZoomDialog } from "@/components/entry-detail/ImageZoomDialog";
 import { PictureMat } from "@/components/entry-detail/PictureMat";
 import { usePictureZoom } from "@/components/entry-detail/usePictureZoom";
@@ -1180,7 +1182,8 @@ const RecordDetail = () => {
                                 {(hasFile || canSetDefaultImage) && (
                                   // Under the mat, not over it, so they never cover the marking.
                                   // Card C17: named in text, 44 px tall; same as EntryImageGalleryCard.
-                                  <div className="mt-2 flex flex-wrap justify-end gap-2">
+                                  // With arrows on show the row keeps out of their two strips.
+                                  <div className={cn("mt-2 flex flex-wrap justify-end gap-2", galleryImages.length > 1 && CLEAR_OF_GALLERY_ARROWS)}>
                                     {canSetDefaultImage && (
                                       <Button
                                         type="button"
@@ -1222,7 +1225,7 @@ const RecordDetail = () => {
                         );
                       })}
                     </CarouselContent>
-                    {galleryImages.length > 1 && (<><CarouselPrevious className="left-2" /><CarouselNext className="right-2" /></>)}
+                    {galleryImages.length > 1 && (<><CarouselPrevious className={GALLERY_PREVIOUS_ARROW} /><CarouselNext className={GALLERY_NEXT_ARROW} /></>)}
                   </Carousel>
                   {galleryImages.length > 1 && (
                     <div className="flex flex-wrap justify-center gap-1 mt-2">
