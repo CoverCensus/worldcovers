@@ -89,10 +89,17 @@ const Auth = () => {
     }
   }, [user, status, loginBusy, loginError, leaveForDestination]);
 
+  // An error toast stays until it is dismissed. The next attempt takes the last
+  // "Sign in failed" down, so wrong attempts do not stack, and a stale one does
+  // not follow the person into the site and sit over the page they asked for.
+  const failedSignInToast = useRef<{ dismiss: () => void } | undefined>(undefined);
+
   const handleSubmit = async (
     values: AuthValues,
     { setSubmitting }: FormikHelpers<AuthValues>
   ) => {
+    failedSignInToast.current?.dismiss();
+    failedSignInToast.current = undefined;
     setVerificationPending(false);
     setLoginError(null);
     setAccountConflict(false);
@@ -113,7 +120,7 @@ const Auth = () => {
     } catch (err) {
       setLoginError(err instanceof Error ? err.message : requestMessage());
       setAccountConflict((err as { status?: number }).status === 409);
-      toast({
+      failedSignInToast.current = toast({
         title: "Sign in failed",
         description: err instanceof Error ? err.message : requestMessage(),
         variant: "destructive",

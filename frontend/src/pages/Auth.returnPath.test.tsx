@@ -32,7 +32,11 @@ import ResetPassword from "./ResetPassword";
 import VerifyEmail from "./VerifyEmail";
 
 jest.mock("@/components/Footer", () => ({ Footer: () => null }));
-jest.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: jest.fn() }) }));
+// Each toast hands back its own handle, as the real hook does, so a test can see it dismissed.
+const mockToast = jest.fn((_toast: { title?: string }) => ({ id: "toast", dismiss: jest.fn(), update: jest.fn() }));
+jest.mock("@/hooks/use-toast", () => ({
+  useToast: () => ({ toast: (toast: { title?: string }) => mockToast(toast) }),
+}));
 jest.mock("@/hooks/useSiteInfo", () => {
   // The production site: the only one that offers "Create account".
   const site = { isProduction: true, productionUrl: "https://catalog.example", productionHost: "catalog.example" };
@@ -284,6 +288,24 @@ describe("going by way of an emailed link in another tab", () => {
 
     expect(await screen.findByText("Catalog page")).toBeInTheDocument();
     expect(where()).toBe(CATALOG_PAGE);
+  });
+
+  // An error toast stays until it is dismissed. Left alone, "Sign in failed" stacked on every
+  // wrong attempt and then followed the person into the site, on top of the page they asked for.
+  it("takes the failed sign-in message down when the next attempt starts", async () => {
+    const user = userEvent.setup();
+    openSite(SIGN_IN_TYPED);
+
+    passwordAccepted = false;
+    await signIn(user);
+    expect((await screen.findByRole("alert")).textContent).toContain("The password is not correct.");
+    expect(mockToast.mock.calls.at(-1)?.[0]).toMatchObject({ title: "Sign in failed" });
+    const failed = mockToast.mock.results.at(-1)?.value as { dismiss: jest.Mock };
+    expect(failed.dismiss).not.toHaveBeenCalled();
+
+    passwordAccepted = true;
+    await pressSignIn(user);
+    await waitFor(() => expect(failed.dismiss).toHaveBeenCalledTimes(1));
   });
 
   it("keeps the remembered page through a wrong password and an unconfirmed email, then uses it", async () => {
