@@ -22,8 +22,10 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from common.audit import build_marking_snapshot, restore_marking_from_snapshot
+from common.catalog_source_approval import approve_source_entry
 from common.submission_apply import _resolve_fk
 from common.models import (
+    CatalogSourceItem,
     Collection,
     Submission,
     Cover,
@@ -34,6 +36,7 @@ from common.models import (
     MarkingVersion,
     PostOffice,
     PostOfficeRegion,
+    ReferenceWork,
     Region,
 )
 
@@ -401,3 +404,191 @@ class RepairCatalogColorsTests(TestCase):
         with patch("builtins.print"):
             with self.assertRaisesMessage(ValueError, "Marking differs"):
                 check("after", Path(path), state)
+
+    def test_note_old_color_appends_to_desc_and_verifies_with_checker(self):
+        green = self._color("GREEN")
+        olive_green = self._color("OLIVE GREEN")
+        m_blank = self._marking("RICHMOND", olive_green, "NOTE-1")
+        m_existing = self._marking("NORFOLK", olive_green, "NOTE-2")
+        m_existing.desc = "Faint strike."
+        m_existing.save()
+        m_binned = self._marking("PETERSBURG", olive_green, "NOTE-3")
+        MarkingRecycleBin.objects.create(marking=m_binned, removed_by=self.user)
+        c_existing = Cover.objects.create(
+            type="FL", color=olive_green, description="Folded letter.",
+            created_by=self.user, modified_by=self.user,
+        )
+        new_sub = self._submission(
+            {
+                "submission_kind": "marking",
+                "type": "TOWNMARK",
+                "town": "Abingdon",
+                "color": "OLIVE GREEN",
+                "color_id": str(olive_green.pk),
+                "desc": "User note",
+            },
+            status=Submission.STATUS_PENDING,
+        )
+        edit_sub = self._submission(
+            {
+                "submission_kind": "marking",
+                "edit_marking_id": m_existing.pk,
+                "type": "TOWNMARK",
+                "town": "Abingdon",
+                "color": "OLIVE GREEN",
+                "color_id": str(olive_green.pk),
+            },
+            status=Submission.STATUS_PENDING,
+        )
+        approved_sub = self._submission(
+            {
+                "submission_kind": "marking",
+                "type": "TOWNMARK",
+                "town": "Abingdon",
+                "color": "OLIVE GREEN",
+                "color_id": olive_green.pk,
+            },
+            status=Submission.STATUS_APPROVED,
+        )
+
+        # Include a keep row and lowercase target to verify check_catalog_colors.py.
+        path = os.path.join(self.tmp.name, "consolidate.csv")
+        with open(path, "w", encoding="ascii", newline="") as fh:
+            writer = csv.writer(fh)
+            writer.writerow(["color_id", "name", "action", "target"])
+            writer.writerow([green.pk, "GREEN", "keep", ""])
+            writer.writerow([olive_green.pk, "OLIVE GREEN", "merge", "green"])
+
+        root = Path(__file__).resolve().parents[3]
+        check = runpy.run_path(str(root / "tools/check_catalog_colors.py"))["check"]
+        state = Path(self.tmp.name) / "note-state.json"
+        with patch("builtins.print"):
+            check("before", Path(path), state, actor_id=self.user.pk, note_old_color=True)
+
+        self._run("--mapping", path, "--expect", "1", "--note-old-color",
+                  "--actor", str(self.user.pk))
+        with patch("builtins.print"):
+            check("dry", Path(path), state, note_old_color=True)
+
+        self._run("--mapping", path, "--expect", "1", "--note-old-color", "--commit",
+                  "--actor", str(self.user.pk))
+        with patch("builtins.print"):
+            check("after", Path(path), state, note_old_color=True)
+
+        m_blank.refresh_from_db()
+        m_existing.refresh_from_db()
+        m_binned = Marking.all_objects.get(pk=m_binned.pk)
+        c_existing.refresh_from_db()
+        new_sub.refresh_from_db()
+        edit_sub.refresh_from_db()
+        approved_sub.refresh_from_db()
+
+        self.assertEqual(m_blank.color_id, green.pk)
+        self.assertEqual(m_blank.desc, "Original color: OLIVE GREEN")
+        self.assertEqual(m_existing.desc, "Faint strike.\nOriginal color: OLIVE GREEN")
+        self.assertEqual(m_binned.color_id, green.pk)
+        self.assertEqual(m_binned.desc, "Original color: OLIVE GREEN")
+        self.assertEqual(c_existing.color_id, green.pk)
+        self.assertEqual(c_existing.description, "Folded letter.\nOriginal color: OLIVE GREEN")
+        self.assertEqual(new_sub.submitted_data["color"], "GREEN")
+        self.assertEqual(new_sub.submitted_data["desc"], "User note\nOriginal color: OLIVE GREEN")
+        self.assertEqual(edit_sub.submitted_data["color"], "GREEN")
+        self.assertNotIn("desc", edit_sub.submitted_data)
+        self.assertEqual(approved_sub.submitted_data["color"], "GREEN")
+        self.assertNotIn("desc", approved_sub.submitted_data)
+
+    def test_unapplied_catalog_source_item_still_approves_after_color_merge(self):
+        green = self._color("GREEN")
+        olive_green = self._color("OLIVE GREEN")
+        ref = ReferenceWork.objects.create(
+            code="FPHC2",
+            title="Florida Postal History Catalog",
+            authorship="Society",
+            publisher="Society",
+            publication_year=2020,
+            created_by=self.user,
+            modified_by=self.user,
+        )
+        CatalogSourceItem.objects.create(
+            reference_work=ref,
+            kind="OFFICE",
+            source_key="USA-VA1-1",
+            post_office=self.office,
+            applied=True,
+            evidence={"row": {"code": "USA-VA1-1", "name": "Abingdon"}},
+            decision={"target": self.office.pk},
+        )
+        payload = {
+            "submission_kind": "marking",
+            "state": "Virginia",
+            "town": "Abingdon",
+            "type": "TOWNMARK",
+            "color": "OLIVE GREEN",
+            "inscription_txt": "ABINGDON VA",
+            "is_manuscript": False,
+            "is_irreg": False,
+            "catalog_code": "FPHC2-VA-M1",
+        }
+        sub = self._submission(dict(payload), status=Submission.STATUS_PENDING)
+        review_payload = {k: v for k, v in payload.items() if k != "catalog_code"}
+        unapplied = CatalogSourceItem.objects.create(
+            reference_work=ref,
+            kind="MARKING",
+            source_key="FPHC2-VA-M1",
+            submission=sub,
+            applied=False,
+            evidence={
+                "row": {
+                    "type": "TOWNMARK",
+                    "post_office": "USA-VA1-1",
+                    "color": "OLIVE GREEN",
+                    "inscription_txt": "ABINGDON VA",
+                    "catalog_txt": "ABINGDON VA (1850;C;Olive Green)",
+                    "is_manuscript": "false",
+                    "is_irreg": "false",
+                    "desc": "",
+                }
+            },
+            decision={"target": None, "fills": [], "review_payload": review_payload},
+        )
+        applied_receipt = CatalogSourceItem.objects.create(
+            reference_work=ref,
+            kind="MARKING",
+            source_key="FPHC2-VA-M0",
+            applied=True,
+            evidence={"row": {"color": "OLIVE GREEN"}},
+            decision={"target": self.marking.pk},
+        )
+
+        report_path = os.path.join(self.tmp.name, "report.csv")
+        self._run("--report", report_path)
+        with open(report_path, encoding="ascii", newline="") as fh:
+            report_rows = {r["name"]: r for r in csv.DictReader(fh)}
+        self.assertEqual(report_rows["OLIVE GREEN"]["n_catalog_source_items"], "1")
+
+        map_path = os.path.join(self.tmp.name, "map.csv")
+        with open(map_path, "w", encoding="ascii", newline="") as fh:
+            writer = csv.writer(fh)
+            writer.writerow(["color_id", "name", "action", "target"])
+            writer.writerow([olive_green.pk, "OLIVE GREEN", "merge", "GREEN"])
+
+        root = Path(__file__).resolve().parents[3]
+        check = runpy.run_path(str(root / "tools/check_catalog_colors.py"))["check"]
+        state = Path(self.tmp.name) / "csi-state.json"
+        with patch("builtins.print"):
+            check("before", Path(map_path), state, actor_id=self.user.pk, note_old_color=True)
+
+        self._run("--mapping", map_path, "--expect", "1", "--note-old-color", "--commit",
+                  "--actor", str(self.user.pk))
+        with patch("builtins.print"):
+            check("after", Path(map_path), state, note_old_color=True)
+
+        unapplied.refresh_from_db()
+        sub.refresh_from_db()
+        applied_receipt.refresh_from_db()
+        self.assertEqual(unapplied.decision["original_color"], "OLIVE GREEN")
+        self.assertEqual(applied_receipt.evidence["row"]["color"], "OLIVE GREEN")
+
+        approved_marking = approve_source_entry(unapplied, sub)
+        self.assertEqual(approved_marking.color_id, green.pk)
+        self.assertEqual(approved_marking.desc, "Original color: OLIVE GREEN")

@@ -35,6 +35,7 @@ are reported, not merged -- that is T47's job.
 """
 from __future__ import annotations
 
+import copy
 import csv
 import json
 import os
@@ -47,6 +48,7 @@ from django.db.models import ProtectedError, Q
 from django.utils import timezone
 
 from common.models import (
+    CatalogSourceItem,
     Color,
     Submission,
     Cover,
@@ -74,11 +76,51 @@ COLOURISH = KNOWN_COLORS | MODIFIERS | CONNECTORS
 PROTECTED_NAMES = {"black"}
 
 ACTIONS = ("keep", "merge", "null")
+OPEN_SUBMISSION_STATUSES = (
+    Submission.STATUS_DRAFT,
+    Submission.STATUS_PENDING,
+    Submission.STATUS_NEEDS_REVISION,
+)
 REPORT_FIELDS = [
     "color_id", "name", "hex_val", "n_markings", "n_covers",
     "n_marking_versions", "n_cover_versions", "n_submissions",
-    "is_suspect", "suggested_target", "action", "target",
+    "n_catalog_source_items", "is_suspect", "suggested_target",
+    "action", "target",
 ]
+
+
+def _append_old_color(existing: str | None, old_name: str) -> str:
+    note = f"Original color: {old_name}"
+    base = (existing or "").rstrip()
+    if not base:
+        return note
+    if note.casefold() in base.casefold():
+        return base
+    return f"{base}\n{note}"
+
+
+def _catalog_source_matches(item: CatalogSourceItem, color: Color) -> bool:
+    target = color.name.casefold()
+    ev_row = item.evidence.get("row") if isinstance(item.evidence, dict) else None
+    if isinstance(ev_row, dict) and str(ev_row.get("color") or "").casefold() == target:
+        return True
+    decision = item.decision if isinstance(item.decision, dict) else {}
+    rp = decision.get("review_payload")
+    if isinstance(rp, dict):
+        if str(rp.get("color") or "").casefold() == target:
+            return True
+        if rp.get("color_id") in (color.pk, str(color.pk)):
+            return True
+    return False
+
+
+def _unapplied_catalog_source_refs(color: Color, *, for_update: bool = False) -> list[CatalogSourceItem]:
+    qs = CatalogSourceItem.objects.filter(applied=False)
+    if for_update:
+        qs = qs.select_for_update()
+    else:
+        qs = qs.only("id", "kind", "applied", "submission_id", "evidence", "decision")
+    return [item for item in qs if _catalog_source_matches(item, color)]
 
 
 def _ascii(value: str) -> str:
@@ -150,6 +192,10 @@ class Command(BaseCommand):
             "--expect", type=int, default=None,
             help="Abort unless exactly this many Color rows would be merged "
                  "or nulled.")
+        parser.add_argument(
+            "--note-old-color", action="store_true",
+            help="Append 'Original color: <old name>' to desc/description on "
+                 "all merged Markings, Covers, and open new-entry proposals.")
         parser.add_argument("--actor", type=int, default=1)
 
     # ------------------------------------------------------------------ main
@@ -178,6 +224,7 @@ class Command(BaseCommand):
                 f"actor is id 1 ({_ascii(actor.get_username())}); "
                 f"every write will be attributed to them."))
 
+        self._note_old_color = bool(opts["note_old_color"])
         with transaction.atomic():
             plan = self._load_mapping(opts["mapping"])
             self._check_submissions(plan)
@@ -209,10 +256,18 @@ class Command(BaseCommand):
         canonical = {c.name.lower(): c for c in colors if not is_suspect(c.name)}
         rows = []
         collisions = 0
+        unapplied_sources = list(
+            CatalogSourceItem.objects.filter(applied=False).only(
+                "id", "evidence", "decision"
+            )
+        )
         for c in colors:
             suspect = is_suspect(c.name)
             suggestion = suggest_target(c.name, canonical) if suspect else ""
             action = "keep" if not suspect else ("merge" if suggestion else "null")
+            n_source_items = sum(
+                1 for item in unapplied_sources if _catalog_source_matches(item, c)
+            )
             row = {
                 "color_id": c.pk, "name": _ascii(c.name), "hex_val": c.hex_val,
                 "n_markings": Marking.all_objects.filter(color=c).count(),
@@ -220,6 +275,7 @@ class Command(BaseCommand):
                 "n_marking_versions": _version_refs(MarkingVersion, c).count(),
                 "n_cover_versions": _version_refs(CoverVersion, c).count(),
                 "n_submissions": _submission_refs(c).count(),
+                "n_catalog_source_items": n_source_items,
                 "is_suspect": "yes" if suspect else "no",
                 "suggested_target": _ascii(suggestion),
                 "action": action, "target": _ascii(suggestion),
@@ -232,6 +288,7 @@ class Command(BaseCommand):
                 f"covers={row['n_covers']:<4} versions="
                 f"{row['n_marking_versions'] + row['n_cover_versions']:<5} "
                 f"submissions={row['n_submissions']:<4} "
+                f"sources={row['n_catalog_source_items']:<4} "
                 f"{'SUSPECT -> ' + (_ascii(suggestion) or 'NULL') if suspect else ''}")
         suspects = sum(1 for r in rows if r["is_suspect"] == "yes")
         self.stdout.write(
@@ -346,14 +403,48 @@ class Command(BaseCommand):
     # ----------------------------------------------------------------- apply
 
     def _apply_one(self, bad: Color, target: Color | None, actor):
+        note_old_color = getattr(self, "_note_old_color", False)
         now = timezone.now()
         target_pk = target.pk if target is not None else None
         label = _ascii(target.name) if target is not None else "NULL"
 
-        n_markings = Marking.all_objects.filter(color=bad).update(
-            color=target, modified_by=actor, modified_date=now)
-        n_covers = Cover.all_objects.filter(color=bad).update(
-            color=target, modified_by=actor, modified_date=now)
+        if note_old_color and target is not None:
+            markings = list(
+                Marking.all_objects.filter(color=bad).only(
+                    "id", "color_id", "desc", "modified_by_id", "modified_date"
+                )
+            )
+            for m in markings:
+                m.color = target
+                m.desc = _append_old_color(m.desc, bad.name)
+                m.modified_by = actor
+                m.modified_date = now
+            if markings:
+                Marking.all_objects.bulk_update(
+                    markings, ["color", "desc", "modified_by", "modified_date"], batch_size=500
+                )
+            n_markings = len(markings)
+
+            covers = list(
+                Cover.all_objects.filter(color=bad).only(
+                    "id", "color_id", "description", "modified_by_id", "modified_date"
+                )
+            )
+            for c in covers:
+                c.color = target
+                c.description = _append_old_color(c.description, bad.name)
+                c.modified_by = actor
+                c.modified_date = now
+            if covers:
+                Cover.all_objects.bulk_update(
+                    covers, ["color", "description", "modified_by", "modified_date"], batch_size=500
+                )
+            n_covers = len(covers)
+        else:
+            n_markings = Marking.all_objects.filter(color=bad).update(
+                color=target, modified_by=actor, modified_date=now)
+            n_covers = Cover.all_objects.filter(color=bad).update(
+                color=target, modified_by=actor, modified_date=now)
 
         n_versions = 0
         for model in (MarkingVersion, CoverVersion):
@@ -365,8 +456,12 @@ class Command(BaseCommand):
                 n_versions += 1
 
         n_submissions = 0
+        open_submission_ids: set[int] = set()
         for row in _submission_refs(bad):
             data = dict(row.submitted_data)
+            is_open = row.status in OPEN_SUBMISSION_STATUSES
+            if is_open:
+                open_submission_ids.add(row.pk)
             if target is None:
                 # Absent leaves a live marking's colour alone on an edit and
                 # yields no colour on a create; "" would mean "clear it".
@@ -378,18 +473,71 @@ class Command(BaseCommand):
                     data["color_id"] = (str(target.pk)
                                         if isinstance(data["color_id"], str)
                                         else target.pk)
+                is_edit = bool(data.get("edit_marking_id") or data.get("edit_cover_id"))
+                if note_old_color and is_open and not is_edit:
+                    is_cover = str(
+                        data.get("submission_kind") or data.get("entity_type") or ""
+                    ).lower() == "cover"
+                    field = "description" if is_cover else "desc"
+                    data[field] = _append_old_color(data.get(field), bad.name)
             row.submitted_data = data
             row.modified_by = actor
             # Per-row save: bulk_update skips auto_now and signals.
             row.save(update_fields=["submitted_data", "modified_by", "modified_date"])
             n_submissions += 1
 
+        n_source_items = 0
+        for item in _unapplied_catalog_source_refs(bad, for_update=True):
+            evidence = copy.deepcopy(item.evidence)
+            decision = copy.deepcopy(item.decision)
+            ev_row = evidence.get("row") if isinstance(evidence, dict) else None
+            rp = decision.get("review_payload") if isinstance(decision, dict) else None
+            field = "description" if item.kind == "COVER" else "desc"
+            is_new_open = (
+                not decision.get("target")
+                and (
+                    not item.submission_id
+                    or item.submission_id in open_submission_ids
+                    or Submission.objects.filter(
+                        pk=item.submission_id, status__in=OPEN_SUBMISSION_STATUSES
+                    ).exists()
+                )
+            )
+            if isinstance(ev_row, dict) and str(ev_row.get("color") or "").casefold() == bad.name.casefold():
+                ev_row["color"] = target.name if target is not None else ""
+                if isinstance(decision, dict):
+                    decision.setdefault("original_color", bad.name)
+                if note_old_color and target is not None and is_new_open:
+                    ev_row[field] = _append_old_color(ev_row.get(field), bad.name)
+            if isinstance(rp, dict):
+                by_name = str(rp.get("color") or "").casefold() == bad.name.casefold()
+                by_id = rp.get("color_id") in (bad.pk, str(bad.pk))
+                if by_name or by_id:
+                    if target is None:
+                        rp.pop("color", None)
+                        rp.pop("color_id", None)
+                    else:
+                        rp["color"] = target.name
+                        if "color_id" in rp:
+                            rp["color_id"] = (
+                                str(target.pk)
+                                if isinstance(rp["color_id"], str)
+                                else target.pk
+                            )
+                        if note_old_color and is_new_open:
+                            rp[field] = _append_old_color(rp.get(field), bad.name)
+            item.evidence = evidence
+            item.decision = decision
+            item.save(update_fields=["evidence", "decision"])
+            n_source_items += 1
+
         if (Marking.all_objects.filter(color=bad).exists()
                 or Cover.all_objects.filter(color=bad).exists()):
             raise CommandError(f"{_ascii(bad.name)}: still referenced after repointing")
         if (_version_refs(MarkingVersion, bad).exists()
                 or _version_refs(CoverVersion, bad).exists()
-                or _submission_refs(bad).exists()):
+                or _submission_refs(bad).exists()
+                or _unapplied_catalog_source_refs(bad)):
             raise CommandError(f"Color {bad.pk}: stored references remain")
         try:
             bad.delete()
@@ -398,4 +546,5 @@ class Command(BaseCommand):
 
         self.stdout.write(
             f"  {bad.name!a} -> {label}: markings={n_markings} covers={n_covers} "
-            f"versions={n_versions} submissions={n_submissions}; row deleted")
+            f"versions={n_versions} submissions={n_submissions} "
+            f"sources={n_source_items}; row deleted")
