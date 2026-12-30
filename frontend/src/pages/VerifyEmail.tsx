@@ -4,6 +4,7 @@ import { Navigation } from "@/components/Navigation";
 import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
 import { accountPost } from "@/services/account";
+import { AFTER_EMAIL_STATE, hasReturnPath } from "@/lib/returnPath";
 
 export default function VerifyEmail() {
   const [params] = useSearchParams();
@@ -11,6 +12,9 @@ export default function VerifyEmail() {
   const [busy, setBusy] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState("");
+  // T142: this tab was opened from the email, so it has no router state; the
+  // page the person asked for before creating the account is in lib/returnPath.
+  const [willReturn] = useState(hasReturnPath);
 
   async function confirm() {
     if (!key) return;
@@ -35,7 +39,9 @@ export default function VerifyEmail() {
         {key && <Button onClick={confirm} disabled={busy}>{busy ? "Confirming..." : "Confirm email"}</Button>}
       </>}
       {error && <p role="alert">{error}</p>}
-      <p><Link to="/auth" className="underline">Sign in</Link></p>
+      {/* Before the link it is about, so it is read before the link is reached. */}
+      {willReturn && <p>Signing in will take you back to the page you were heading for.</p>}
+      <p><Link to="/auth" state={AFTER_EMAIL_STATE} className="underline">Sign in</Link></p>
       {!confirmed && <p>If the link has expired or was already used, sign in. An unverified account can request another link by signing in again.</p>}
     </main>
     <Footer />

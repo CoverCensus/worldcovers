@@ -1,5 +1,6 @@
 import apiClient from "@/lib/api";
 import { setStoredUser, syncCurrentUser, fetchCurrentUser } from "@/lib/auth";
+import { REQUEST_MESSAGES } from "@/lib/requestMessage";
 import { accountPost, signIn } from "./account";
 
 jest.mock("@/lib/api", () => ({
@@ -47,7 +48,7 @@ it("explains signup rejected by an existing authenticated session", async () => 
 
 it("identifies a forbidden response even when Django returns HTML", async () => {
   (apiClient.post as jest.Mock).mockResolvedValue({ status: 403, data: "<!doctype html><title>Forbidden</title>" });
-  await expect(accountPost("signup", {})).rejects.toThrow("HTTP 403");
+  await expect(accountPost("signup", {})).rejects.toThrow("The server refused this. Refresh the page, then try again.");
 });
 
 it("keeps the server's validation explanation", async () => {
@@ -57,9 +58,11 @@ it("keeps the server's validation explanation", async () => {
   await expect(accountPost("signup", {})).rejects.toThrow("Password must include a number.");
 });
 
-it("includes the status for unexpected empty error responses", async () => {
+it("words an empty error response plainly, with no status number", async () => {
   (apiClient.post as jest.Mock).mockResolvedValue({ status: 404, data: null });
-  await expect(accountPost("signup", {})).rejects.toThrow("HTTP 404");
+  await expect(accountPost("signup", {})).rejects.toThrow(REQUEST_MESSAGES.notFound);
+  (apiClient.post as jest.Mock).mockResolvedValue({ status: 429, data: null });
+  await expect(accountPost("login", {})).rejects.toThrow(REQUEST_MESSAGES.tooManyTries);
 });
 
 it("does not store an identity for a pending verification response", async () => {
@@ -93,7 +96,24 @@ it("recovers after a successful login whose first profile response fails", async
 it("adds a server request ID to a useful account error", async () => {
   const requestId = "a".repeat(32);
   (apiClient.post as jest.Mock).mockResolvedValue({ status: 403, data: "<html>Forbidden</html>", headers: { "x-request-id": requestId } });
-  await expect(accountPost("login", {})).rejects.toThrow(`Reference: ${requestId}`);
+  await expect(accountPost("login", {})).rejects.toThrow(`If you report this, quote reference ${requestId}.`);
+});
+
+it("leaves the support reference off a plain wrong password, and keeps it on other refusals", async () => {
+  const requestId = "b".repeat(32);
+  const refusal = (message: string, code: string) => ({
+    status: 400, headers: { "x-request-id": requestId }, data: { status: 400, errors: [{ message, code, param: "password" }] },
+  });
+  const wrongPassword = "The username and/or password you specified are not correct.";
+  (apiClient.post as jest.Mock).mockResolvedValue(refusal(wrongPassword, "username_password_mismatch"));
+  const refused = await signIn("member", "not-the-password").catch((error: Error) => error);
+  expect((refused as Error).message).toBe(wrongPassword);
+
+  // Not a mistyped password: something the site's owner may be asked about.
+  (apiClient.post as jest.Mock).mockResolvedValue(refusal("Too many failed login attempts. Try again later.", "too_many_login_attempts"));
+  await expect(signIn("member", "not-the-password")).rejects.toThrow(
+    `Too many failed login attempts. Try again later. If you report this, quote reference ${requestId}.`,
+  );
 });
 
 it("rechecks after a lost password-change response without repeating the write", async () => {

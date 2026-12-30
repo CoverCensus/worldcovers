@@ -3,13 +3,16 @@ import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
+import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { useToast } from "@/hooks/use-toast";
 import { Formik, Form, Field, FormikHelpers } from "formik";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useEffect, useMemo } from "react";
 import { syncCurrentUser } from "@/lib/auth";
 import { validateNewPassword, validatePasswordConfirmation } from "@/lib/passwordRules";
+import { requestMessage } from "@/lib/requestMessage";
+import { AFTER_EMAIL_STATE } from "@/lib/returnPath";
 import { passwordPost } from "@/services/account";
 import { useSiteInfo } from "@/hooks/useSiteInfo";
 import { resolveSiteBrand } from "@/services/site";
@@ -77,12 +80,14 @@ const ResetPassword = () => {
       const data = await passwordPost("reset-password", { uid, token, password: values.password });
       await syncCurrentUser().catch(() => {});
       toast({ title: "Password updated", description: data.detail });
-      navigate("/auth", { replace: true });
+      // T142: this tab was opened from the reset email. Say so, so the sign-in
+      // that follows may use the page remembered before the email was sent.
+      navigate("/auth", { replace: true, state: AFTER_EMAIL_STATE });
 
     } catch (err) {
       toast({
         title: "Unable to reset password",
-        description: err instanceof Error ? err.message : "Network error",
+        description: err instanceof Error ? err.message : requestMessage(),
         variant: "destructive",
       });
     } finally {
@@ -94,12 +99,17 @@ const ResetPassword = () => {
     <div className="min-h-screen flex flex-col">
       <Navigation />
 
-      <div className="flex-1 bg-background flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8">
+      <main
+        id={MAIN_CONTENT_ID}
+        tabIndex={-1}
+        className="flex-1 bg-background flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8 focus:outline-none"
+      >
         <Card className="w-full max-w-md shadow-archival-lg">
           <CardHeader className="space-y-1 p-4 sm:p-6">
-            <CardTitle className="font-heading text-2xl text-center">
+            {/* The page title, so an <h1> rather than a CardTitle (same as Auth.tsx). */}
+            <h1 className="font-heading text-2xl text-center leading-snug">
               Reset your password
-            </CardTitle>
+            </h1>
             <CardDescription className="text-center">
               Choose a new password for your {brand.appName} account.
             </CardDescription>
@@ -165,7 +175,7 @@ const ResetPassword = () => {
             </Formik>
           </CardContent>
         </Card>
-      </div>
+      </main>
 
       <Footer />
     </div>

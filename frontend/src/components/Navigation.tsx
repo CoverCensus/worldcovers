@@ -9,11 +9,13 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Menu, X, LogOut, KeyRound, ChevronDown, LayoutDashboard, Settings } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { signOut } from "@/lib/auth";
+import { isEmailedLinkPath, isSignInPath } from "@/lib/authRedirect";
+import { AFTER_EMAIL_STATE } from "@/lib/returnPath";
 import { capitalizeFirst } from "@/lib/utils";
 import { ChangePasswordForm } from "@/components/ChangePasswordForm";
 import { useSiteInfo } from "@/hooks/useSiteInfo";
@@ -21,13 +23,43 @@ import { resolveSiteBrand } from "@/services/site";
 
 export const Navigation = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
+  // T133: Escape closes the narrow-window menu and hands focus back to its button, as it does
+  // for every other pop-up on the site (audit finding S4).
+  useEffect(() => {
+    if (!mobileMenuOpen) return undefined;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      // defaultPrevented: Escape already closed something on top (a list, a pop-up).
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      setMobileMenuOpen(false);
+      mobileMenuButtonRef.current?.focus();
+    };
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [mobileMenuOpen]);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const user = useAuth();
   const brand = resolveSiteBrand(useSiteInfo());
   const navigate = useNavigate();
   // T108: on the home page the seal is large and hangs below the bar over the hero;
   // on inner pages it stays inside the bar so it never covers page content.
-  const isHome = useLocation().pathname === "/";
+  const location = useLocation();
+  // Contribute, clicked on the entry page itself, must do nothing. That page starts again
+  // from blank when it is navigated to with a different `location.state` (the Dashboard opens
+  // it with one, a plain link carries none), so the click would wipe a half-filled page.
+  const stayOnEntryPage = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (location.pathname === "/contribute") event.preventDefault();
+  };
+  const isHome = location.pathname === "/";
+  // T142: Login returns the person to the page they pressed it on. A sign-in
+  // page is never that page. From a page an emailed link opened, Login says
+  // so, as that page's own Sign in link does; from the sign-in page it hands on
+  // whatever that page was given.
+  const loginState: unknown = isEmailedLinkPath(location.pathname)
+    ? AFTER_EMAIL_STATE
+    : isSignInPath(location.pathname)
+      ? location.state
+      : { from: location };
   const { toast } = useToast();
 
   const hasEditorAccess =
@@ -139,16 +171,9 @@ export const Navigation = () => {
           </div>
 
           {/* Desktop Navigation */}
-          <div className="hidden md:flex items-center space-x-1">
-            {brand.donateUrl && (
-              <Button
-                asChild
-                size="sm"
-                className="bg-[#ffc439] text-[#003087] hover:bg-[#f2ba36]"
-              >
-                <ExternalLink href={brand.donateUrl}>Donate</ExternalLink>
-              </Button>
-            )}
+          {/* The wide menu needs about 860 px once a signed-in user has Contribute (T140), so it
+              starts at lg (1024 px); below that the menu button takes over. */}
+          <div className="hidden lg:flex items-center space-x-1">
             <NavLink
               to="/"
               end
@@ -164,13 +189,20 @@ export const Navigation = () => {
             >
               Catalog
             </NavLink>
-            <NavLink
-              to="/about"
-              className="px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground transition-colors"
-              activeClassName="text-nav-active font-semibold"
-            >
-              About
-            </NavLink>
+            {/* T140: the contribute form is one click away on every page once signed in. */}
+            {user && (
+              <NavLink
+                to="/contribute"
+                className="px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground transition-colors"
+                activeClassName="text-nav-active font-semibold"
+              
+                onClick={stayOnEntryPage}
+              >
+                Contribute
+              </NavLink>
+            )}
+            {/* The client's order (2026-12-20): Help before About, and Donate last before the
+                user name or Login. The narrow-window menu below keeps the same order. */}
             <NavLink
               to="/help"
               className="px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground transition-colors"
@@ -178,9 +210,26 @@ export const Navigation = () => {
             >
               Help
             </NavLink>
+            <NavLink
+              to="/about"
+              className="px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground transition-colors"
+              activeClassName="text-nav-active font-semibold"
+            >
+              About
+            </NavLink>
+            {brand.donateUrl && (
+              <Button
+                asChild
+                size="sm"
+                className="bg-[#ffc439] text-[#003087] hover:bg-[#f2ba36]"
+              >
+                <ExternalLink href={brand.donateUrl}>Donate</ExternalLink>
+              </Button>
+            )}
             {!user && (
               <NavLink
                 to="/auth"
+                state={loginState}
                 className="px-4 py-2 text-sm font-medium text-nav-muted hover:text-nav-foreground transition-colors"
                 activeClassName="text-nav-active font-semibold"
               >
@@ -232,10 +281,12 @@ export const Navigation = () => {
 
           {/* Mobile menu button */}
           <button
+            ref={mobileMenuButtonRef}
+            type="button"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
             aria-expanded={mobileMenuOpen}
-            className="md:hidden p-2 rounded-md text-nav-muted hover:text-nav-foreground hover:bg-nav-foreground/10"
+            className="lg:hidden inline-flex h-11 w-11 items-center justify-center rounded-md text-nav-muted hover:text-nav-foreground hover:bg-nav-foreground/10"
           >
             {mobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
           </button>
@@ -243,8 +294,10 @@ export const Navigation = () => {
       </div>
 
       {/* Mobile Navigation */}
+      {/* T133: never taller than the window below the bar; it scrolls instead (short or zoomed
+          windows used to push the last links off screen). */}
       {mobileMenuOpen && (
-        <div className="md:hidden bg-card border-t border-border">
+        <div className="lg:hidden max-h-[calc(100dvh-5rem)] overflow-y-auto overscroll-contain bg-card border-t border-border">
           <div className="px-4 py-3 space-y-1">
             <NavLink
               to="/"
@@ -263,14 +316,19 @@ export const Navigation = () => {
             >
               Catalog
             </NavLink>
-            <NavLink
-              to="/about"
-              className="block px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted rounded-md"
-              activeClassName="text-primary bg-secondary font-semibold"
-              onClick={() => setMobileMenuOpen(false)}
-            >
-              About
-            </NavLink>
+            {user && (
+              <NavLink
+                to="/contribute"
+                className="block px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted rounded-md"
+                activeClassName="text-primary bg-secondary font-semibold"
+                onClick={(event) => {
+                  stayOnEntryPage(event);
+                  setMobileMenuOpen(false);
+                }}
+              >
+                Contribute
+              </NavLink>
+            )}
             <NavLink
               to="/help"
               className="block px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted rounded-md"
@@ -279,9 +337,27 @@ export const Navigation = () => {
             >
               Help
             </NavLink>
+            <NavLink
+              to="/about"
+              className="block px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted rounded-md"
+              activeClassName="text-primary bg-secondary font-semibold"
+              onClick={() => setMobileMenuOpen(false)}
+            >
+              About
+            </NavLink>
+            {brand.donateUrl && (
+              <div className="py-2">
+                <Button asChild className="w-full">
+                  <ExternalLink href={brand.donateUrl} onClick={() => setMobileMenuOpen(false)}>
+                    Donate
+                  </ExternalLink>
+                </Button>
+              </div>
+            )}
             {!user && (
               <NavLink
                 to="/auth"
+                state={loginState}
                 className="block px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted rounded-md"
                 activeClassName="text-primary bg-secondary font-semibold"
                 onClick={() => setMobileMenuOpen(false)}
@@ -321,6 +397,9 @@ export const Navigation = () => {
                 </button>
                 <button
                   onClick={() => {
+                    // This row leaves the page with the menu. Move focus to the menu button
+                    // first, so the dialog has a control to return focus to when it closes.
+                    mobileMenuButtonRef.current?.focus();
                     setChangePasswordOpen(true);
                     setMobileMenuOpen(false);
                   }}
@@ -337,15 +416,6 @@ export const Navigation = () => {
                   Logout
                 </button>
               </>
-            )}
-            {brand.donateUrl && (
-              <div className="pt-2">
-                <Button asChild className="w-full">
-                  <ExternalLink href={brand.donateUrl} onClick={() => setMobileMenuOpen(false)}>
-                    Donate
-                  </ExternalLink>
-                </Button>
-              </div>
             )}
           </div>
         </div>

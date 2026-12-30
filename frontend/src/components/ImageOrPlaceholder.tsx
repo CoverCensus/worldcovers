@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { cn } from "@/lib/utils";
-import imageNotAvailable from "@/assets/image-not-available.jpg";
+import imageNotAvailable from "@/assets/image-not-available.svg";
 
 const noImageClassName =
   "w-full h-full min-w-0 min-h-0 object-cover bg-muted";

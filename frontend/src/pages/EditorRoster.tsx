@@ -8,7 +8,9 @@
  * Contact details stay out of this page and its API response.
  */
 import { useEffect, useState } from "react";
+import { LoadFailed } from "@/components/LoadFailed";
 import { Navigation } from "@/components/Navigation";
+import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { EditorNavigation } from "@/components/EditorNavigation";
 import { Footer } from "@/components/Footer";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -23,9 +25,11 @@ export default function EditorRoster() {
   const regionLower = brand.regionLabel.toLowerCase();
   const [states, setStates] = useState<RosterState[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
+    setError(null);
     getEditorRoster()
       .then((rows) => {
         if (!cancelled) setStates(rows);
@@ -44,12 +48,12 @@ export default function EditorRoster() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadKey]);
 
   return (
     <div className="min-h-screen flex flex-col">
       <Navigation />
-      <div className="flex-1 bg-background">
+      <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 bg-background focus:outline-none">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           <h1 className="font-heading text-3xl md:text-4xl font-bold text-foreground mb-2">
             {editorPlural}
@@ -64,9 +68,12 @@ export default function EditorRoster() {
           </div>
 
           {error && (
-            <p role="alert" className="text-sm text-destructive mb-6">
-              {error}
-            </p>
+            <LoadFailed
+              compact
+              className="mb-6"
+              message={error}
+              onRetry={() => setReloadKey((key) => key + 1)}
+            />
           )}
           {!error && states === null && (
             <div className="flex items-center gap-2 text-muted-foreground">
@@ -105,7 +112,7 @@ export default function EditorRoster() {
             </div>
           )}
         </div>
-      </div>
+      </main>
       <Footer />
     </div>
   );

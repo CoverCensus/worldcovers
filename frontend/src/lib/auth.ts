@@ -2,6 +2,7 @@
  * Django owns the session; localStorage caches the displayed user only.
  */
 import apiClient, { accountError, ensureCsrfToken } from "./api";
+import { clearReturnPath } from "./returnPath";
 
 const AUTH_STORAGE_KEY = "worldcovers_user";
 
@@ -87,7 +88,27 @@ export function beginAuthChange(): number {
 
 export const isCurrentAuthChange = (version: number): boolean => version === authStateVersion;
 
+/**
+ * The page remembered for after sign-in (lib/returnPath) is forgotten when a
+ * signed-in person is replaced by someone else or their session ends. A
+ * sign-in from signed-out keeps it: that may be the sign-in it was remembered
+ * for.
+ *
+ * This is a backstop, not the shared-computer rule. The page is written while
+ * nobody is signed in, so there is usually no "previous person" here to
+ * compare with. What stops the next person inheriting it is in
+ * lib/returnPath.ts: only a sign-in reached from an emailed-link page uses it,
+ * and every completed sign-in removes it. The case left open is described
+ * there.
+ */
+function forgetReturnPathIfPersonChanged(previous: AuthUser | null, next: AuthUser | null): void {
+  if (previous !== null && previous.id !== next?.id) clearReturnPath();
+}
+
 function storeUser(user: AuthUser | null): void {
+  // A sign-out forgets it whoever was shown as signed in, even nobody.
+  if (user === null) clearReturnPath();
+  else forgetReturnPathIfPersonChanged(state.user, user);
   beginAuthChange();
   currentUserCache = { user, fetchedAt: Date.now() };
   // Browser storage is a convenience. It must not decide whether login worked.
@@ -119,7 +140,7 @@ export async function fetchCurrentUser(refresh = false, loginIdentifier?: string
     ...(loginIdentifier === undefined ? {} : { params: { login_identifier: loginIdentifier } }),
   }).then(({ data, status, headers }) => {
     if (status === 401) return null;
-    if (!data?.user || typeof data.user.id !== "number") throw new Error("Invalid current-session response.");
+    if (!data?.user || typeof data.user.id !== "number") throw new Error("Could not check whether you are signed in. Refresh the page, then try again.");
     if (loginIdentifier !== undefined && data.matches_login_identifier !== true) {
       throw accountError({ detail: "You are already signed in with another account. Sign out before switching accounts." }, 409, headers?.["x-request-id"]);
     }
@@ -140,6 +161,7 @@ export async function syncCurrentUser(): Promise<void> {
   try {
     const user = await fetchCurrentUser(true);
     if (version !== authStateVersion) return;
+    forgetReturnPathIfPersonChanged(state.user, user);
     // A session check does not broadcast another change to every other tab.
     try {
       if (user) localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(user));
@@ -178,6 +200,10 @@ export function subscribeAuth(listener: () => void): () => void {
     window.addEventListener("storage", storageChanged);
     window.addEventListener("pageshow", recheck);
     window.addEventListener("focus", recheck);
+    // The connection coming back changes neither focus nor visibility, so a page that said it
+    // could not reach the server would wait for Retry. One check per report; a check already
+    // out is shared, not repeated (see fetchCurrentUser).
+    window.addEventListener("online", recheck);
     window.addEventListener("auth-check-required", recheck);
     document.addEventListener("visibilitychange", visibilityChanged);
     if (typeof BroadcastChannel !== "undefined") {
@@ -194,6 +220,7 @@ export function subscribeAuth(listener: () => void): () => void {
     window.removeEventListener("storage", storageChanged);
     window.removeEventListener("pageshow", recheck);
     window.removeEventListener("focus", recheck);
+    window.removeEventListener("online", recheck);
     window.removeEventListener("auth-check-required", recheck);
     document.removeEventListener("visibilitychange", visibilityChanged);
     channel?.close();

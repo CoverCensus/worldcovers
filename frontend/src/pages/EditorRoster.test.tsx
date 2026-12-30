@@ -7,6 +7,8 @@ import { MemoryRouter } from "react-router-dom";
 import EditorRoster from "./EditorRoster";
 import { getEditorRoster } from "@/services/editorRoster";
 
+// Unmocked, this hook asks the real API which site it is on, and the open request keeps Jest alive.
+jest.mock("@/hooks/useSiteInfo", () => ({ useSiteInfo: () => null }));
 jest.mock("@/components/Navigation", () => ({ Navigation: () => null }));
 jest.mock("@/components/Footer", () => ({ Footer: () => null }));
 jest.mock("@/services/editorRoster", () => ({

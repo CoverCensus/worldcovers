@@ -1,16 +1,18 @@
 /** @jest-environment jsdom */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import CoverDetailPage from "./CoverDetail";
 import { useAuth } from "@/hooks/useAuth";
-import { getMarkingsPage, getCoverMarkingsByCover } from "@/services/markings";
+import { getMarkingsPage, getCoverMarkingsByCover, postCoverMarkingReview } from "@/services/markings";
+import { COVER_DECISION_UNCERTAIN_NOTICE } from "@/lib/uncertainWrite";
 import { createCoverMarking, getCoverById } from "@/services/covers";
 
 jest.mock("@/assets/image-not-available.jpg", () => "image-not-available.jpg");
 jest.mock("@/hooks/useAuth", () => ({ useAuth: jest.fn() }));
-jest.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: jest.fn() }) }));
+const mockToast = jest.fn();
+jest.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: mockToast }) }));
 jest.mock("@/components/Navigation", () => ({ Navigation: () => null }));
 jest.mock("@/components/Footer", () => ({ Footer: () => null }));
 jest.mock("@/components/entry-detail/EntryImageGalleryCard", () => ({
@@ -36,6 +38,7 @@ jest.mock("@/services/markings", () => ({
   getCoverMarkingsByCover: jest.fn(),
   loadAssociatedMarkingsForCover: jest.fn().mockResolvedValue([]),
   getMarkingsPage: jest.fn(),
+  postCoverMarkingReview: jest.fn(),
   getMarkingListImageUrl: () => null,
   normalizeImageUrl: (value: string) => value,
 }));
@@ -123,6 +126,18 @@ describe("Cover linking search", () => {
     expect(review.compareDocumentPosition(gallery)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
+  it("does not call a decision the server never answered a plain failure", async () => {
+    links.mockResolvedValue({ links: [{ id: 2, coverId: 7, markingId: 42, reviewStatus: "pending" }], error: null });
+    (postCoverMarkingReview as jest.Mock).mockResolvedValue({ ok: false, message: "The server did not answer.", uncertain: true });
+    openPage();
+    await screen.findByRole("heading", { name: "Review this cover" });
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    // It may have been saved (Trello T139): told to check, not to try again.
+    await waitFor(() => expect(mockToast).toHaveBeenCalledWith({ ...COVER_DECISION_UNCERTAIN_NOTICE, variant: "destructive" }));
+    expect(COVER_DECISION_UNCERTAIN_NOTICE.description).toMatch(/may or may not have been saved/);
+    expect(JSON.stringify(mockToast.mock.calls)).not.toMatch(/try again|Could not update cover/i);
+  });
+
   it("blocks linking when association loading fails", async () => {
     links.mockResolvedValue({ links: [], error: "read failed" });
     openPage();
@@ -208,6 +223,17 @@ describe("Cover linking search", () => {
     expect(await screen.findByText("refresh failed")).toBeTruthy();
     expect(create).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Retry")).toBeTruthy();
+
+    // Trello T136: while Retry is reading the list again the card says it is loading,
+    // not "(0)" and not "No markings linked to this cover yet.".
+    let answer: (value: unknown) => void = () => {};
+    links.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    fireEvent.click(screen.getByText("Retry"));
+    expect(await screen.findByText("Loading markings...")).toBeTruthy();
+    expect(screen.queryByText("No markings linked to this cover yet.")).toBeNull();
+    expect(screen.getByText(/^Associated Markings/).textContent).toBe("Associated Markings");
+    await act(async () => { answer({ links: [], error: null }); });
+    expect(await screen.findByText("No markings linked to this cover yet.")).toBeTruthy();
   });
 
   it.each([null, { role: "contributor" }])("hides linking for a Guest or Contributor", async (user) => {

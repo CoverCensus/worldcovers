@@ -1,7 +1,14 @@
 import { SubmissionDataNotice } from "@/components/SubmissionDataNotice";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import { FieldError } from "@/components/FieldError";
+import { workingButtonProps } from "@/lib/workingButton";
+import { fieldErrorProps } from "@/lib/fieldErrorProps";
+import { prefersReducedMotion } from "@/lib/motion";
+import { DECISION_BUSY_LABEL, decisionFailureMessage, decisionSavedDescription, type ReviewDecision } from "@/lib/reviewDecision";
 import { Navigation } from "@/components/Navigation";
+import { PageTitle } from "@/components/PageTitle";
+import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -21,7 +28,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Link, useNavigate, useParams, useLocation } from "react-router-dom";
-import imageNotAvailable from "@/assets/image-not-available.jpg";
+import imageNotAvailable from "@/assets/image-not-available.svg";
 import { ToastAction } from "@/components/ui/toast";
 import { useToast } from "@/hooks/use-toast";
 import { dashboardHref, dashboardHrefForTab } from "@/lib/dashboardParams";
@@ -62,6 +69,7 @@ import { ImageFigcaption } from "@/components/entry-detail/ImageFigcaption";
 import { EditComparisonCard } from "@/components/entry-detail/EditComparisonCard";
 import { compareMarkingEdit, type ComparisonRow } from "@/lib/editComparison";
 import { submissionCitations } from "@/lib/submissionCitations";
+import { getStatusBadge } from "@/lib/statusBadge";
 import { getReferenceWorks, type ReferenceWorkRecord } from "@/services/referenceWorks";
 import type { MarkingFieldInput } from "@/lib/markingFields";
 import {
@@ -123,11 +131,18 @@ const SubmissionDetail = () => {
   const [catalogCode, setCatalogCode] = useState("");
   const [catalogCodeError, setCatalogCodeError] = useState<string | null>(null);
   const [catalogCodeLoading, setCatalogCodeLoading] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  // Which decision is being saved, so the button that was pressed is the one
+  // that says so (Trello T136). `submitting` is true for any of them.
+  const [deciding, setDeciding] = useState<ReviewDecision | null>(null);
+  const submitting = deciding != null;
+  const decisionRef = useRef(false);
+  const [decisionError, setDecisionError] = useState<string | null>(null);
+  const commentRef = useRef<HTMLTextAreaElement>(null);
   // Withdraw/delete -- the contributor may delete any of their own UNapproved
   // submissions; the backend enforces IsOwnDeletableSubmission on
   // DELETE /submissions/{id}/ (status must not be "approved").
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [letteringOptions, setLetteringOptions] = useState<LetteringOption[]>([]);
   const [referenceWorks, setReferenceWorks] = useState<ReferenceWorkRecord[]>([]);
@@ -311,11 +326,15 @@ const SubmissionDetail = () => {
     if (kind === "approve" && unsupportedFields.length > 0) return;
     if (kind !== "approve" && !comment.trim()) {
       setCommentError("A comment is required to reject or request revision.");
+      commentRef.current?.focus();
       return;
     }
     setCommentError(null);
-
-    setSubmitting(true);
+    // One decision at a time: a second press while the first is being saved does nothing.
+    if (decisionRef.current) return;
+    decisionRef.current = true;
+    setDecisionError(null);
+    setDeciding(kind);
     try {
       const finalCatalogCode = kind === "approve" ? await ensureCatalogCode() : "";
       const result = await decideSubmission(submission.id, kind, {
@@ -363,9 +382,8 @@ const SubmissionDetail = () => {
           : null;
       toast({
         title: actionLabel,
-        description: hasLegacyPendingCover
-          ? "Your comment was saved. A Cover submission was created for review."
-          : "Your comment was saved for the contributor.",
+        // A comment is mentioned only when one was written.
+        description: decisionSavedDescription(comment, hasLegacyPendingCover),
         // Trello T37: a Marking that carried a Cover has just produced a Cover
         // submission; the queue the editor returns to lists it, and the toast
         // offers it directly.
@@ -394,13 +412,11 @@ const SubmissionDetail = () => {
       });
       navigate(returnHref("editor"));
     } catch (err) {
-      toast({
-        title: "Could not submit",
-        description: err instanceof Error ? err.message : "Please try again.",
-        variant: "destructive",
-      });
+      // Beside the buttons, and it stays (Trello T136): a toast was the only place.
+      setDecisionError(decisionFailureMessage(err));
     } finally {
-      setSubmitting(false);
+      decisionRef.current = false;
+      setDeciding(null);
     }
   };
 
@@ -417,6 +433,7 @@ const SubmissionDetail = () => {
   const handleDeleteConfirm = async () => {
     if (!submission) return;
     setDeleting(true);
+    setDeleteError(null);
     try {
       await deleteOwnSubmission(submission.id);
       toast({ title: "Draft deleted" });
@@ -425,11 +442,8 @@ const SubmissionDetail = () => {
       // whichever action it was.
       navigate(returnTo ?? dashboardHref());
     } catch (err) {
-      toast({
-        title: "Could not delete",
-        description: err instanceof Error ? err.message : "Please try again.",
-        variant: "destructive",
-      });
+      // Said in the dialog that asked, which stays open (Trello T136).
+      setDeleteError(`Could not delete. ${err instanceof Error ? err.message : "Try again."}`);
     } finally {
       setDeleting(false);
     }
@@ -439,9 +453,9 @@ const SubmissionDetail = () => {
     return (
       <div className="min-h-screen flex flex-col">
         <Navigation />
-        <div className="flex-1 flex items-center justify-center">
+        <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 flex items-center justify-center focus:outline-none">
           <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
+        </main>
         <Footer />
       </div>
     );
@@ -451,12 +465,12 @@ const SubmissionDetail = () => {
     return (
       <div className="min-h-screen flex flex-col">
         <Navigation />
-        <div className="flex-1 flex flex-col items-center justify-center gap-4">
+        <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 flex flex-col items-center justify-center gap-4 focus:outline-none">
           <p className="text-muted-foreground">{error || "Submission not found"}</p>
           <Button variant="outline" onClick={handleBack}>
             {backLabel}
           </Button>
-        </div>
+        </main>
         <Footer />
       </div>
     );
@@ -527,24 +541,6 @@ const SubmissionDetail = () => {
     }
   }
   const images = imageMetaList;
-
-  const normalizedStatus = String(submission.status || "").toLowerCase();
-  const statusLabel =
-    normalizedStatus === "approved"
-      ? "Approved"
-      : normalizedStatus === "rejected"
-        ? "Rejected"
-        : normalizedStatus === "needs_revision"
-          ? "Needs Revision"
-          : "Pending";
-  const statusBadgeClassName =
-    normalizedStatus === "approved"
-      ? "rounded-full border border-green-700 bg-green-600 px-3 py-1 text-xs font-semibold text-white shadow-sm hover:bg-green-600"
-      : normalizedStatus === "rejected"
-        ? "rounded-full border border-red-700 bg-red-600 px-3 py-1 text-xs font-semibold text-white shadow-sm hover:bg-red-600"
-        : normalizedStatus === "needs_revision"
-          ? "rounded-full border border-orange-600 bg-orange-500 px-3 py-1 text-xs font-semibold text-white shadow-sm hover:bg-orange-500"
-          : "rounded-full border border-yellow-600 bg-yellow-500 px-3 py-1 text-xs font-semibold text-black shadow-sm hover:bg-yellow-500";
 
   // Build the catalog-search-style field block from submitted_data. The review
   // header/details intentionally mirror Catalog Search cards so the same entry
@@ -618,7 +614,7 @@ const SubmissionDetail = () => {
   return (
     <div className="min-h-screen flex flex-col">
       <Navigation />
-      <div className="flex-1 bg-background">
+      <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 bg-background focus:outline-none">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           {/* Breadcrumb + View record when approved -- same as RecordDetail */}
           <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
@@ -637,7 +633,7 @@ const SubmissionDetail = () => {
               {submission.batchId != null && (
                 <BatchBadge batchId={submission.batchId} isEditor={isEditor} />
               )}
-              <Badge className={statusBadgeClassName}>{statusLabel}</Badge>
+              {getStatusBadge(submission.status)}
               {markingId != null && (
                 <Button variant="outline" size="sm" asChild>
                   <Link to={`/record/${markingId}`} state={{ fromDashboard: true, dashboardTab }}>
@@ -669,6 +665,11 @@ const SubmissionDetail = () => {
               )}
             </div>
           </div>
+
+          {/* The page title comes before every section heading (WCAG 1.3.1): it used to sit in
+              the right column, after "Review this submission" in reading order. */}
+          <PageTitle title={displayName.startsWith("Submission") ? displayName : `${displayName} - Submission`} />
+          <h1 className="font-heading text-3xl font-bold text-foreground mb-6 break-words">{displayName}</h1>
 
           {/* Main Content -- max-lg: flex + order -> image -> meta -> review -> feedback. lg: 2 columns, 1 row; left cell is a
               flex stack so Review sits directly under the image (no multi-row grid splitting the form height). */}
@@ -725,19 +726,22 @@ const SubmissionDetail = () => {
                     )}
                   </Carousel>
                   {images.length > 1 && (
-                    <div className="flex justify-center gap-2 mt-4 mb-4">
+                    <div className="flex flex-wrap justify-center gap-1">
                       {images.map((_, index) => (
+                        // The dot stays small; the button around it is the target: h-11 is 44 px at a 16 px root, 48.4 px at ours.
                         <button
                           key={index}
                           type="button"
-                          onClick={() => carouselApi?.scrollTo(index)}
-                          className={`h-2 rounded-full transition-all ${
-                            index === carouselCurrent
-                              ? "w-6 bg-primary"
-                              : "w-2 bg-muted-foreground/30 hover:bg-muted-foreground/50"
-                          }`}
+                          onClick={() => carouselApi?.scrollTo(index, prefersReducedMotion())}
+                          className="flex h-11 min-w-11 items-center justify-center rounded-full"
                           aria-label={`Go to image ${index + 1}`}
-                        />
+                          aria-current={index === carouselCurrent ? "true" : undefined}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`h-2 rounded-full transition-all ${index === carouselCurrent ? "w-6 bg-primary" : "w-2 bg-muted-foreground"}`}
+                          />
+                        </button>
                       ))}
                     </div>
                   )}
@@ -786,6 +790,7 @@ const SubmissionDetail = () => {
                     <div className="space-y-2">
                       <Label htmlFor="submission-comment">Comment</Label>
                       <Textarea
+                        ref={commentRef}
                         id="submission-comment"
                         placeholder="Optional for approvals, required for rejection/revision."
                         rows={4}
@@ -796,39 +801,50 @@ const SubmissionDetail = () => {
                         }}
                         disabled={submitting}
                         className={`resize-none ${commentError ? "border-destructive" : ""}`}
+                        {...fieldErrorProps("submission-comment", commentError)}
                       />
-                      {commentError ? (
-                        <p className="text-sm text-destructive">{commentError}</p>
-                      ) : null}
+                      <FieldError fieldId="submission-comment" message={commentError} />
                     </div>
+                    {decisionError && (
+                      <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                        {decisionError}
+                      </p>
+                    )}
                     <div className="flex flex-wrap gap-2 pt-2">
                       <Button
                         type="button"
                         onClick={() => submitDecision("approve")}
-                        disabled={submitting || unsupportedFields.length > 0 || (sd.requires_catalog_office && !officeCode.trim())}
-                        className="bg-green-600 hover:bg-green-700"
+                        {...workingButtonProps(
+                          deciding === "approve",
+                          submitting || unsupportedFields.length > 0 || (sd.requires_catalog_office && !officeCode.trim()),
+                        )}
+                        className="bg-green-700 hover:bg-green-800 active:bg-green-900"
                       >
                         <CheckCircle className="mr-2 h-4 w-4" />
-                        {submitting ? "Submitting..." : "Approve"}
+                        {deciding === "approve" ? DECISION_BUSY_LABEL.approve : "Approve"}
                       </Button>
                       <Button
                         type="button"
                         variant="destructive"
                         onClick={() => submitDecision("reject")}
-                        disabled={submitting}
+                        {...workingButtonProps(deciding === "reject", submitting)}
                       >
                         <XCircle className="mr-2 h-4 w-4" />
-                        Reject
+                        {deciding === "reject" ? DECISION_BUSY_LABEL.reject : "Reject"}
                       </Button>
                       <Button
                         type="button"
                         variant="outline"
                         onClick={() => submitDecision("revision")}
-                        disabled={submitting}
+                        {...workingButtonProps(deciding === "revision", submitting)}
                       >
                         <MessageSquare className="mr-2 h-4 w-4" />
-                        Return
+                        {deciding === "revision" ? DECISION_BUSY_LABEL.revision : "Return"}
                       </Button>
+                      {/* Said once when a decision starts; the pressed button keeps focus. */}
+                      <span aria-live="polite" className="sr-only">
+                        {deciding ? DECISION_BUSY_LABEL[deciding] : ""}
+                      </span>
                     </div>
                   </CardContent>
                 </Card>
@@ -866,10 +882,6 @@ const SubmissionDetail = () => {
             </div>
 
             <div className="order-2 min-w-0 space-y-6 lg:order-none lg:col-start-2 lg:row-start-1">
-              <div>
-                <h1 className="font-heading text-3xl font-bold text-foreground mb-2">{displayName}</h1>
-              </div>
-
               {editComparison && <EditComparisonCard entryLabel="marking" rows={editComparison} />}
               <SubmissionDataNotice fields={unsupportedFields} />
               {pendingCover && (
@@ -962,9 +974,17 @@ const SubmissionDetail = () => {
           </div>
 
         </div>
-      </div>
+      </main>
 
-      <AlertDialog open={deleteOpen} onOpenChange={(open) => !deleting && setDeleteOpen(open)}>
+      <AlertDialog
+        open={deleteOpen}
+        onOpenChange={(open) => {
+          if (deleting) return;
+          setDeleteOpen(open);
+          // An earlier failure must not greet the next time the dialog opens.
+          if (!open) setDeleteError(null);
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
@@ -975,6 +995,9 @@ const SubmissionDetail = () => {
                 ? "This withdraws your submission and permanently deletes it before it is reviewed. This cannot be undone."
                 : "This permanently deletes this submission. This cannot be undone."}
             </AlertDialogDescription>
+            {deleteError && (
+              <p role="alert" className="text-sm text-destructive">{deleteError}</p>
+            )}
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>

@@ -120,6 +120,58 @@ function mapPaginatedPostOfficesPayload(data: unknown): PostOfficeOption[] {
   );
 }
 
+/** What a filter shows for one post office: its name and its state or region. */
+export interface PostOfficeLabel {
+  name: string;
+  region: string;
+}
+
+/** Query key for one office's label, shared so the post office page can seed it. */
+export const postOfficeLabelKey = (id: number) => ["post-office-label", id] as const;
+
+const POST_OFFICE_ID_PATTERN = /^[1-9]\d{0,9}$/;
+
+/** A post office id from the address bar: a positive whole number, or null for anything else. */
+export function parsePostOfficeId(raw: string | null): number | null {
+  return raw != null && POST_OFFICE_ID_PATTERN.test(raw) ? Number(raw) : null;
+}
+
+/** The fields of a /post-offices/{id}/ record that make up its label, in either key spelling. */
+export interface PostOfficeLabelSource {
+  name?: string | null;
+  region_name?: string | null;
+  regionName?: string | null;
+  region_abbrev?: string | null;
+  regionAbbrev?: string | null;
+}
+
+/** The one place a post office record becomes a label: the full state name, else its abbreviation. */
+export function postOfficeLabelFrom(raw: PostOfficeLabelSource): PostOfficeLabel {
+  return {
+    name: (raw.name ?? "").trim(),
+    region: (raw.region_name ?? raw.regionName ?? "").trim() || (raw.region_abbrev ?? raw.regionAbbrev ?? "").trim(),
+  };
+}
+
+const HTTP_NOT_FOUND = 404;
+
+/** The HTTP status of a failed request: the shared client rejects with a plain Error carrying `status`. */
+function failedStatus(err: unknown): number | undefined {
+  const failure = err as { status?: number; response?: { status?: number } } | null;
+  return failure?.status ?? failure?.response?.status;
+}
+
+/** GET /post-offices/{id}/ reduced to a label. Null when no such office exists. */
+export async function getPostOfficeLabel(id: number): Promise<PostOfficeLabel | null> {
+  try {
+    const res = await apiClient.get<PostOfficeLabelSource>(`/post-offices/${id}/`);
+    return postOfficeLabelFrom(res.data ?? {});
+  } catch (err) {
+    if (failedStatus(err) === HTTP_NOT_FOUND) return null;
+    throw err;
+  }
+}
+
 /** Returns the exact Post Office count without loading catalog rows. */
 export async function getPostOfficeCount(): Promise<number> {
   const res = await apiClient.get<{ count: number }>("/post-offices/count/");

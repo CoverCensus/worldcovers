@@ -7,6 +7,7 @@
  * reporting its own requests; accounts are never moved between sites.
  */
 import { useEffect, useState } from "react";
+import { LoadFailed } from "@/components/LoadFailed";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 import {
@@ -28,10 +29,12 @@ function displayName(row: PendingLoginRequest): string {
 export function PendingLoginRequestsCard() {
   const [data, setData] = useState<PendingLoginRequests | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const rows = data?.results ?? null;
 
   useEffect(() => {
     let cancelled = false;
+    setError(null);
     getPendingLoginRequests()
       .then((result) => {
         if (!cancelled) setData(result);
@@ -45,7 +48,7 @@ export function PendingLoginRequestsCard() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadKey]);
 
   return (
     <Card className="shadow-archival-md mb-6" aria-labelledby="pending-login-requests-title">
@@ -61,9 +64,7 @@ export function PendingLoginRequestsCard() {
       </CardHeader>
       <CardContent>
         {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
+          <LoadFailed compact message={error} onRetry={() => setReloadKey((key) => key + 1)} />
         )}
         {!error && rows === null && (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">

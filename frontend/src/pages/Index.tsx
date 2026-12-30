@@ -2,17 +2,20 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Navigation } from "@/components/Navigation";
+import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { Footer } from "@/components/Footer";
 import { SupportApmc } from "@/components/SupportApmc";
-import { Search, BookOpen, Users, Database } from "lucide-react";
+import { ReviewQueueNextStep } from "@/components/ReviewQueueNextStep";
+import { Search, BookOpen, Users, Database, Plus } from "lucide-react";
 import {
   Accordion,
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
+import { isEditorUser } from "@/lib/editorRole";
 import { useSiteInfo } from "@/hooks/useSiteInfo";
 import { regionCoveredLabel, resolveSiteBrand } from "@/services/site";
 import { getRegions } from "@/services/regions";
@@ -164,14 +167,16 @@ const Index = () => {
     if (user) {
       navigate('/contribute', { state: { from: '/' } });
     } else {
-      navigate('/auth');
+      // T142: say where the person was heading, so sign-in takes them there.
+      navigate('/auth', { state: { from: '/contribute' } });
     }
   };
 
   return (
     <div className="min-h-screen flex flex-col">
       <Navigation />
-      
+
+      <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 focus:outline-none">
       {/* Hero Section */}
       <section className="relative bg-gradient-to-br from-background to-secondary overflow-hidden">
         {brand.heroImageUrl && (
@@ -197,6 +202,29 @@ const Index = () => {
             <p className="text-lg md:text-xl text-muted-foreground mb-8 leading-relaxed">
               {brand.homeSubtitle}
             </p>
+            {/* T141: a signed-in person gets a next step here, as real links. */}
+            {user && (
+              <div className="flex flex-col sm:flex-row gap-4">
+                <Button asChild size="lg" className="shadow-archival-md">
+                  <Link to="/contribute" state={{ from: "/" }}>
+                    <Plus className="mr-2 h-5 w-5" />
+                    Contribute a marking
+                  </Link>
+                </Button>
+                <Button
+                  asChild
+                  size="lg"
+                  variant="outline"
+                  className="border-primary text-primary hover:bg-primary/5"
+                >
+                  <Link to="/search">
+                    <Search className="mr-2 h-5 w-5" />
+                    Browse Catalog
+                  </Link>
+                </Button>
+              </div>
+            )}
+            {user && isEditorUser(user) && <ReviewQueueNextStep userId={user.id} />}
             {!user && (
               <div className="flex flex-col sm:flex-row gap-4">
                 <Button
@@ -359,6 +387,7 @@ const Index = () => {
           </div>
         </section>
       )}
+      </main>
 
       <Footer />
     </div>

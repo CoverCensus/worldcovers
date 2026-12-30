@@ -33,6 +33,24 @@ function renderNavigation(user: AuthUser | null) {
   );
 }
 
+const USER_NAME = "(user name)";
+const MENU_LINKS = ["Home", "Catalog", "Contribute", "Help", "About", "Donate", "Login"];
+
+/**
+ * The menu's entries in page order: the wide menu first, then the narrow menu when it is open.
+ * The signed-in person's name stands in each menu where Login stands for a guest.
+ */
+function menuOrder(): string[] {
+  const links = screen
+    .getAllByRole("link")
+    .map((element) => ({ element, name: element.textContent?.replace("Opens in a new tab", "").trim() ?? "" }))
+    .filter(({ name }) => MENU_LINKS.includes(name));
+  const names = screen.queryAllByText(/^member$/i).map((element) => ({ element, name: USER_NAME }));
+  return [...links, ...names]
+    .sort((a, b) => (a.element.compareDocumentPosition(b.element) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
+    .map(({ name }) => name);
+}
+
 function expectDonateLink(link: HTMLElement) {
   expect(link.getAttribute("href")).toBe(DONATE_URL);
   expect(link.getAttribute("target")).toBe("_blank");
@@ -62,12 +80,16 @@ describe("Navigation Donate and About (T99)", () => {
     about.forEach((link) => expect(link.getAttribute("href")).toBe("/about"));
   });
 
-  it("puts Donate first, next to Home, and keeps About between Catalog and Help", () => {
-    renderNavigation(null);
-    const names = screen
-      .getAllByRole("link")
-      .map((link) => link.textContent?.replace("Opens in a new tab", "").trim())
-      .filter((name) => ["Home", "Catalog", "About", "Help", "Login", "Donate"].includes(name ?? ""));
-    expect(names).toEqual(["Donate", "Home", "Catalog", "About", "Help", "Login"]);
+  // The client's order (2026-12-20): Help before About, and Donate last before the user name
+  // or Login. The same in the wide menu and in the narrow-window menu.
+  it.each([
+    ["a guest", null, ["Home", "Catalog", "Help", "About", "Donate", "Login"]],
+    ["a signed-in member", member, ["Home", "Catalog", "Contribute", "Help", "About", "Donate", USER_NAME]],
+  ])("orders both menus with Donate just before the user name or Login, for %s", (_label, user, order) => {
+    renderNavigation(user);
+    expect(menuOrder()).toEqual(order);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
+    expect(menuOrder()).toEqual([...order, ...order]);
   });
 });

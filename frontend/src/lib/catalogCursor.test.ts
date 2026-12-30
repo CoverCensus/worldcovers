@@ -10,6 +10,7 @@ import {
   readCatalogQuery,
   rememberCatalogQuery,
   rememberCatalogRow,
+  rememberedRowPage,
   searchWithPage,
   takeCatalogRow,
 } from "./catalogCursor";
@@ -57,6 +58,22 @@ describe("searchWithPage", () => {
     expect(searchWithPage("state=TX", 2)).toBe("state=TX&page=2");
     expect(searchWithPage("state=TX&page=2", 3)).toBe("state=TX&page=3");
     expect(searchWithPage("state=TX&page=2", 1)).toBe("state=TX");
+  });
+});
+
+describe("rememberedRowPage", () => {
+  it("names the page of a row remembered for this view, and leaves the row in place", () => {
+    rememberCatalogRow("state=TX&page=3", 44);
+    expect(rememberedRowPage("state=TX")).toBe(3);
+    expect(rememberedRowPage("?state=TX&page=2")).toBe(3);
+    expect(takeCatalogRow("state=TX&page=3")).toBe(44);
+  });
+
+  it("is page 1 for a row on the first page, and null for another view or no row", () => {
+    expect(rememberedRowPage("state=TX")).toBeNull();
+    rememberCatalogRow("state=TX", 44);
+    expect(rememberedRowPage("state=TX&page=4")).toBe(1);
+    expect(rememberedRowPage("state=VA")).toBeNull();
   });
 });
 
