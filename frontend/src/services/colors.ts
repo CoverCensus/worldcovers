@@ -42,5 +42,8 @@ export async function getColors(): Promise<ColorOption[]> {
   const rows = await fetchAllPages<ColorsApiResultItem>("/colors/", {
     label: "Colors API",
   });
-  return rows.map(mapApiResultToOption).filter((x) => x.id > 0 && x.name.trim() !== "");
+  return rows
+    .map(mapApiResultToOption)
+    .filter((x) => x.id > 0 && x.name.trim() !== "")
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 }

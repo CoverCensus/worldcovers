@@ -44,6 +44,10 @@ export interface BatchItemRailProps {
   onAddExistingMarking: (coverKey: string | null) => void;
   onDuplicateMarking: (key: string) => void;
   onRemoveMarking: (key: string) => void;
+  showAddCoverButtons?: boolean;
+  showStandaloneMarkings?: boolean;
+  showStandaloneMarkingsControls?: boolean;
+  showCoverMarkingButtons?: boolean;
 }
 
 type PendingRemoveTarget =
@@ -143,6 +147,10 @@ export function BatchItemRail({
   onAddExistingMarking,
   onDuplicateMarking,
   onRemoveMarking,
+  showAddCoverButtons = true,
+  showStandaloneMarkings = true,
+  showStandaloneMarkingsControls = true,
+  showCoverMarkingButtons = true,
 }: BatchItemRailProps) {
   const [removeTarget, setRemoveTarget] = useState<PendingRemoveTarget | null>(null);
 
@@ -302,30 +310,32 @@ export function BatchItemRail({
               <h2 className="text-sm font-semibold">Covers ({covers.length})</h2>
             </div>
 
-            <div className="flex flex-wrap gap-1.5">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="flex-1 text-xs"
-                disabled={disabled}
-                onClick={onAddNewCover}
-              >
-                <Plus className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
-                New Cover
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="flex-1 text-xs"
-                disabled={disabled}
-                onClick={onAddExistingCover}
-              >
-                <Link2 className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
-                Existing Cover
-              </Button>
-            </div>
+            {showAddCoverButtons && (
+              <div className="flex flex-wrap gap-1.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="flex-1 text-xs"
+                  disabled={disabled}
+                  onClick={onAddNewCover}
+                >
+                  <Plus className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+                  New Cover
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="flex-1 text-xs"
+                  disabled={disabled}
+                  onClick={onAddExistingCover}
+                >
+                  <Link2 className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+                  Existing Cover
+                </Button>
+              </div>
+            )}
 
             {covers.length === 0 ? (
               <p className="text-xs text-muted-foreground py-2">
@@ -459,30 +469,32 @@ export function BatchItemRail({
                       </Badge>
                     </div>
 
-                    <div className="flex gap-1">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-7 flex-1 px-2 text-xs"
-                        disabled={disabled}
-                        onClick={() => onAddNewMarking(cover.key)}
-                      >
-                        <Plus className="mr-1 h-3 w-3" aria-hidden="true" />
-                        New
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-7 flex-1 px-2 text-xs"
-                        disabled={disabled}
-                        onClick={() => onAddExistingMarking(cover.key)}
-                      >
-                        <Link2 className="mr-1 h-3 w-3" aria-hidden="true" />
-                        Existing
-                      </Button>
-                    </div>
+                    {showCoverMarkingButtons && (
+                      <div className="flex gap-1">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 flex-1 px-2 text-xs"
+                          disabled={disabled}
+                          onClick={() => onAddNewMarking(cover.key)}
+                        >
+                          <Plus className="mr-1 h-3 w-3" aria-hidden="true" />
+                          New
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 flex-1 px-2 text-xs"
+                          disabled={disabled}
+                          onClick={() => onAddExistingMarking(cover.key)}
+                        >
+                          <Link2 className="mr-1 h-3 w-3" aria-hidden="true" />
+                          Existing
+                        </Button>
+                      </div>
+                    )}
 
                     {coverLinks.length === 0 ? (
                       <p className="text-xs text-muted-foreground px-1">
@@ -505,48 +517,54 @@ export function BatchItemRail({
                 );
               })}
 
-              <div className="space-y-2 rounded-md border border-border bg-muted/20 p-2">
-                <div className="flex items-center justify-between gap-1">
-                  <p className="text-xs font-semibold">
-                    Standalone Markings ({standaloneMarkings.length})
-                  </p>
+              {showStandaloneMarkings && (
+                <div className="space-y-2 rounded-md border border-border bg-muted/20 p-2">
+                  {showStandaloneMarkingsControls && (
+                    <>
+                      <div className="flex items-center justify-between gap-1">
+                        <p className="text-xs font-semibold">
+                          Standalone Markings ({standaloneMarkings.length})
+                        </p>
+                      </div>
+                      <div className="flex gap-1">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 flex-1 px-2 text-xs"
+                          disabled={disabled}
+                          onClick={() => onAddNewMarking(null)}
+                        >
+                          <Plus className="mr-1 h-3 w-3" aria-hidden="true" />
+                          New
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 flex-1 px-2 text-xs"
+                          disabled={disabled}
+                          onClick={() => onAddExistingMarking(null)}
+                        >
+                          <Link2 className="mr-1 h-3 w-3" aria-hidden="true" />
+                          Existing
+                        </Button>
+                      </div>
+                    </>
+                  )}
+                  {standaloneMarkings.length === 0 ? (
+                    <p className="text-xs text-muted-foreground px-1">
+                      No standalone Markings.
+                    </p>
+                  ) : (
+                    <div className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-x-visible lg:pb-0">
+                      {standaloneMarkings.map((marking) =>
+                        renderMarkingRow(marking, `standalone::${marking.key}`),
+                      )}
+                    </div>
+                  )}
                 </div>
-                <div className="flex gap-1">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-7 flex-1 px-2 text-xs"
-                    disabled={disabled}
-                    onClick={() => onAddNewMarking(null)}
-                  >
-                    <Plus className="mr-1 h-3 w-3" aria-hidden="true" />
-                    New
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-7 flex-1 px-2 text-xs"
-                    disabled={disabled}
-                    onClick={() => onAddExistingMarking(null)}
-                  >
-                    <Link2 className="mr-1 h-3 w-3" aria-hidden="true" />
-                    Existing
-                  </Button>
-                </div>
-                {standaloneMarkings.length === 0 ? (
-                  <p className="text-xs text-muted-foreground px-1">
-                    No standalone Markings.
-                  </p>
-                ) : (
-                  <div className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-x-visible lg:pb-0">
-                    {standaloneMarkings.map((marking) =>
-                      renderMarkingRow(marking, `standalone::${marking.key}`),
-                    )}
-                  </div>
-                )}
-              </div>
+              )}
             </div>
           </>
         )}

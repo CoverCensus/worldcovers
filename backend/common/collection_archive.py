@@ -309,18 +309,10 @@ class GraphExporter:
                     else self.reference(label, value)
                 )
             elif isinstance(field, models.JSONField):
-                is_live_submission = (
-                    model is catalog.Submission
-                    and values.get("status") in (
-                        catalog.Submission.STATUS_PENDING,
-                        catalog.Submission.STATUS_NEEDS_REVISION,
-                        catalog.Submission.STATUS_DRAFT,
-                    )
-                )
-                reference = self.reference if is_live_submission else self.history_reference
-                # Keep codes in the original source evidence verbatim.
+                # Keep missing JSON references (including deleted IDs in live
+                # Submissions) as source identities instead of failing export.
                 if not (model is catalog.CatalogSourceItem and field.name == "evidence"):
-                    value = walk_json(value, reference)
+                    value = walk_json(value, self.history_reference)
                 if model is catalog.CatalogSourceItem and field.name == "decision":
                     label = "common." + {"OFFICE": "postoffice", "MARKING": "marking", "COVER": "cover"}[values["kind"]]
                     if isinstance(value.get("target"), int):

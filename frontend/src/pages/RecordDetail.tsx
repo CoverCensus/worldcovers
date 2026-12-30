@@ -1069,59 +1069,98 @@ const RecordDetail = () => {
             )}
           </div>
 
-          {/* State-editor review control (Issue #22). Sits directly under the
-              "Marking" heading and above the image/details columns so it reads
-              the same on desktop and mobile. Only shown to editors/admins
-              (isStaff) on non-removed markings; the backend independently
-              enforces that the editor is responsible for this record's region.
-              Two states, both driven by record.isReviewed:
+          {/* Action and state-editor review bar (Issue #22). Sits directly
+              under the "Marking" heading and above the image/details columns
+              so it reads the same on desktop and mobile. The three marking
+              actions sit on the left for all non-removed markings; the
+              confirmation status and toggle sit on the right for editors/admins
+              (isStaff), and the backend independently enforces that the editor
+              is responsible for this record's region.
+              Two review states, both driven by record.isReviewed:
                 false -> "Marking listing not confirmed" + [Confirm]
                 true  -> "Marking confirmed" + [Undo confirmation]
               Both buttons call handleReviewedToggle, which keeps the existing
               save, toast and refetch-on-failure behavior. */}
-          {isStaff && !record.isRemoved && (
+          {!record.isRemoved && (
             <div
-              className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-md border bg-muted/40 px-4 py-3"
-              data-testid="marking-review-control"
+              className="mb-6 flex flex-nowrap items-center justify-between gap-2 overflow-x-auto rounded-md border bg-muted/40 px-3 py-2.5"
+              data-testid="marking-action-bar"
             >
-              {record.isReviewed ? (
-                <span className="flex items-center gap-2 text-sm font-medium text-foreground">
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-                  Marking confirmed
-                </span>
-              ) : (
-                <span className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
-                  <Info className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  Marking listing not confirmed
-                </span>
-              )}
-              {record.isReviewed ? (
+              <div className="flex flex-nowrap items-center gap-2 shrink-0">
+                <Button
+                  size="sm"
+                  className="h-10 shrink-0 whitespace-nowrap px-3"
+                  onClick={openNewCoverDialog}
+                >
+                  <Plus className="mr-1.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  {SUBMISSION_LABELS.action.submitNewCover}
+                </Button>
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={savingReviewed}
-                  onClick={() => handleReviewedToggle(false)}
+                  className="h-10 shrink-0 whitespace-nowrap px-3"
+                  onClick={goEdit}
                 >
-                  {savingReviewed ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Undo2 className="mr-2 h-4 w-4" aria-hidden="true" />
-                  )}
-                  Undo confirmation
+                  <Pencil className="mr-1.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  Submit Edit to This Marking
                 </Button>
-              ) : (
                 <Button
+                  variant="outline"
                   size="sm"
-                  disabled={savingReviewed}
-                  onClick={() => handleReviewedToggle(true)}
+                  className="h-10 shrink-0 whitespace-nowrap px-3"
+                  onClick={goCreateSimilar}
                 >
-                  {savingReviewed ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <CheckCircle2 className="mr-2 h-4 w-4" aria-hidden="true" />
-                  )}
-                  Confirm
+                  <Copy className="mr-1.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  {SUBMISSION_LABELS.action.createSimilarMarking}
                 </Button>
+              </div>
+              {isStaff && (
+                <div
+                  className="ml-auto flex flex-nowrap items-center gap-2.5 shrink-0"
+                  data-testid="marking-review-control"
+                >
+                  {record.isReviewed ? (
+                    <span className="flex items-center gap-1.5 whitespace-nowrap text-sm font-medium text-foreground">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                      Marking confirmed
+                    </span>
+                  ) : (
+                    <span className="flex items-center gap-1.5 whitespace-nowrap text-sm font-medium text-muted-foreground">
+                      <Info className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      Marking listing not confirmed
+                    </span>
+                  )}
+                  {record.isReviewed ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-10 shrink-0 whitespace-nowrap px-3"
+                      disabled={savingReviewed}
+                      onClick={() => handleReviewedToggle(false)}
+                    >
+                      {savingReviewed ? (
+                        <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Undo2 className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                      )}
+                      Undo confirmation
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      className="h-10 shrink-0 whitespace-nowrap px-3"
+                      disabled={savingReviewed}
+                      onClick={() => handleReviewedToggle(true)}
+                    >
+                      {savingReviewed ? (
+                        <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <CheckCircle2 className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                      )}
+                      Confirm
+                    </Button>
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -1396,29 +1435,6 @@ const RecordDetail = () => {
                 </CardHeader>
                 <CardContent>
                   <MarkingFieldsDisplay rows={detailRows} mode="record" />
-                  {/* A removed marking is read-only: no edits until it is restored.
-                      PoC second pass: the facts come first; these two secondary actions follow
-                      them and wrap, which also stops the page scrolling sideways on a phone. */}
-                  {!record.isRemoved && (
-                    <div className="mt-5 flex flex-wrap gap-2 border-t border-border pt-5">
-                      <Button
-                        variant="outline"
-                        className="h-auto min-h-11 whitespace-normal text-left"
-                        onClick={goCreateSimilar}
-                      >
-                        <Copy className="mr-2 h-4 w-4 shrink-0" />
-                        {SUBMISSION_LABELS.action.createSimilarMarking}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        className="h-auto min-h-11 whitespace-normal text-left"
-                        onClick={goEdit}
-                      >
-                        <Pencil className="mr-2 h-4 w-4 shrink-0" />
-                        {SUBMISSION_LABELS.action.submitEditToMarking}
-                      </Button>
-                    </div>
-                  )}
                 </CardContent>
               </Card>
 
@@ -1438,26 +1454,15 @@ const RecordDetail = () => {
           <div className="mt-10 space-y-6">
               <Card className="shadow-archival-md">
                 <CardHeader>
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <CardTitle
-                      ref={coversHeadingRef}
-                      tabIndex={-1}
-                      className="font-heading text-lg rounded-sm"
-                    >
-                      {/* No count until it is known: "(0)" while loading, or after a
-                          failed load, says there are none. */}
-                      Associated Covers{coversLoading || coversLoadError ? "" : ` (${coverCount})`}
-                    </CardTitle>
-                    {/* No new covers can be attached to a removed marking. */}
-                    {!record.isRemoved && (
-                      <div className="flex gap-2">
-                        <Button onClick={openNewCoverDialog} className="h-11">
-                          <Plus className="mr-2 h-4 w-4" />
-                          {SUBMISSION_LABELS.action.submitNewCover}
-                        </Button>
-                      </div>
-                    )}
-                  </div>
+                  <CardTitle
+                    ref={coversHeadingRef}
+                    tabIndex={-1}
+                    className="font-heading text-lg rounded-sm"
+                  >
+                    {/* No count until it is known: "(0)" while loading, or after a
+                        failed load, says there are none. */}
+                    Associated Covers{coversLoading || coversLoadError ? "" : ` (${coverCount})`}
+                  </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-4 pt-0">
                   {coversLoading && coverRows.length === 0 && (

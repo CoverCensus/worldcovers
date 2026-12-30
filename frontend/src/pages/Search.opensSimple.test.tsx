@@ -100,8 +100,8 @@ it("opens with the search box, State and Town; the other filters are out of the 
     stops.push(stop.id || stop.getAttribute("aria-label") || stop.textContent || "");
   }
   expect(stops).toEqual([
-    "Filters", "Clear filters", "Close", "keyword-search", "state", "town", "More filters",
-    "catalog-sort", "Show results as list", "Show results as gallery", "Submit New Marking",
+    "Submit New Marking", "Filters", "Clear filters", "Close", "keyword-search", "state", "town",
+    "More filters", "catalog-sort", "Show results as list", "Show results as gallery",
   ]);
 });
 

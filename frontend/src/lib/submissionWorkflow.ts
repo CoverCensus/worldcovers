@@ -1204,6 +1204,48 @@ function hasErrors(obj: Record<string, unknown>): boolean {
   });
 }
 
+export function isUntouchedBlankCover(cover: WorkflowCoverItem): boolean {
+  return (
+    cover.mode === "new" &&
+    cover.submissionId == null &&
+    cover.coverId == null &&
+    !cover.type.trim() &&
+    !partialDateHasValue(cover.coverDate) &&
+    !cover.isInstitutional &&
+    !cover.description.trim() &&
+    !cover.contributorComment.trim() &&
+    !cover.noCoverImage &&
+    cover.gallery.length === 0 &&
+    cover.referenceWorkIds.length === 0
+  );
+}
+
+/**
+ * In new-marking mode (/contribute?step=markings&mode=new-marking), a blank
+ * Cover is seeded only so a contributor can optionally switch to Step 1 and
+ * upload a Cover image to crop from. Strip any untouched blank Cover (and its
+ * links) before validating, reviewing, or submitting so a standalone Marking
+ * does not trigger Cover errors or create an empty Cover Submission.
+ */
+export function pruneUntouchedOptionalCovers(state: WorkflowState): WorkflowState {
+  if (state.markings.length === 0) return state;
+  const droppedKeys = new Set(
+    state.covers.filter(isUntouchedBlankCover).map((c) => c.key),
+  );
+  if (droppedKeys.size === 0) return state;
+  const covers = state.covers.filter((c) => !droppedKeys.has(c.key));
+  const links = state.links.filter((l) => !droppedKeys.has(l.coverKey));
+  return {
+    ...state,
+    covers,
+    links,
+    selectedCoverKey:
+      state.selectedCoverKey && droppedKeys.has(state.selectedCoverKey)
+        ? covers[0]?.key ?? null
+        : state.selectedCoverKey,
+  };
+}
+
 /**
  * Validate the whole batch and identify any "existing" Cover that needs
  * automatic promotion to a minimal link-only Cover Edit Submission (Decision 2).

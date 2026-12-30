@@ -56,6 +56,7 @@ import {
   markingItemFromRaw,
   markingItemFromSubmission,
   nextWorkflowKey,
+  pruneUntouchedOptionalCovers,
   validateWorkflowBatch,
   type RawMarkingRecordLike,
   type WorkflowCoverItem,
@@ -136,6 +137,7 @@ export default function SubmissionWorkflow() {
   const copyParam = parsePositiveParam(searchParams.get("copy"));
   const copyCoverParam = parsePositiveParam(searchParams.get("copyCover"));
   const stepParam = (searchParams.get("step") ?? "").trim().toLowerCase();
+  const isNewMarkingMode = searchParams.get("mode") === "new-marking";
 
   const returnFromState = useMemo(() => {
     const raw = (location.state as { from?: unknown } | null)?.from;
@@ -171,6 +173,8 @@ export default function SubmissionWorkflow() {
 
   // Collapsible Marking box state on Step 2 (null = all collapsed).
   const [expandedMarkingKey, setExpandedMarkingKey] = useState<string | null>(null);
+  const [autoCropMarkingKey, setAutoCropMarkingKey] = useState<string | null>(null);
+  const [cropOnlyMarkingKey, setCropOnlyMarkingKey] = useState<string | null>(null);
   const unhydratedExistingMarkingKeys = useRef<Set<string>>(new Set());
   const [hydratingMarkingKey, setHydratingMarkingKey] = useState<string | null>(null);
 
@@ -633,6 +637,30 @@ export default function SubmissionWorkflow() {
       // Case H: Standalone Marking start (/contribute?step=markings)
       if (stepParam === "markings") {
         const blankMarking = createBlankMarking("marking-1");
+        if (isNewMarkingMode) {
+          const blankCover = createBlankCover("cover-1");
+          return {
+            batchId: null,
+            batchNotes: "",
+            activeStep: "markings",
+            covers: [blankCover],
+            markings: [blankMarking],
+            links: [
+              {
+                key: linkKeyFor(blankCover.key, blankMarking.key),
+                coverKey: blankCover.key,
+                markingKey: blankMarking.key,
+                isBackstamp: false,
+                placement: "",
+                existingCoverMarkingId: null,
+              },
+            ],
+            selectedCoverKey: blankCover.key,
+            selectedMarkingKey: blankMarking.key,
+            removedSubmissionIds: [],
+            singleSubmissionContext: null,
+          };
+        }
         return {
           batchId: null,
           batchNotes: "",
@@ -682,6 +710,7 @@ export default function SubmissionWorkflow() {
     copyParam,
     copyCoverParam,
     stepParam,
+    isNewMarkingMode,
     isMarkingEditRoute,
     isCoverEditRoute,
     isCoverNewUnderMarkingRoute,
@@ -813,10 +842,17 @@ export default function SubmissionWorkflow() {
     [workflow.links, workflow.covers],
   );
 
+  // In new-marking mode, drop the optional blank Cover if untouched so
+  // standalone Marking submissions validate, review, and submit cleanly.
+  const effectiveWorkflow = useMemo(
+    () => (isNewMarkingMode ? pruneUntouchedOptionalCovers(workflow) : workflow),
+    [isNewMarkingMode, workflow],
+  );
+
   // Validation across the whole workflow.
   const validation = useMemo(
-    () => validateWorkflowBatch(workflow, { isEditor }),
-    [workflow, isEditor],
+    () => validateWorkflowBatch(effectiveWorkflow, { isEditor }),
+    [effectiveWorkflow, isEditor],
   );
   const displayedCoverErrors = useMemo(
     () => (showValidation ? validation.coverErrors : {}),
@@ -1068,7 +1104,7 @@ export default function SubmissionWorkflow() {
   // Smart location default: when adding a 2nd+ Marking to a Cover, prefill
   // primary Region, County, and Town from the first Marking already linked to that Cover.
   const handleAddNewMarking = useCallback(
-    (coverKey: string | null) => {
+    (coverKey: string | null): string => {
       const nextKey = nextWorkflowKey("marking");
       mutateWorkflow((prev) => {
         let defaultLocation: Partial<WorkflowMarkingItem> = {};
@@ -1111,6 +1147,7 @@ export default function SubmissionWorkflow() {
         };
       });
       setExpandedMarkingKey(nextKey);
+      return nextKey;
     },
     [mutateWorkflow],
   );
@@ -1366,7 +1403,7 @@ export default function SubmissionWorkflow() {
       setSubmitting(true);
       setSubmitError(null);
       try {
-        const outcome = await executeWorkflowAction(workflow, {
+        const outcome = await executeWorkflowAction(effectiveWorkflow, {
           mode,
           isEditor,
           onProgress: setProgress,
@@ -1473,7 +1510,7 @@ export default function SubmissionWorkflow() {
       citationsLoadError,
       user,
       validation.valid,
-      workflow,
+      effectiveWorkflow,
       isEditor,
       toast,
       navigate,
@@ -1598,7 +1635,11 @@ export default function SubmissionWorkflow() {
       <main className="flex-1 bg-background">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
           <h1 className="font-heading text-3xl md:text-4xl font-bold text-foreground">
-            Workflow
+            {workflow.activeStep === "markings"
+              ? isNewMarkingMode
+                ? "Add New Marking"
+                : "Markings"
+              : "Add Cover"}
           </h1>
 
           <WorkflowStepper
@@ -1627,6 +1668,7 @@ export default function SubmissionWorkflow() {
                 coverErrors={displayedCoverErrors}
                 markingErrors={displayedMarkingErrors}
                 disabled={submitting}
+                showAddCoverButtons={!isCoverNewUnderMarkingRoute && !isNewMarkingMode}
                 onSelectCover={(key) =>
                   setWorkflow((prev) => ({ ...prev, selectedCoverKey: key }))
                 }
@@ -1724,6 +1766,9 @@ export default function SubmissionWorkflow() {
                 coverErrors={displayedCoverErrors}
                 markingErrors={displayedMarkingErrors}
                 disabled={submitting}
+                showStandaloneMarkings={!isCoverNewUnderMarkingRoute && !isNewMarkingMode}
+                showStandaloneMarkingsControls={!isMarkingEditRoute}
+                showCoverMarkingButtons={!isCoverNewUnderMarkingRoute && !isNewMarkingMode}
                 onSelectCover={(key) => {
                   const firstLinked = workflow.links.find((l) => l.coverKey === key);
                   const firstMarking = firstLinked
@@ -1813,36 +1858,103 @@ export default function SubmissionWorkflow() {
                           }))
                         }
                         onMoveImageToCover={handleMoveImageToCover}
+                        autoOpenCoverCrop={autoCropMarkingKey === marking.key}
+                        onAutoOpenCoverCropHandled={() => setAutoCropMarkingKey(null)}
+                        cropOnly={cropOnlyMarkingKey === marking.key}
+                        markingImagesHint={
+                          isNewMarkingMode || isMarkingEditRoute
+                            ? "(If using a cover to crop marking, go to 1. Covers above.)"
+                            : undefined
+                        }
                       />
                     );
+                  };
+
+                  const handleCropMarkingFromActiveCover = () => {
+                    if (!step2ActiveCover) return;
+                    const routeMarking =
+                      routeMarkingId != null
+                        ? workflow.markings.find((m) => m.markingId === routeMarkingId)
+                        : undefined;
+                    if (routeMarking) {
+                      const alreadyLinked = workflow.links.some(
+                        (l) =>
+                          l.coverKey === step2ActiveCover.key &&
+                          l.markingKey === routeMarking.key,
+                      );
+                      if (!alreadyLinked) {
+                        mutateWorkflow((prev) => ({
+                          ...prev,
+                          links: [
+                            ...prev.links,
+                            {
+                              key: linkKeyFor(step2ActiveCover.key, routeMarking.key),
+                              coverKey: step2ActiveCover.key,
+                              markingKey: routeMarking.key,
+                              isBackstamp: false,
+                              placement: "",
+                              existingCoverMarkingId: null,
+                            },
+                          ],
+                          selectedMarkingKey: routeMarking.key,
+                        }));
+                      } else {
+                        setWorkflow((prev) => ({
+                          ...prev,
+                          selectedMarkingKey: routeMarking.key,
+                        }));
+                      }
+                      setCropOnlyMarkingKey(routeMarking.key);
+                      setExpandedMarkingKey(routeMarking.key);
+                      hydrateExistingMarkingIfNeeded(routeMarking.key);
+                      if (step2ActiveCover.gallery.length > 0) {
+                        setAutoCropMarkingKey(routeMarking.key);
+                      }
+                      return;
+                    }
+                    setCropOnlyMarkingKey(null);
+                    const createdKey = handleAddNewMarking(step2ActiveCover.key);
+                    if (step2ActiveCover.gallery.length > 0) {
+                      setAutoCropMarkingKey(createdKey);
+                    }
                   };
 
                   const emptyPrompt = (
                     <div className="rounded-lg border border-dashed border-border bg-background p-8 text-center space-y-3">
                       <p className="text-sm text-muted-foreground">
                         {step2ActiveCover
-                          ? "Add a new Marking or link an existing catalog Marking to this Cover."
+                          ? isCoverNewUnderMarkingRoute
+                            ? "Crop a marking image from this cover to add a Marking."
+                            : "Add a new Marking or link an existing catalog Marking to this Cover."
                           : "Add a standalone Marking to continue."}
                       </p>
                       <div className="flex flex-wrap justify-center gap-2">
                         <Button
                           type="button"
-                          onClick={() => handleAddNewMarking(step2ActiveCover?.key ?? null)}
-                          disabled={submitting}
-                        >
-                          <Plus className="mr-2 h-4 w-4" />
-                          Add New Marking
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
                           onClick={() =>
-                            handleOpenExistingMarkingPicker(step2ActiveCover?.key ?? null)
+                            isCoverNewUnderMarkingRoute && step2ActiveCover
+                              ? handleCropMarkingFromActiveCover()
+                              : handleAddNewMarking(step2ActiveCover?.key ?? null)
                           }
                           disabled={submitting}
                         >
-                          Link Existing Marking
+                          <Plus className="mr-2 h-4 w-4" />
+                          {isCoverNewUnderMarkingRoute && step2ActiveCover
+                            ? "Crop marking image from this cover"
+                            : "Add New Marking"}
                         </Button>
+                        {!(isCoverNewUnderMarkingRoute && step2ActiveCover) && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() =>
+                              handleOpenExistingMarkingPicker(step2ActiveCover?.key ?? null)
+                            }
+                            disabled={submitting}
+                          >
+                            Link Existing Marking
+                          </Button>
+                        )}
                       </div>
                     </div>
                   );
@@ -1858,6 +1970,7 @@ export default function SubmissionWorkflow() {
                         disabled={submitting}
                         onToggleExpandMarking={(key) => {
                           setWorkflow((prev) => ({ ...prev, selectedMarkingKey: key }));
+                          setCropOnlyMarkingKey(null);
                           if (expandedMarkingKey === key) {
                             setExpandedMarkingKey(null);
                           } else {
@@ -1865,8 +1978,24 @@ export default function SubmissionWorkflow() {
                             hydrateExistingMarkingIfNeeded(key);
                           }
                         }}
-                        onCollapseMarking={() => setExpandedMarkingKey(null)}
-                        onAddNewMarking={() => handleAddNewMarking(step2ActiveCover.key)}
+                        onCollapseMarking={() => {
+                          setCropOnlyMarkingKey(null);
+                          setExpandedMarkingKey(null);
+                        }}
+                        addMarkingLabel={
+                          isCoverNewUnderMarkingRoute
+                            ? "Crop marking image from this cover"
+                            : undefined
+                        }
+                        showAddMarkingAction={!isNewMarkingMode}
+                        showSecondaryMarkingActions={
+                          !isCoverNewUnderMarkingRoute && !isNewMarkingMode
+                        }
+                        onAddNewMarking={() =>
+                          isCoverNewUnderMarkingRoute
+                            ? handleCropMarkingFromActiveCover()
+                            : handleAddNewMarking(step2ActiveCover.key)
+                        }
                         onOpenExistingMarkingPicker={() =>
                           handleOpenExistingMarkingPicker(step2ActiveCover.key)
                         }
@@ -1983,7 +2112,7 @@ export default function SubmissionWorkflow() {
           {workflow.activeStep === "review" && (
             <div className="space-y-4">
               <ReviewStep
-                state={workflow}
+                state={effectiveWorkflow}
                 validation={validation}
                 isEditor={isEditor}
                 submitting={submitting}

@@ -909,13 +909,27 @@ const CatalogSearch = ({ onAddressRestored }: { onAddressRestored: () => void })
       <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 bg-background focus:outline-none">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           {/* Header */}
-          <div className="mb-8">
-            <h1 className="font-heading text-3xl md:text-4xl font-bold text-foreground mb-2">
-              Catalog Search
-            </h1>
-            <p className="text-muted-foreground">
-              {brand.searchSubtitle}
-            </p>
+          <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+            <div className="min-w-0">
+              <h1 className="font-heading text-3xl md:text-4xl font-bold text-foreground mb-2">
+                Catalog Search
+              </h1>
+              <p className="text-muted-foreground">
+                {brand.searchSubtitle}
+              </p>
+            </div>
+            <Button
+              size="sm"
+              onClick={() =>
+                navigate("/contribute?step=markings&mode=new-marking", {
+                  state: { from: catalogHref(searchParams.toString()) },
+                })
+              }
+              className="shrink-0"
+            >
+              <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
+              Submit New Marking
+            </Button>
           </div>
 
           <div className="flex flex-col lg:flex-row gap-6">
@@ -1335,7 +1349,7 @@ const CatalogSearch = ({ onAddressRestored }: { onAddressRestored: () => void })
                   {/* In the page before its text changes, so the new count is announced (ARIA22). */}
                   <p role="status" className="sr-only">{resultsAnnouncement}</p>
                 </div>
-                {/* flex-wrap: at 320 px (400 % zoom) the view toggles and Submit New Marking move
+                {/* flex-wrap: at 320 px (400 % zoom) the view toggles move
                     under the Sort menu instead of pushing the page sideways (WCAG 1.4.10). */}
                 <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                   {refreshing && (
@@ -1369,18 +1383,6 @@ const CatalogSearch = ({ onAddressRestored }: { onAddressRestored: () => void })
                       <Grid3x3 className="h-4 w-4" />
                     </Button>
                   </div>
-                  <Button
-                    size="sm"
-                    onClick={() =>
-                      navigate("/contribute", {
-                        state: { from: catalogHref(searchParams.toString()) },
-                      })
-                    }
-                    className="shrink-0"
-                  >
-                    <Plus className="mr-2 h-4 w-4" />
-                    Submit New Marking
-                  </Button>
                 </div>
               </div>
 

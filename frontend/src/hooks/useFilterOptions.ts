@@ -68,7 +68,11 @@ export const useFilterOptions = (options?: UseFilterOptionsOptions): UseFilterOp
         getRegions(assignedStatesOnly, primaryTiers),
       ]);
       if (seq !== seqRef.current) return;
-      setColorOptions(colors.map((c) => ({ value: c.name, label: c.name })));
+      setColorOptions(
+        [...colors]
+          .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
+          .map((c) => ({ value: c.name, label: c.name })),
+      );
       setShapeOptions(shapes.map((s) => ({
         value: shapeValues === "name" ? s.name : String(s.id),
         label: s.name,
