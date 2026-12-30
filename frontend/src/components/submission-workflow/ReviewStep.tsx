@@ -59,6 +59,7 @@ export interface ReviewStepProps {
   onChangeBatchNotes: (notes: string) => void;
   onJumpToCover: (coverKey: string) => void;
   onJumpToMarking: (markingKey: string) => void;
+  onAddCoverToDifferentMarking?: (coverKey: string) => void;
   onSaveDraft: () => void;
   onSubmit: () => void;
   onSubmitAndApprove?: () => void;
@@ -165,6 +166,7 @@ export function ReviewStep({
   onChangeBatchNotes,
   onJumpToCover,
   onJumpToMarking,
+  onAddCoverToDifferentMarking,
   onSaveDraft,
   onSubmit,
   onSubmitAndApprove,
@@ -503,15 +505,28 @@ export function ReviewStep({
                         </div>
                       </button>
 
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="shrink-0"
-                        onClick={() => onJumpToCover(cover.key)}
-                      >
-                        Edit Cover
-                      </Button>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {onAddCoverToDifferentMarking && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={submitting}
+                            onClick={() => onAddCoverToDifferentMarking(cover.key)}
+                          >
+                            Add Cover to different marking
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="shrink-0"
+                          onClick={() => onJumpToCover(cover.key)}
+                        >
+                          Edit Cover
+                        </Button>
+                      </div>
                     </div>
 
                     {/* Collection / Region routing for this Cover */}

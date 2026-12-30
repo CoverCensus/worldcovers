@@ -24,6 +24,7 @@ from rest_framework.views import APIView
 # To publish a new doc: add its stem here AND confirm it is written for
 # editors rather than for us.
 PUBLISHED_DOCS = frozenset({
+    "how-to-add-cover-and-marking-image",
     "getting-started",
     "faq",
     "glossary",

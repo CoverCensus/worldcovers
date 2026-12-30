@@ -56,18 +56,23 @@ def test_build_mapping_binds_site_ids_and_casing(tmp_path):
             (10, "BLACK"),
             (11, "RED"),
             (12, "ORANGE"),
+            (13, "BLUE"),
             (42, "DEEP ORANGE"),
             (43, "RED BROWN"),
+            (44, "RED-BROWN"),
+            (45, "BLUE-GREEN"),
         ],
     )
     stats = build_mapping(APMC_RULES, report, output)
-    assert stats == {"live_colors": 5, "changes": 2, "kept": 3}
+    assert stats == {"live_colors": 8, "changes": 4, "kept": 4}
 
     with output.open(encoding="ascii", newline="") as fh:
         rows = list(csv.DictReader(fh))
     assert rows == [
         {"color_id": "42", "name": "DEEP ORANGE", "action": "merge", "target": "ORANGE"},
         {"color_id": "43", "name": "RED BROWN", "action": "merge", "target": "RED"},
+        {"color_id": "44", "name": "RED-BROWN", "action": "merge", "target": "RED"},
+        {"color_id": "45", "name": "BLUE-GREEN", "action": "merge", "target": "BLUE"},
     ]
 
 

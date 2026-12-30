@@ -1211,7 +1211,7 @@ export default function SubmissionWorkflow() {
           links: nextLinks,
           selectedCoverKey: targetCoverKey,
           selectedMarkingKey: lastChosenKey,
-          activeStep: "markings",
+          activeStep: prev.activeStep === "review" ? "review" : "markings",
         };
       });
       // Existing Markings are added collapsed by default.
@@ -1575,6 +1575,30 @@ export default function SubmissionWorkflow() {
       .map((m) => m.markingId as number);
   }, [markingPickerTargetCoverKey, workflow.links, workflow.markings]);
 
+  const selectedCoverLocation = useMemo(() => {
+    if (!selectedCover) return null;
+    const isFromMarkingImage =
+      sourceMarkingImageFromState(location.state) != null ||
+      selectedCover.gallery.some(
+        (item) => item.kind === "existing" && item.img.subjectType === "MARKING",
+      );
+    if (!isFromMarkingImage) return null;
+    const firstLink = workflow.links.find((l) => l.coverKey === selectedCover.key);
+    const linkedMarking = firstLink
+      ? workflow.markings.find((m) => m.key === firstLink.markingKey)
+      : undefined;
+    if (!linkedMarking) return null;
+    const town = (linkedMarking.existingRecord?.town || linkedMarking.town || "").trim();
+    const state = (
+      linkedMarking.existingRecord?.state ||
+      linkedMarking.state ||
+      linkedMarking.existingRecord?.stateAbbrev ||
+      ""
+    ).trim();
+    const parts = [town, state].filter(Boolean);
+    return parts.length > 0 ? parts.join(", ") : null;
+  }, [selectedCover, location.state, workflow.links, workflow.markings]);
+
   // Ensure every Cover's routingState stays sensible when candidate Regions change.
   const handleChangeCoverRoutingState = useCallback(
     (coverKey: string, routingState: string) => {
@@ -1701,6 +1725,8 @@ export default function SubmissionWorkflow() {
                     siblingCovers={siblingCovers}
                     siblingMarkingId={selectedCoverPrimaryMarkingId}
                     linkedMarkingCount={selectedCoverLinkedMarkingCount}
+                    readOnlyLocation={selectedCoverLocation}
+                    regionLabel={resolveSiteBrand(siteInfo).regionLabel}
                     disabled={submitting}
                     onChange={(updater) =>
                       mutateWorkflow((prev) => ({
@@ -2144,6 +2170,7 @@ export default function SubmissionWorkflow() {
                   setExpandedMarkingKey(markingKey);
                   hydrateExistingMarkingIfNeeded(markingKey);
                 }}
+                onAddCoverToDifferentMarking={handleOpenExistingMarkingPicker}
                 onSaveDraft={() => void runWorkflowAction("draft")}
                 onSubmit={() => void runWorkflowAction("submit")}
                 onSubmitAndApprove={

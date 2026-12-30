@@ -41,8 +41,7 @@ export function CatalogSortSelect({ sort, onChange, regionLabel }: CatalogSortSe
           const chosen = choices.find((choice) => choice.key === event.target.value);
           if (chosen) onChange(chosen.sort);
         }}
-        // max-w-full: at 320 px the menu narrows with the page instead of pushing it sideways.
-        className="h-9 min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-sm text-foreground"
+        className="h-9 min-w-0 flex-1 max-w-full rounded-md border border-input bg-background px-2 text-sm text-foreground"
       >
         {choices.map((choice) => (
           <option key={choice.key} value={choice.key}>

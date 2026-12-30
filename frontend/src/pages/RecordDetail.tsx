@@ -1405,53 +1405,6 @@ const RecordDetail = () => {
                 </CardContent>
               </Card>
 
-              {isStaff && (
-                <EntryRecordHistoryCard
-                  loading={historyLoading}
-                  error={historyError}
-                  onRetry={
-                    historyError === HISTORY_LOAD_FAILED
-                      ? () => setHistoryReloadKey((key) => key + 1)
-                      : undefined
-                  }
-                  events={historyEvents}
-                  expanded={historyExpanded}
-                  onToggleExpanded={() => setHistoryExpanded((v) => !v)}
-                  onRestoreVersion={record.isRemoved ? undefined : setRestoreVersionNo}
-                />
-              )}
-            </div>
-
-            <div className="min-w-0 space-y-6 md:col-span-6 lg:col-span-5">
-              {record.isRemoved && (
-                <div className="flex items-center gap-2 rounded-md border border-muted bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
-                  <Info className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>This entry has been marked for removal.</span>
-                </div>
-              )}
-              <Card className="shadow-archival-md">
-                <CardHeader>
-                  <CardTitle className="font-heading text-lg">Marking Details</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <MarkingFieldsDisplay rows={detailRows} mode="record" />
-                </CardContent>
-              </Card>
-
-              {record.desc.trim() && (
-                <Card className="shadow-archival-md">
-                  <CardHeader><CardTitle className="font-heading text-lg">Description</CardTitle></CardHeader>
-                  <CardContent>
-                    <p className="text-base text-foreground leading-relaxed whitespace-pre-line">{record.desc}</p>
-                  </CardContent>
-                </Card>
-              )}
-            </div>
-          </div>
-
-          {/* PoC second pass: covers, postmasters, notes and citations run the full width under
-              the picture and the facts, so the left column no longer ends in empty space. */}
-          <div className="mt-10 space-y-6">
               <Card className="shadow-archival-md">
                 <CardHeader>
                   <CardTitle
@@ -1583,6 +1536,53 @@ const RecordDetail = () => {
                 </CardContent>
               </Card>
 
+              {isStaff && (
+                <EntryRecordHistoryCard
+                  loading={historyLoading}
+                  error={historyError}
+                  onRetry={
+                    historyError === HISTORY_LOAD_FAILED
+                      ? () => setHistoryReloadKey((key) => key + 1)
+                      : undefined
+                  }
+                  events={historyEvents}
+                  expanded={historyExpanded}
+                  onToggleExpanded={() => setHistoryExpanded((v) => !v)}
+                  onRestoreVersion={record.isRemoved ? undefined : setRestoreVersionNo}
+                />
+              )}
+            </div>
+
+            <div className="min-w-0 space-y-6 md:col-span-6 lg:col-span-5">
+              {record.isRemoved && (
+                <div className="flex items-center gap-2 rounded-md border border-muted bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
+                  <Info className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>This entry has been marked for removal.</span>
+                </div>
+              )}
+              <Card className="shadow-archival-md">
+                <CardHeader>
+                  <CardTitle className="font-heading text-lg">Marking Details</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <MarkingFieldsDisplay rows={detailRows} mode="record" />
+                </CardContent>
+              </Card>
+
+              {record.desc.trim() && (
+                <Card className="shadow-archival-md">
+                  <CardHeader><CardTitle className="font-heading text-lg">Description</CardTitle></CardHeader>
+                  <CardContent>
+                    <p className="text-base text-foreground leading-relaxed whitespace-pre-line">{record.desc}</p>
+                  </CardContent>
+                </Card>
+              )}
+            </div>
+          </div>
+
+          {/* PoC second pass: postmasters, notes and citations run the full width under
+              the picture and the facts, so the left column no longer ends in empty space. */}
+          <div className="mt-10 space-y-6">
               <PostmastersCard
                 tenures={postmasterTenures}
                 postOfficeId={recordPostOfficeId}

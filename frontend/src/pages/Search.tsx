@@ -1324,15 +1324,15 @@ const CatalogSearch = ({ onAddressRestored }: { onAddressRestored: () => void })
             </aside>
 
             {/* Results */}
-            <section aria-label="Search results" className="flex-1 space-y-4">
+            <section aria-label="Search results" className="flex-1 min-w-0 space-y-4">
               {/* Results Header */}
-              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card p-4 rounded-lg border border-border shadow-archival-sm">
-                <div className="flex items-center gap-3">
+              <div className="flex flex-wrap justify-between items-center gap-3 bg-card p-4 rounded-lg border border-border shadow-archival-sm">
+                <div className="flex items-center gap-3 shrink-0">
                   {/* The heading of the results, and where focus lands after a page change. */}
                   <h2
                     ref={resultsHeadingRef}
                     tabIndex={-1}
-                    className="font-body text-sm font-normal text-muted-foreground rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                    className="font-body text-sm font-normal text-muted-foreground whitespace-nowrap rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                   >
                     {loading ? (
                       "Loading markings..."
@@ -1349,17 +1349,15 @@ const CatalogSearch = ({ onAddressRestored }: { onAddressRestored: () => void })
                   {/* In the page before its text changes, so the new count is announced (ARIA22). */}
                   <p role="status" className="sr-only">{resultsAnnouncement}</p>
                 </div>
-                {/* flex-wrap: at 320 px (400 % zoom) the view toggles move
-                    under the Sort menu instead of pushing the page sideways (WCAG 1.4.10). */}
-                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+                <div className="flex min-w-0 max-w-full flex-nowrap items-center gap-2 ml-auto">
                   {refreshing && (
-                    <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                    <div className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
                       <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                       Updating...
                     </div>
                   )}
                   <CatalogSortSelect sort={catalogSort} onChange={setCatalogSort} regionLabel={regionLabel} />
-                  <div className="flex border border-border rounded-md" aria-label="Catalog result view mode">
+                  <div className="flex shrink-0 border border-border rounded-md" aria-label="Catalog result view mode">
                     <Button
                       type="button"
                       variant={viewMode === "list" ? "secondary" : "ghost"}
