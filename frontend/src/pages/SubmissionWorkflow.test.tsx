@@ -1082,10 +1082,10 @@ describe("SubmissionWorkflow (Phase 2 / T154)", () => {
     expect(formatRateValue("3", BPMC_SITE.rateUnit)).toBe("3d");
   });
 
-  it("shows the Workflow heading, orders Cover and Marking fields as requested, and defaults submitter name to No", async () => {
+  it("shows the Add Cover heading, orders Cover and Marking fields as requested, and defaults submitter name to No", async () => {
     openWorkflow("/contribute");
 
-    const heading = await screen.findByRole("heading", { level: 1, name: "Workflow" });
+    const heading = await screen.findByRole("heading", { level: 1, name: "Add Cover" });
     expect(heading).toBeTruthy();
 
     const imagesZone = document.getElementById("cover-images-zone") as HTMLElement;
@@ -1269,5 +1269,138 @@ describe("SubmissionWorkflow (Phase 2 / T154)", () => {
     await user.click(within(expanded).getByRole("button", { name: "Close" }));
     expect(firstToggle.getAttribute("aria-expanded")).toBe("false");
     expect(within(coverContainer).queryByTestId("marking-editor-card")).toBeNull();
+  });
+
+  it("submits a standalone Marking cleanly from mode=new-marking when the optional Cover is left untouched", async () => {
+    const user = userEvent.setup();
+    (createSubmissionBatch as jest.Mock).mockResolvedValue(makeBatchDetail({ id: 91 }));
+    (createSubmission as jest.Mock).mockResolvedValue({ submissionId: 501 });
+    (updateSubmissionBatch as jest.Mock).mockResolvedValue(makeBatchDetail({ id: 91 }));
+    (submitSubmissionBatch as jest.Mock).mockResolvedValue({
+      batchId: 91,
+      batch: makeBatchDetail({ id: 91, status: "submitted" }),
+      submissionIds: [501],
+      markingSubmissionIds: [501],
+      coverSubmissionIds: [],
+    });
+
+    openWorkflow("/contribute?step=markings&mode=new-marking");
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Add New Marking" }),
+    ).toBeTruthy();
+
+    await fillNewMarking(user, {
+      regionOption: "Virginia",
+      town: "Richmond",
+      inscription: "RICHMOND VA",
+    });
+
+    await user.click(screen.getByRole("button", { name: /Next: Review/ }));
+    expect(await screen.findByText(/Ready to submit 1 Entry\./i)).toBeTruthy();
+    expect(screen.queryByText(/Add at least one Cover image/i)).toBeNull();
+    expect(screen.queryByText(/Choose a Cover type/i)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Submit Marking" }));
+
+    await waitFor(() => expect(submitSubmissionBatch).toHaveBeenCalledWith(91));
+    expect(createSubmission).toHaveBeenCalledTimes(1);
+    const payload = (createSubmission as jest.Mock).mock.calls[0][0];
+    expect(getPayloadField(payload, "type")).toBe("TOWNMARK");
+    expect(getPayloadField(payload, "inscription_txt")).toBe("RICHMOND VA");
+    expect(updateSubmissionBatch).toHaveBeenCalledWith(91, { notes: "", links: [] });
+  });
+
+  it("targets the existing route Marking in crop-only edit mode when cropping from a new Cover under a Marking", async () => {
+    const user = userEvent.setup();
+    (getMarkingByIdRaw as jest.Mock).mockResolvedValue({
+      id: 7,
+      code: "ASCC6-FL-M1001",
+      state: "Florida",
+      state_abbrev: "FL",
+      town: "Pensacola",
+      type: "TOWNMARK",
+      inscription_txt: "PENSACOLA",
+      is_manuscript: false,
+      images: [],
+      citations: [],
+    });
+    (getMarkingById as jest.Mock).mockResolvedValue({
+      id: 7,
+      code: "ASCC6-FL-M1001",
+      type: "TOWNMARK",
+      state: "Florida",
+      stateAbbrev: "FL",
+      town: "Pensacola",
+      inscriptionTxt: "PENSACOLA",
+    });
+    (createSubmissionBatch as jest.Mock).mockResolvedValue(makeBatchDetail({ id: 92 }));
+    (createSubmission as jest.Mock)
+      .mockResolvedValueOnce({ submissionId: 601 })
+      .mockResolvedValueOnce({ submissionId: 602 });
+    (updateSubmissionBatch as jest.Mock).mockResolvedValue(makeBatchDetail({ id: 92 }));
+    (submitSubmissionBatch as jest.Mock).mockResolvedValue({
+      batchId: 92,
+      batch: makeBatchDetail({ id: 92, status: "submitted" }),
+      submissionIds: [601, 602],
+      markingSubmissionIds: [601],
+      coverSubmissionIds: [602],
+    });
+
+    openWorkflow("/record/7/cover/new");
+    await screen.findByRole("heading", { level: 1, name: "Add Cover" });
+
+    await fillNewCover(user, { noImage: false });
+    const coverFile = new File(["cover-bytes"], "cover-scan.png", { type: "image/png" });
+    const coverInput = document.querySelector(
+      '#cover-images-zone input[type="file"]',
+    ) as HTMLInputElement;
+    expect(coverInput).toBeTruthy();
+    fireEvent.change(coverInput, { target: { files: [coverFile] } });
+    await screen.findByText("Default");
+
+    await user.click(screen.getByRole("button", { name: /Next: Markings/ }));
+    expect(await screen.findByText("Markings on this Cover (1)")).toBeTruthy();
+
+    await user.click(
+      screen.getByRole("button", { name: "Crop marking image from this cover" }),
+    );
+
+    // Must target the existing Marking #7 (not add a 2nd new Marking) in crop-only mode.
+    expect(screen.getByText("Markings on this Cover (1)")).toBeTruthy();
+    const cropDialog = await screen.findByRole("dialog");
+    await user.click(within(cropDialog).getByRole("button", { name: "Cancel" }));
+
+    const markingCard = await screen.findByTestId("marking-editor-card");
+    expect(within(markingCard).queryByLabelText(/Inscription Text/i)).toBeNull();
+
+    // Attaching a marking image promotes Marking #7 to an edit that validates and submits cleanly.
+    const markingFile = new File(["marking-bytes"], "strike.png", { type: "image/png" });
+    const markingInput = document.getElementById("marking-images-input") as HTMLInputElement;
+    fireEvent.change(markingInput, { target: { files: [markingFile] } });
+
+    await user.click(screen.getByRole("button", { name: /Next: Review/ }));
+    expect(await screen.findByText(/Ready to submit 2 Entries\./i)).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Submit Batch" }));
+
+    await waitFor(() => expect(submitSubmissionBatch).toHaveBeenCalledWith(92));
+    expect(createSubmission).toHaveBeenCalledTimes(2);
+    const markingPayload = (createSubmission as jest.Mock).mock.calls[0][0];
+    const coverPayload = (createSubmission as jest.Mock).mock.calls[1][0];
+    expect(getPayloadField(markingPayload, "edit_marking_id")).toBe("7");
+    expect(getPayloadField(markingPayload, "inscription_txt")).toBe("PENSACOLA");
+    expect(getPayloadField(coverPayload, "submission_kind")).toBe("cover");
+    expect(getPayloadField(coverPayload, "type")).toBe("FL");
+    expect(updateSubmissionBatch).toHaveBeenCalledWith(92, {
+      notes: "",
+      links: [
+        {
+          is_backstamp: false,
+          placement: null,
+          cover_submission_id: 602,
+          marking_submission_id: 601,
+        },
+      ],
+    });
   });
 });

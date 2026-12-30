@@ -44,6 +44,9 @@ export interface CoverMarkingAssociationBarProps {
   onUnlinkMarking: (linkKey: string) => void;
   renderMarkingBody: (marking: WorkflowMarkingItem, markingIndex: number) => ReactNode;
   emptyContent?: ReactNode;
+  addMarkingLabel?: string;
+  showAddMarkingAction?: boolean;
+  showSecondaryMarkingActions?: boolean;
 }
 
 function modeBadge(mode: WorkflowEntryMode): {
@@ -85,6 +88,9 @@ export function CoverMarkingAssociationBar({
   onUnlinkMarking,
   renderMarkingBody,
   emptyContent,
+  addMarkingLabel = "New Marking",
+  showAddMarkingAction = true,
+  showSecondaryMarkingActions = true,
 }: CoverMarkingAssociationBarProps) {
   const markingByKey = useMemo(
     () => new Map(markings.map((m) => [m.key, m])),
@@ -151,55 +157,63 @@ export function CoverMarkingAssociationBar({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={disabled}
-            onClick={onAddNewMarking}
-          >
-            <Plus className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
-            New Marking
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={disabled}
-            onClick={onOpenExistingMarkingPicker}
-          >
-            <Link2 className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
-            Link Existing Marking
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+        {(showAddMarkingAction || showSecondaryMarkingActions) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {showAddMarkingAction && (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={disabled || attachableMarkings.length === 0}
+                disabled={disabled}
+                onClick={onAddNewMarking}
               >
                 <Plus className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
-                Attach Marking from Batch
-                <ChevronDown className="ml-1 h-3.5 w-3.5 opacity-60" aria-hidden="true" />
+                {addMarkingLabel}
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="max-h-64 w-72 overflow-y-auto">
-              {attachableMarkings.map((m) => {
-                const idx = markingIndexByKey.get(m.key) ?? 0;
-                return (
-                  <DropdownMenuItem
-                    key={m.key}
-                    onSelect={() => onAttachBatchMarking(m.key)}
-                  >
-                    <span className="truncate">{markingDisplayTitle(m, idx)}</span>
-                  </DropdownMenuItem>
-                );
-              })}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+            )}
+            {showSecondaryMarkingActions && (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={disabled}
+                  onClick={onOpenExistingMarkingPicker}
+                >
+                  <Link2 className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+                  Link Existing Marking
+                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={disabled || attachableMarkings.length === 0}
+                    >
+                      <Plus className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+                      Attach Marking from Batch
+                      <ChevronDown className="ml-1 h-3.5 w-3.5 opacity-60" aria-hidden="true" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="max-h-64 w-72 overflow-y-auto">
+                    {attachableMarkings.map((m) => {
+                      const idx = markingIndexByKey.get(m.key) ?? 0;
+                      return (
+                        <DropdownMenuItem
+                          key={m.key}
+                          onSelect={() => onAttachBatchMarking(m.key)}
+                        >
+                          <span className="truncate">{markingDisplayTitle(m, idx)}</span>
+                        </DropdownMenuItem>
+                      );
+                    })}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="space-y-2">

@@ -84,7 +84,7 @@ it("gives a contributor a contribute link and no review line", async () => {
   mockUser = contributor;
   openHome();
 
-  expect(href("Contribute a marking")).toBe("/contribute");
+  expect(within(hero()).queryByRole("link", { name: "Contribute a marking" })).toBeNull();
   expect(href("Browse Catalog")).toBe("/search");
   expect(within(hero()).queryByText(/review/i)).toBeNull();
   expect(screen.queryByRole("button", { name: "Start Contributing" })).toBeNull();
@@ -102,7 +102,7 @@ it.each([
 
   const link = await within(hero()).findByRole("link", { name: label });
   expect(link.getAttribute("href")).toBe(REVIEW_QUEUE);
-  expect(href("Contribute a marking")).toBe("/contribute");
+  expect(within(hero()).queryByRole("link", { name: "Contribute a marking" })).toBeNull();
   // The request the Dashboard makes for its "To review" tile.
   expect(loadQueue).toHaveBeenCalledTimes(1);
   expect(loadQueue.mock.calls[0][0]).toEqual({ mode: "editor", status: "pending", pageSize: 1 });
@@ -168,7 +168,7 @@ it("shows no review line, and nothing about a connection, when the session has e
   await waitFor(() => expect(within(hero()).queryByText(/review/i)).toBeNull());
   expect(hero().textContent).not.toMatch(/connection/i);
   expect(within(hero()).queryByRole("alert")).toBeNull();
-  expect(href("Contribute a marking")).toBe("/contribute");
+  expect(within(hero()).queryByRole("link", { name: "Contribute a marking" })).toBeNull();
 });
 
 it("treats a reply with no total as not known, not as none waiting", async () => {

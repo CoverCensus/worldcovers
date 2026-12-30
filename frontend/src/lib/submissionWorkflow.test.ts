@@ -9,9 +9,11 @@ import {
   createInitialWorkflowState,
   executeWorkflowAction,
   hydrateWorkflowFromBatch,
+  isUntouchedBlankCover,
   linkKeyFor,
   markingDisplayTitle,
   markingItemCopyFromRaw,
+  pruneUntouchedOptionalCovers,
   validateCoverItem,
   validateMarkingItem,
   validateWorkflowBatch,
@@ -632,6 +634,53 @@ describe("validation rules and Decision 2 promotion", () => {
     expect(result.itemsToSubmitCount).toBe(0);
     expect(result.valid).toBe(false);
     expect(result.batchErrors).toHaveLength(1);
+  });
+});
+
+describe("pruneUntouchedOptionalCovers", () => {
+  it("strips an untouched blank Cover and its links so a standalone Marking validates cleanly", () => {
+    const blankCover = createBlankCover("cover-1");
+    const marking = makeValidNewMarking("marking-1");
+    const state: WorkflowState = {
+      ...createInitialWorkflowState(),
+      activeStep: "markings",
+      covers: [blankCover],
+      markings: [marking],
+      links: [makeLink("cover-1", "marking-1")],
+      selectedCoverKey: "cover-1",
+      selectedMarkingKey: "marking-1",
+    };
+
+    expect(isUntouchedBlankCover(blankCover)).toBe(true);
+    const pruned = pruneUntouchedOptionalCovers(state);
+    expect(pruned.covers).toEqual([]);
+    expect(pruned.links).toEqual([]);
+    expect(pruned.selectedCoverKey).toBeNull();
+
+    const validation = validateWorkflowBatch(pruned);
+    expect(validation.valid).toBe(true);
+    expect(validation.coverErrors).toEqual({});
+    expect(validation.submittableCoverKeys).toEqual([]);
+    expect(validation.submittableMarkingKeys).toEqual(["marking-1"]);
+  });
+
+  it("keeps the Cover and link once the contributor enters any Cover data", () => {
+    const touchedCover = createBlankCover("cover-1", { type: "FL" });
+    const marking = makeValidNewMarking("marking-1");
+    const state: WorkflowState = {
+      ...createInitialWorkflowState(),
+      activeStep: "markings",
+      covers: [touchedCover],
+      markings: [marking],
+      links: [makeLink("cover-1", "marking-1")],
+      selectedCoverKey: "cover-1",
+      selectedMarkingKey: "marking-1",
+    };
+
+    expect(isUntouchedBlankCover(touchedCover)).toBe(false);
+    const pruned = pruneUntouchedOptionalCovers(state);
+    expect(pruned.covers).toHaveLength(1);
+    expect(pruned.links).toHaveLength(1);
   });
 });
 

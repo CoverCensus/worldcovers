@@ -62,17 +62,24 @@ Do not substitute a dated snapshot or require a board connection for local work.
 Use these meanings unless the user changes them. If the live policy differs,
 report the conflict and propose a correction:
 
-- Backlog: deferred requirements.
-- To Do: active implementation, investigation, or decisions remaining.
-- Doing: work confirmed as currently underway.
-- Testing: implemented work awaiting verification or stakeholder acceptance.
-- Done: accepted work. Preserve existing Done status unless evidence
+- Backlog: deferred requirements and unpushed local prototypes (at most one
+  umbrella card per prototype until a PR opens against `staging`).
+- To Do: active unbuilt work, investigations, or unresolved decisions.
+- Doing: work confirmed as currently underway on an active branch or task.
+- Testing: implemented user-facing or catalog-data work awaiting verification
+  or stakeholder acceptance. Do not park unbuilt decisions or internal
+  engineering chores here.
+- Done: accepted user-facing/data work, plus internal engineering chores
+  (refactors, dependency updates, dead-code removal, test tooling) once merged
+  with passing tests. Preserve existing Done status unless evidence
   contradicts the requirement; a missing old acceptance note is not enough
   to reopen it.
 
 Preserve original card URLs, identifiers, descriptions, and assignments.
-Do not infer owners or deadlines from old notes. Apply board membership and
-assignment rules from the live policy when proposing a move.
+Do not infer owners or deadlines from old notes. Check `git log` and current
+files before treating any `To Do` or `Doing` card as unbuilt. Never leave a
+merged card in `To Do` solely because a connector lacks member-assignment
+support; move it to its true list and report the Trello-UI assignment gap.
 
 ## Check claims against code and tests
 
@@ -118,13 +125,14 @@ only within the authorized scope; flag other needed changes separately.
 
 ISSUE.md lists open work only. Follow "Rules For This File" at its top.
 
-- Reuse the matching row (issue, batch item, S story, or T task). Keep the
-  original numbering.
+- Reuse the matching row (issue, batch item, S story, or T task). Keep one
+  row per card and keep the original numbering.
 - Each row states what remains and when it is done. Nothing else.
-- When work is accepted, delete its row. Do not leave a closure note.
+- When work is closed, delete its row. Do not leave a closure note.
 - Never add dated review logs, baselines, commit hashes, test counts,
   deploy results, or developer names. Put that evidence on the Trello card.
-- If finished work produced a lasting rule, add it to DECISIONS.md.
+- If finished work produced a lasting guardrail, update an existing rule in
+  DECISIONS.md or add a short rule only if none covers it.
 
 Do not change assignment, priority, or board status based on code alone. If a
 requirement has no matching item, propose a short gap with evidence, required
@@ -143,13 +151,16 @@ the project's exact terms, and this structure for affected rules:
 - **Open work:** exact ISSUE.md references for unfinished requirements or
   known gaps, distinguishing directly tracked work from related work.
 
-Do not add a rule for every fix, repeat the feature inventory, or copy test
-totals and status reports. State the checked scope and implementation limits;
-do not claim a safeguard covers every endpoint unless verified. Remove
-superseded rules. Keep VPHC source-specific rules and postmaster history in
-the existing VPHC documents, including bodger references when relevant.
-Treat historical Regions as wider than the implemented VA/WV exception.
-Do not alter design or glossary to hide a conflict.
+Do not add a rule for every fix or PR, repeat the feature inventory, or copy
+test totals and status reports. Edit an existing section before adding a new
+one, and keep the file compact (target under 600 lines) and limited to
+guardrails that prevent data loss, permission bugs, or silent regressions.
+State the checked scope and implementation limits; do not claim a safeguard
+covers every endpoint unless verified. Remove superseded rules. Keep VPHC
+source-specific rules and postmaster history in the existing VPHC documents,
+including bodger references when relevant. Treat historical Regions as wider
+than the implemented VA/WV exception. Do not alter design or glossary to hide
+a conflict.
 
 ### Trello
 

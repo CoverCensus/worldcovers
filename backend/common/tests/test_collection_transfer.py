@@ -219,12 +219,18 @@ class CollectionTransferTests(TestCase):
         self.assertEqual(m.Collection.objects.get().name, "Empty")
         self.assertEqual(list(self.target_media.iterdir()), [])
 
-    def test_missing_live_reference_does_not_publish_backup(self):
+    def test_missing_live_reference_is_preserved_as_source_identity(self):
         self.pending.submitted_data["parent_marking_id"] = 2147483647
+        self.pending.submitted_data["post_office_id"] = 20311
         self.pending.save()
-        with self.assertRaisesMessage(CommandError, "Missing required source record"):
-            self.backup()
-        self.assertFalse(self.bundle.exists())
+        self.backup()
+        self.clear_source()
+        self.restore()
+        data = m.Submission.objects.get(status="pending").submitted_data
+        self.assertEqual(data["parent_marking_id"]["source_reference"]["source_id"], "2147483647")
+        self.assertEqual(data["post_office_id"]["source_reference"]["model"], "common.postoffice")
+        self.assertEqual(data["post_office_id"]["source_reference"]["source_id"], "20311")
+        self.verify()
 
     def test_missing_reviewer_is_not_replaced_by_an_administrator(self):
         reviewer = get_user_model().objects.create_user("source-reviewer")

@@ -133,6 +133,10 @@ export interface MarkingStepEditorProps {
   disabled?: boolean;
   onChange: (updater: (prev: WorkflowMarkingItem) => WorkflowMarkingItem) => void;
   onMoveImageToCover?: (file: File, description: string) => void;
+  autoOpenCoverCrop?: boolean;
+  onAutoOpenCoverCropHandled?: () => void;
+  cropOnly?: boolean;
+  markingImagesHint?: string;
 }
 
 const MARKING_TYPE_OPTIONS = [
@@ -226,6 +230,10 @@ export function MarkingStepEditor({
   disabled = false,
   onChange,
   onMoveImageToCover,
+  autoOpenCoverCrop = false,
+  onAutoOpenCoverCropHandled,
+  cropOnly = false,
+  markingImagesHint,
 }: MarkingStepEditorProps) {
   const siteInfo = useSiteInfo();
   const brand = resolveSiteBrand(siteInfo);
@@ -267,6 +275,13 @@ export function MarkingStepEditor({
     setDropActive(false);
     setTownFocused(false);
   }, [marking.key]);
+
+  useEffect(() => {
+    if (autoOpenCoverCrop && linkedCoverImages.length > 0) {
+      setCoverCropDialogOpen(true);
+      onAutoOpenCoverCropHandled?.();
+    }
+  }, [autoOpenCoverCrop, linkedCoverImages.length, onAutoOpenCoverCropHandled]);
 
   useEffect(() => {
     let cancelled = false;
@@ -865,10 +880,15 @@ export function MarkingStepEditor({
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Label>
-            {isEditMode ? "Add Marking Images" : "Marking Images"}
-            {!isEditMode && <span className="text-destructive" aria-hidden="true"> *</span>}
-          </Label>
+          <div className="flex flex-wrap items-baseline gap-2">
+            <Label>
+              {isEditMode ? "Add Marking Images" : "Marking Images"}
+              {!isEditMode && <span className="text-destructive" aria-hidden="true"> *</span>}
+            </Label>
+            {markingImagesHint && (
+              <span className="text-xs text-muted-foreground">{markingImagesHint}</span>
+            )}
+          </div>
 
           {linkedCoverImages.length > 0 && (
             <div className="flex flex-wrap items-center gap-2">
@@ -1253,6 +1273,8 @@ export function MarkingStepEditor({
         />
       </div>
 
+      {!cropOnly && (
+        <>
       <div className="space-y-2">
         <div className="flex items-center gap-1">
           <Label htmlFor="marking-type">
@@ -1554,11 +1576,13 @@ export function MarkingStepEditor({
             <SelectValue placeholder="Select color..." />
           </SelectTrigger>
           <SelectContent>
-            {colorOptions.map((c) => (
-              <SelectItem key={c.id} value={c.name}>
-                {c.name}
-              </SelectItem>
-            ))}
+            {[...colorOptions]
+              .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
+              .map((c) => (
+                <SelectItem key={c.id} value={c.name}>
+                  {c.name}
+                </SelectItem>
+              ))}
           </SelectContent>
         </Select>
       </div>
@@ -1881,6 +1905,8 @@ export function MarkingStepEditor({
         onChangeSelectedIds={handleReferenceWorkIdsChange}
         onChangeDetail={handleReferenceDetailChange}
       />
+        </>
+      )}
 
       <div className="space-y-2">
         <Label htmlFor="marking-contributor-comment">Comment for editor</Label>

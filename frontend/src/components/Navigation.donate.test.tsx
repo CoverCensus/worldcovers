@@ -34,7 +34,7 @@ function renderNavigation(user: AuthUser | null) {
 }
 
 const USER_NAME = "(user name)";
-const MENU_LINKS = ["Home", "Catalog", "Contribute", "Help", "About", "Donate", "Login"];
+const MENU_LINKS = ["Home", "Catalog", "Help", "About", "Donate", "Login"];
 
 /**
  * The menu's entries in page order: the wide menu first, then the narrow menu when it is open.
@@ -84,7 +84,7 @@ describe("Navigation Donate and About (T99)", () => {
   // or Login. The same in the wide menu and in the narrow-window menu.
   it.each([
     ["a guest", null, ["Home", "Catalog", "Help", "About", "Donate", "Login"]],
-    ["a signed-in member", member, ["Home", "Catalog", "Contribute", "Help", "About", "Donate", USER_NAME]],
+    ["a signed-in member", member, ["Home", "Catalog", "Help", "About", "Donate", USER_NAME]],
   ])("orders both menus with Donate just before the user name or Login, for %s", (_label, user, order) => {
     renderNavigation(user);
     expect(menuOrder()).toEqual(order);
