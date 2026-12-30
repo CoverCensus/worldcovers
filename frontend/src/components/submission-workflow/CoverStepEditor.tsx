@@ -69,6 +69,8 @@ export interface CoverStepEditorProps {
   siblingCovers?: AssociatedCover[];
   siblingMarkingId?: number | null;
   linkedMarkingCount: number;
+  readOnlyLocation?: string | null;
+  regionLabel?: string;
   disabled?: boolean;
   onChange: (updater: (prev: WorkflowCoverItem) => WorkflowCoverItem) => void;
   onSwitchToEdit?: () => void;
@@ -88,6 +90,8 @@ export function CoverStepEditor({
   siblingCovers,
   siblingMarkingId,
   linkedMarkingCount,
+  readOnlyLocation,
+  regionLabel = "State",
   disabled = false,
   onChange,
   onSwitchToEdit,
@@ -412,6 +416,16 @@ export function CoverStepEditor({
 
       {errors.links && (
         <p className="text-sm text-destructive">{errors.links}</p>
+      )}
+
+      {readOnlyLocation && (
+        <p
+          className="truncate rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-foreground"
+          aria-label={`Town and ${regionLabel.toLowerCase()}`}
+        >
+          <span className="font-medium text-muted-foreground">Town / {regionLabel}: </span>
+          <span className="font-semibold">{readOnlyLocation}</span>
+        </p>
       )}
 
       <div className="space-y-2" id="cover-images-zone">

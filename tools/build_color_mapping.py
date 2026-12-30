@@ -6,6 +6,8 @@ Usage:
         --report /path/to/before.csv \\
         --output /path/to/site-mapping.csv
 
+Matches hyphens and spaces equivalently (for example, BLUE-GREEN matches
+BLUE GREEN) while preserving each live row's exact color_id and DB name.
 Fails closed if the live host contains any Color not listed in the rule table,
 or if any required merge target does not exist on the host.
 """
@@ -17,6 +19,10 @@ import sys
 from pathlib import Path
 
 VALID_ACTIONS = ("keep", "merge", "null")
+
+
+def _rule_key(name: str) -> str:
+    return " ".join(name.replace("-", " ").split()).casefold()
 
 
 def load_rules(rules_path: Path) -> dict[str, tuple[str, str]]:
@@ -33,7 +39,7 @@ def load_rules(rules_path: Path) -> dict[str, tuple[str, str]]:
                 raise ValueError(f"{rules_path}:{line}: empty color name")
             if action not in VALID_ACTIONS:
                 raise ValueError(f"{rules_path}:{line}: invalid action {action!r}")
-            key = name.casefold()
+            key = _rule_key(name)
             if key in rules:
                 raise ValueError(f"{rules_path}:{line}: duplicate rule for {name!r}")
             if action == "merge" and not target:
@@ -45,7 +51,7 @@ def load_rules(rules_path: Path) -> dict[str, tuple[str, str]]:
     for key, (action, target) in rules.items():
         if action != "merge":
             continue
-        target_key = target.casefold()
+        target_key = _rule_key(target)
         if target_key == key:
             raise ValueError(f"{rules_path}: {key!r} cannot merge into itself")
         target_rule = rules.get(target_key)
@@ -65,18 +71,20 @@ def build_mapping(rules_path: Path, report_path: Path, output_path: Path) -> dic
             raise ValueError(f"{report_path}: needs columns color_id, name")
         live_rows = list(reader)
 
-    live_by_key: dict[str, tuple[str, str]] = {}
+    live_by_exact: dict[str, tuple[str, str]] = {}
     for line, row in enumerate(live_rows, start=2):
         color_id = (row.get("color_id") or "").strip()
         name = (row.get("name") or "").strip()
         if not color_id.isdigit() or not name:
             raise ValueError(f"{report_path}:{line}: invalid color_id or name")
-        key = name.casefold()
-        if key in live_by_key:
+        exact_key = name.casefold()
+        if exact_key in live_by_exact:
             raise ValueError(f"{report_path}:{line}: duplicate live color {name!r}")
-        live_by_key[key] = (color_id, name)
+        live_by_exact[exact_key] = (color_id, name)
 
-    unlisted = [name for key, (_, name) in live_by_key.items() if key not in rules]
+    unlisted = [
+        name for _, name in live_by_exact.values() if _rule_key(name) not in rules
+    ]
     if unlisted:
         joined = ", ".join(sorted(unlisted))
         raise ValueError(
@@ -85,14 +93,14 @@ def build_mapping(rules_path: Path, report_path: Path, output_path: Path) -> dic
 
     out_rows: list[dict[str, str]] = []
     kept = 0
-    for key, (color_id, live_name) in live_by_key.items():
-        action, target = rules[key]
+    for color_id, live_name in live_by_exact.values():
+        action, target = rules[_rule_key(live_name)]
         if action == "keep":
             kept += 1
             continue
         live_target_name = ""
         if action == "merge":
-            live_target = live_by_key.get(target.casefold())
+            live_target = live_by_exact.get(target.casefold())
             if live_target is None:
                 raise ValueError(
                     f"Merge target {target!r} for live Color {live_name!r} does not exist in {report_path}"
@@ -114,7 +122,7 @@ def build_mapping(rules_path: Path, report_path: Path, output_path: Path) -> dic
         writer.writerows(out_rows)
 
     return {
-        "live_colors": len(live_by_key),
+        "live_colors": len(live_by_exact),
         "changes": len(out_rows),
         "kept": kept,
     }

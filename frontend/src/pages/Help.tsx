@@ -3,6 +3,8 @@ import { marked, type Tokens } from "marked";
 import { Search } from "lucide-react";
 import { useNavigate, useParams } from "react-router-dom";
 import apiClient from "@/lib/api";
+import { useSiteInfo } from "@/hooks/useSiteInfo";
+import { resolveSiteBrand } from "@/services/site";
 import { Navigation } from "@/components/Navigation";
 import { MAIN_CONTENT_ID } from "@/components/SkipLink";
 import { PageTitle } from "@/components/PageTitle";
@@ -65,17 +67,46 @@ type HelpDoc = {
   markdown: string;
 };
 
-type DocCategory = "guide" | "glossary" | "faq" | "other";
+type DocCategory = "howto" | "guide" | "glossary" | "faq" | "other";
 
-const getDocNavLabel = (doc: HelpDoc): string => {
+const UPPERCASE_WORDS = new Set(["faq", "api", "url", "id"]);
+const LOWERCASE_WORDS = new Set(["and", "of", "the", "for", "to", "in", "on", "at", "by"]);
+
+const formatNavLabel = (raw: string): string =>
+  raw
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word, index) => {
+      const lower = word.toLowerCase();
+      if (UPPERCASE_WORDS.has(lower)) return lower.toUpperCase();
+      if (index > 0 && LOWERCASE_WORDS.has(lower)) return lower;
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(" ");
+
+const getDocNavLabel = (doc: HelpDoc, guideLabel: string): string => {
+  if (
+    doc.slug.toLowerCase() === "how-to-add-cover-and-marking-image" ||
+    doc.sourceFile.toLowerCase().includes("how-to-add-cover-and-marking-image")
+  ) {
+    return "How to add a cover and add a marking image";
+  }
+
+  if (
+    doc.slug.toLowerCase() === "getting-started" ||
+    doc.sourceFile.toLowerCase().includes("getting-started")
+  ) {
+    return guideLabel;
+  }
+
   if (doc.sourceFile) {
     const fileName = doc.sourceFile.split("/").pop() ?? doc.sourceFile;
     const withoutExt = fileName.replace(/\.md$/i, "");
-    return withoutExt.replace(/[_-]+/g, " ").trim();
+    return formatNavLabel(withoutExt.replace(/[_-]+/g, " ").trim());
   }
 
   // Fallback if backend doesn't send source_file for a document.
-  return doc.slug.replace(/[-_]+/g, " ").trim();
+  return formatNavLabel(doc.slug.replace(/[-_]+/g, " ").trim());
 };
 
 const getDocCategory = (doc: HelpDoc): DocCategory => {
@@ -86,6 +117,12 @@ const getDocCategory = (doc: HelpDoc): DocCategory => {
 
   // Matched on slug/filename rather than title text, so a doc that merely
   // mentions "guide" in its heading doesn't displace the onboarding guide.
+  if (
+    source.includes("how-to-add-cover-and-marking-image") ||
+    slug === "how-to-add-cover-and-marking-image"
+  ) {
+    return "howto";
+  }
   if (source.includes("getting-started") || slug === "getting-started") return "guide";
   if (text.includes("glossary")) return "glossary";
   if (text.includes("faq") || text.includes("frequently asked")) return "faq";
@@ -113,16 +150,18 @@ const renderDocBody = (markdown: string, titleLevel: 1 | 2): string => {
   return marked.parser(tokens);
 };
 
-const categoryLabel: Record<DocCategory, string> = {
-  guide: "Getting Started",
-  glossary: "Glossary",
-  faq: "FAQ",
-  other: "More Docs",
-};
-
 const Help = ({ singleDocSlug }: { singleDocSlug?: string }) => {
   const navigate = useNavigate();
   const { docSlug } = useParams<{ docSlug?: string }>();
+  const siteBrand = resolveSiteBrand(useSiteInfo());
+  const guideLabel = `${siteBrand.editorLabel} Guide`;
+  const categoryLabel: Record<DocCategory, string> = {
+    howto: "How to add a cover and add a marking image",
+    guide: guideLabel,
+    glossary: "Glossary",
+    faq: "FAQ",
+    other: "",
+  };
   // When rendered as a single static doc (e.g. /acknowledgements), pin to
   // this slug and hide the sidebar; otherwise behave as the normal Help page.
   const effectiveSlug = singleDocSlug ?? docSlug;
@@ -195,9 +234,14 @@ const Help = ({ singleDocSlug }: { singleDocSlug?: string }) => {
   }, [query, renderedDocs]);
 
   const orderedDocs = useMemo(() => {
-    // The onboarding guide sorts first, which also makes it the doc a bare
-    // /help lands on (see the effectiveSlug fallback to orderedDocs[0]).
-    const priority: Record<DocCategory, number> = { guide: 0, glossary: 1, faq: 2, other: 3 };
+    // The how-to guide sorts first, followed by the Editor Guide, Glossary, and FAQ.
+    const priority: Record<DocCategory, number> = {
+      howto: 0,
+      guide: 1,
+      glossary: 2,
+      faq: 3,
+      other: 4,
+    };
     return [...filteredDocs].sort((a, b) => {
       const categoryDiff = priority[a.category] - priority[b.category];
       if (categoryDiff !== 0) return categoryDiff;
@@ -277,7 +321,7 @@ const Help = ({ singleDocSlug }: { singleDocSlug?: string }) => {
                     Documents
                   </h2>
                   <div className="mb-3 flex flex-wrap gap-2">
-                    {(["guide", "glossary", "faq"] as DocCategory[]).map((category) => {
+                    {(["howto", "guide", "glossary", "faq"] as DocCategory[]).map((category) => {
                       const doc = orderedDocs.find((item) => item.category === category);
                       if (!doc) return null;
                       const active = selectedSlug === doc.slug;
@@ -303,6 +347,10 @@ const Help = ({ singleDocSlug }: { singleDocSlug?: string }) => {
                   <div className="space-y-1">
                     {orderedDocs.map((doc) => {
                       const isActive = doc.slug === selectedSlug;
+                      const navLabel = getDocNavLabel(doc, guideLabel);
+                      const subLabel = categoryLabel[doc.category];
+                      const showSubLabel =
+                        Boolean(subLabel) && subLabel.toLowerCase() !== navLabel.toLowerCase();
                       return (
                         <button
                           key={doc.slug}
@@ -317,10 +365,12 @@ const Help = ({ singleDocSlug }: { singleDocSlug?: string }) => {
                               : "text-muted-foreground hover:text-foreground hover:bg-muted"
                           }`}
                         >
-                          <span className="block text-sm">{getDocNavLabel(doc)}</span>
-                          <span className="mt-0.5 block text-xs text-muted-foreground">
-                            {categoryLabel[doc.category]}
-                          </span>
+                          <span className="block text-sm">{navLabel}</span>
+                          {showSubLabel && (
+                            <span className="mt-0.5 block text-xs text-muted-foreground">
+                              {subLabel}
+                            </span>
+                          )}
                         </button>
                       );
                     })}

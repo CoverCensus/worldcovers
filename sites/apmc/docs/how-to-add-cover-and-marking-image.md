@@ -1,0 +1,1 @@
+../../../docs/how-to-add-cover-and-marking-image.md

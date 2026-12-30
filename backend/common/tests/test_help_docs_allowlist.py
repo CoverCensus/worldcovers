@@ -59,14 +59,25 @@ class HelpDocsAllowlistTests(TestCase):
         guide = [i for i in response.data["results"] if i["slug"] == "getting-started"][0]
         for phrase in (
             "Create account",
-            "Check your email",
-            "Reviewing submissions",
-            "Review this submission",
+            "Check Your Email",
+            "Review pending submissions",
+            "Review This Submission",
             "https://youtu.be/VvQ1ZWW1cpk",
             "https://www.youtube.com/watch?v=cLGOXS7Q7Ko",
         ):
             self.assertIn(phrase, guide["markdown"])
         self.assertNotIn("Request a login", guide["markdown"])
+
+    def test_how_to_add_cover_and_marking_image_is_published_with_content(self):
+        response = self.client.get(URL)
+        docs = [
+            doc
+            for doc in response.data["results"]
+            if doc["slug"] == "how-to-add-cover-and-marking-image"
+        ]
+        self.assertEqual(len(docs), 1)
+        self.assertEqual(docs[0]["title"], "How to add a cover and add a marking image")
+        self.assertIn("Submit New Cover", docs[0]["markdown"])
 
     def test_published_docs_never_name_the_development_site(self):
         # Trello T100: editors were sent to woco.dev by the guide; Help names
